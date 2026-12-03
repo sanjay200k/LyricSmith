@@ -1,0 +1,234 @@
+[
+  {
+    "id": 0,
+    "role": "male_solo",
+    "text": "﻿Soft rain falls on sleeping town,",
+    "syllables": [
+      {
+        "t": "soft",
+        "note": 62,
+        "dur_s": 0.5,
+        "vol_db": -13.0,
+        "style": "normal",
+        "bend_start_st": -1.0,
+        "breath": 0.3,
+        "detune_cents": -3.9,
+        "tricks": [
+          "scoop",
+          "breath_onset",
+          "breathy"
+        ],
+        "start_s": 0.05
+      },
+      {
+        "t": "rain",
+        "note": 65,
+        "dur_s": 0.689,
+        "vol_db": -12.2,
+        "style": "normal",
+        "glide_from": 62,
+        "breath": 0.3,
+        "detune_cents": -0.8,
+        "vib_cents": 35,
+        "vib_delay": 0.4,
+        "tricks": [
+          "vowel_stretch",
+          "portamento",
+          "breath_onset",
+          "breathy",
+          "delayed_vibrato"
+        ],
+        "start_s": 0.55
+      },
+      {
+        "t": "falls",
+        "note": 67,
+        "dur_s": 0.53,
+        "vol_db": -11.6,
+        "style": "normal",
+        "breath": 0.3,
+        "detune_cents": 4.6,
+        "tricks": [
+          "breath_onset",
+          "breathy"
+        ],
+        "start_s": 1.239
+      },
+      {
+        "t": "on",
+        "note": 65,
+        "dur_s": 0.233,
+        "vol_db": -19.1,
+        "style": "normal",
+        "gate": 0.7,
+        "breath": 0.3,
+        "detune_cents": 6.3,
+        "tricks": [
+          "staccato",
+          "breath_onset",
+          "breathy"
+        ],
+        "start_s": 1.769
+      },
+      {
+        "t": "slee",
+        "note": 69,
+        "dur_s": 0.814,
+        "vol_db": -8.0,
+        "style": "normal",
+        "glide_from": 65,
+        "breath": 0.3,
+        "detune_cents": 1.7,
+        "vib_cents": 35,
+        "vib_delay": 0.4,
+        "shape": "swell",
+        "tricks": [
+          "vowel_stretch",
+          "key_word",
+          "portamento",
+          "breath_onset",
+          "breathy",
+          "delayed_vibrato",
+          "messa_di_voce"
+        ],
+        "start_s": 2.002
+      },
+      {
+        "t": "ping",
+        "note": 67,
+        "dur_s": 0.502,
+        "vol_db": -15.3,
+        "style": "normal",
+        "breath": 0.3,
+        "detune_cents": 3.1,
+        "tricks": [
+          "vowel_stretch",
+          "breath_onset",
+          "breathy"
+        ],
+        "start_s": 2.816
+      },
+      {
+        "t": "town",
+        "note": 69,
+        "dur_s": 1.5,
+        "vol_db": -12.0,
+        "style": "hold",
+        "breath": 0.3,
+        "detune_cents": 4.8,
+        "vib_cents": 35,
+        "vib_delay": 0.4,
+        "shape": "swell",
+        "tricks": [
+          "ritardando",
+          "breath_onset",
+          "breathy",
+          "delayed_vibrato",
+          "messa_di_voce"
+        ],
+        "start_s": 3.318
+      }
+    ]
+  },
+  {
+    "id": 1,
+    "role": "male_solo",
+    "text": "Quiet dreams come drifting down.",
+    "syllables": [
+      {
+        "t": "quiet",
+        "note": 64,
+        "dur_s": 0.688,
+        "vol_db": -4.0,
+        "style": "normal",
+        "bend_start_st": -1.0,
+        "breath": 0.3,
+        "detune_cents": -6.4,
+        "vib_cents": 35,
+        "vib_delay": 0.4,
+        "tricks": [
+          "vowel_stretch",
+          "scoop",
+          "breath_onset",
+          "delayed_vibrato"
+        ],
+        "start_s": 5.405
+      },
+      {
+        "t": "dreams",
+        "note": 67,
+        "dur_s": 0.685,
+        "vol_db": -3.1,
+        "style": "normal",
+        "glide_from": 64,
+        "detune_cents": -7.6,
+        "vib_cents": 35,
+        "vib_delay": 0.4,
+        "tricks": [
+          "vowel_stretch",
+          "portamento",
+          "delayed_vibrato"
+        ],
+        "start_s": 6.093
+      },
+      {
+        "t": "come",
+        "note": 69,
+        "dur_s": 0.487,
+        "vol_db": -3,
+        "style": "normal",
+        "detune_cents": -7.9,
+        "tricks": [],
+        "start_s": 6.778
+      },
+      {
+        "t": "dri",
+        "note": 70,
+        "dur_s": 0.62,
+        "vol_db": -3,
+        "style": "normal",
+        "detune_cents": 3.0,
+        "vib_cents": 35,
+        "vib_delay": 0.4,
+        "tricks": [
+          "key_word",
+          "delayed_vibrato"
+        ],
+        "start_s": 7.265
+      },
+      {
+        "t": "fting",
+        "note": 65,
+        "dur_s": 0.403,
+        "vol_db": -6.2,
+        "style": "normal",
+        "glide_from": 70,
+        "detune_cents": 3.6,
+        "tricks": [
+          "portamento"
+        ],
+        "start_s": 7.885
+      },
+      {
+        "t": "down",
+        "note": 62,
+        "dur_s": 4.368,
+        "vol_db": -3,
+        "style": "hold",
+        "glide_from": 65,
+        "detune_cents": 4.2,
+        "vib_cents": 45,
+        "vib_delay": 0.3,
+        "shape": "fade",
+        "tricks": [
+          "fermata",
+          "ritardando",
+          "portamento",
+          "delayed_vibrato",
+          "fade_out"
+        ],
+        "start_s": 8.288
+      }
+    ]
+  }
+]

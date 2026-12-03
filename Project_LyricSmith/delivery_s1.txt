@@ -1,0 +1,39 @@
+=== LINE 1 (open) ===
+INPUT : [slow] I miss you so much,
+OUTPUT: [slow] I miss~ you so much~,
+  - miss: emotion word -> drag x1
+  - much: end of line -> drag x1
+
+=== LINE 2 (closed) ===
+INPUT : Love is calling through the night.
+OUTPUT: Love~ is calling through the night~~.
+  - Love: emotion word -> drag x1
+  - calling: key word -> slow
+  - night: emotion word -> drag x1; end of line -> drag x2
+
+=== LINE 3 (open) ===
+INPUT : Fa fa fa fa fa fa
+OUTPUT: Fa*6
+  - Fa: written run x6 -> repeat fast
+
+=== LINE 4 (closed) ===
+INPUT : Hey!
+OUTPUT: Hey*4^!
+  - Hey: lone sound word -> repeat x4 fast; ! -> loud
+
+=== LINE 5 (open) ===
+INPUT : Heyyy come back to me...
+OUTPUT: Hey~~ come back to me~...
+  - me: end of line -> drag x1
+
+=== LINE 6 (closed) ===
+INPUT : Don't go*3 away~~ | please stay!
+OUTPUT: Don't go*3 away~~ | please stay~~^!
+  - please: key word -> slow
+  - stay: ! -> loud; end of line -> drag x2
+
+=== LINE 7 (closed) ===
+INPUT : Where is my heart tonight?
+OUTPUT: Where is my heart~ tonight~~~~?
+  - heart: emotion word -> drag x1
+  - tonight: emotion word -> drag x1; key word -> slow; end of song -> drag x4; ? -> pitch rise

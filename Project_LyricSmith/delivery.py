@@ -1,0 +1,299 @@
+"""LyricSmith DELIVERY: read lines, decide where to slow, drag, repeat fast.
+Needs make_song.py (v2) in same folder.
+
+Run:   py delivery.py --lyrics sing.txt --bpm 80 --tag _s1
+Out:   delivery_s1.txt  (readable plan: what AI decided + why)
+       delivery_s1.json (per word actions)
+       score_s1.json    (note/time/volume per syllable)
+       preview_s1.wav   (robot voice, voice only)
+
+Manual markup (you decide, overrides AI):
+   word~     drag word (more ~ = longer):  love~~~
+   word*4    repeat word 4 times, fast:    fa*4
+   word^     loud / push        word_   soft
+   |         short pause
+   [slow] [fast] [soft] [loud] [whisper]  at line start = whole line
+   looove / heyyy   long spelling = drag
+AI auto rules (turn off with --auto off): drag end of line, drag emotion
+words, repeat written runs (fa fa fa fa = fa*4), repeat lone sound words
+(Hey!), loud on !, rise on ?, slow on long/key words.
+"""
+import re, json, math, random, argparse
+import numpy as np
+import make_song as ms
+
+EMOTION = set("""love heart dream dreams forever fire cry fly gone home alone tears soul
+light night sky rain star stars sun moon free hope miss kiss die live tonight
+together goodbye darling baby""".split())
+SOUND = set("la na oh ooh hey yeah ya yo fa da ah uh mm hmm woah whoa ay aye ha ho oo".split())
+SPEED = {"slow": 1.5, "fast": 0.7}
+
+
+# ---------- read one line with markup ----------
+def parse_line(line):
+    tags = []
+    m = re.match(r"^\s*((?:\[[A-Za-z]+\]\s*)+)", line)
+    if m:
+        tags = [x.lower() for x in re.findall(r"\[([A-Za-z]+)\]", m.group(1))]
+        line = line[m.end():]
+    words = []
+    for tok in line.split():
+        if tok == "|":
+            words.append(dict(kind="pause")); continue
+        rep, drag, emph = 1, 0, ""
+        mm = re.search(r"\*(\d+)", tok)
+        if mm:
+            rep = max(1, min(12, int(mm.group(1)))); tok = tok.replace(mm.group(0), "")
+        punct = ""
+        mp = re.search(r"([.,;:!?…]+)$", tok)
+        if mp:
+            punct = mp.group(1); tok = tok[:mp.start()]
+        mt = re.search(r"(~+)$", tok)
+        if mt:
+            drag = min(6, len(mt.group(1))); tok = tok[:mt.start()]
+        if "^" in tok:
+            emph = "loud"; tok = tok.replace("^", "")
+        if "_" in tok:
+            emph = "soft"; tok = tok.replace("_", "")
+        manual_drag, manual_rep = drag > 0, rep > 1
+        run = re.search(r"(.)\1{2,}", tok)                      # looove, heyyy
+        if run:
+            extra = sum(len(g.group(0)) - 1 for g in re.finditer(r"(.)\1{2,}", tok))
+            drag = max(drag, min(4, extra)); manual_drag = True
+            tok = re.sub(r"(.)\1{2,}", r"\1", tok)
+        clean = re.sub(r"[^A-Za-z']", "", tok)
+        if not clean:
+            if "." in punct or "…" in punct:
+                words.append(dict(kind="pause", long=True))
+            continue
+        words.append(dict(kind="word", disp=tok if tok.replace("'", "").isalpha() else clean,
+                          clean=clean, drag=drag, rep=rep, emph=emph, punct=punct,
+                          manual_drag=manual_drag, manual_rep=manual_rep,
+                          slow=False, key=False, rise=False, reasons=[]))
+    return tags, words
+
+
+# ---------- AI decisions ----------
+def auto_decide(words, closed, final):
+    wl = [w for w in words if w["kind"] == "word"]
+    # written repeat: fa fa fa fa -> fa*4
+    out, i = [], 0
+    while i < len(words):
+        w = words[i]
+        if w["kind"] == "word" and not w["manual_rep"]:
+            j = i
+            while (j + 1 < len(words) and words[j + 1]["kind"] == "word"
+                   and words[j + 1]["clean"].lower() == w["clean"].lower()
+                   and not words[j + 1]["manual_rep"] and not words[j]["punct"]):
+                j += 1
+            if j - i + 1 >= 3:
+                w = dict(words[j]); w["rep"] = j - i + 1
+                w["disp"] = words[i]["disp"]
+                w["reasons"] = [f"written run x{w['rep']} -> repeat fast"]
+                out.append(w); i = j + 1; continue
+        out.append(w); i += 1
+    words[:] = out
+    wl = [w for w in words if w["kind"] == "word"]
+    if len(wl) == 1 and wl[0]["clean"].lower() in SOUND and wl[0]["rep"] == 1:
+        wl[0]["rep"] = 4; wl[0]["reasons"].append("lone sound word -> repeat x4 fast")
+    content = [w for w in wl if w["clean"].lower() not in ms.FUNC]
+    if content:
+        k = max(content, key=lambda w: len(w["clean"]))
+        if len(k["clean"]) >= 5:
+            k["key"] = True
+    for w in wl:
+        lw = w["clean"].lower()
+        if lw in EMOTION and not w["manual_drag"] and w["rep"] == 1:
+            w["drag"] = 1; w["reasons"].append("emotion word -> drag x1")
+        if lw in SOUND and w["rep"] == 1 and len(wl) > 1 and not w["manual_drag"]:
+            w["drag"] = max(w["drag"], 1); w["reasons"].append("sound word -> drag x1")
+        if "!" in w["punct"] and not w["emph"]:
+            w["emph"] = "loud"; w["reasons"].append("! -> loud")
+        if w["key"] and not w["slow"]:
+            w["slow"] = True; w["reasons"].append("key word -> slow")
+        elif len(ms.syllables(w["clean"])) >= 3 and w["drag"] == 0:
+            w["slow"] = True; w["reasons"].append("long word -> slow")
+    last = wl[-1]
+    if not last["manual_drag"] and last["rep"] == 1:
+        d = 4 if final else 2 if closed else 1
+        last["drag"] = max(last["drag"], d)
+        last["reasons"].append(f"end of {'song' if final else 'line'} -> drag x{d}")
+    if "?" in last["punct"]:
+        last["rise"] = True; last["reasons"].append("? -> pitch rise")
+
+
+def show(words, tags):
+    parts = []
+    for w in words:
+        if w["kind"] == "pause":
+            parts.append("|" if not w.get("long") else "..."); continue
+        s = w["disp"] + ("~" * w["drag"]) + (f"*{w['rep']}" if w["rep"] > 1 else "")
+        s += {"loud": "^", "soft": "_"}.get(w["emph"], "")
+        parts.append(s + w["punct"])
+    return ("".join(f"[{t}] " for t in tags)) + " ".join(parts)
+
+
+# ---------- words -> notes ----------
+def build_score(lines, bpm, seed, scale, auto):
+    rnd = random.Random(seed)
+    iv = ms.SCALES[scale]; n = len(iv)
+    dom = iv.index(7) if 7 in iv else n - 1
+    note_of = lambda d: ms.TONIC + iv[d % n] + 12 * (d // n)
+    beat = 60 / bpm
+    N = len(lines)
+    t, score, report = 0.0, [], []
+
+    for lid, (role, raw) in enumerate(lines):
+        tags, words = parse_line(raw)
+        wl = [w for w in words if w["kind"] == "word"]
+        if not wl:
+            continue
+        final = lid == N - 1
+        lp = wl[-1]["punct"]
+        ell = "..." in lp or "…" in lp
+        closed = final or ((not ell) and (lp[:1] in (".", "!", "?") or (lp == "" and lid % 2 == 1)))
+        if auto:
+            auto_decide(words, closed, final)
+        wl = [w for w in words if w["kind"] == "word"]
+        speed = 1.0
+        for tg in tags:
+            speed *= SPEED.get(tg, 1.0)
+        f = lid / max(1, N - 1)
+        base = -14 + 5 * f + (5 if "loud" in tags else 0) - (5 if "soft" in tags else 0) \
+               - (8 if "whisper" in tags else 0)
+        breathy = 0.5 if "whisper" in tags else 0.0
+
+        # phrases
+        phrases, cur = [], []
+        for w in words:
+            if w["kind"] == "pause":
+                if cur:
+                    phrases.append(dict(ws=cur, after=0.9 if w.get("long") else 0.4)); cur = []
+                continue
+            cur.append(w)
+            if "..." in w["punct"] or "…" in w["punct"]:
+                phrases.append(dict(ws=cur, after=0.9)); cur = []
+            elif w["punct"][:1] in (",", ";", ":"):
+                phrases.append(dict(ws=cur, after=0.35)); cur = []
+        if cur:
+            phrases.append(dict(ws=cur, after=0.0))
+        phrases[-1]["after"] = 0.0
+
+        out = []
+        for pi, ph in enumerate(phrases):
+            last_phrase = pi == len(phrases) - 1
+            slots = []                                   # one slot per syllable
+            for w in ph["ws"]:
+                w["_sy"] = ms.syllables(w["clean"])
+                for si in range(len(w["_sy"])):
+                    slots.append((w, si))
+            m = len(slots)
+            rise = any(w["rise"] for w in ph["ws"])
+            target = ((0 if closed else dom) + (2 if rise else 0)) if last_phrase else 2
+            start_deg = 1 if pi == 0 else 2
+            peak = 2 + 2 * f
+            degs = []
+            for j, (w, si) in enumerate(slots):
+                p = j / (m - 1) if m > 1 else 1.0
+                d = round((start_deg + peak * math.sin(math.pi * p)) * (1 - p ** 3) + target * p ** 3)
+                if w["key"] and si == 0:
+                    d += 1
+                if rnd.random() < 0.2 and j != m - 1:
+                    d += rnd.choice([-1, 1])
+                degs.append(max(0, d))
+            degs[-1] = target
+            k = 0
+            pn = None
+            for w in ph["ws"]:
+                sy = w["_sy"]
+                is_func = w["clean"].lower() in ms.FUNC and w["drag"] == 0 and w["rep"] == 1
+                for r in range(w["rep"]):
+                    for si, s in enumerate(sy):
+                        d = degs[k + si]
+                        note = note_of(d)
+                        tricks = []
+                        lastsyl = (si == len(sy) - 1)
+                        if w["rep"] > 1:
+                            dur = 0.22 * beat * speed
+                            vol = base - 4 + 5 * (r / max(1, w["rep"] - 1))
+                            if r == 0: tricks.append(f"repeat x{w['rep']}")
+                        else:
+                            dur = 0.5 * beat * speed * (0.7 if is_func else 1.0) * (1.35 if w["slow"] else 1.0)
+                            vol = base + (3 if si == 0 and not is_func else 0) - (3 if is_func else 0)
+                            if w["slow"] and si == 0: tricks.append("slow")
+                        if w["emph"] == "loud": vol += 4
+                        if w["emph"] == "soft": vol -= 4
+                        e = dict(t=s, note=note, style="normal")
+                        if w["rep"] > 1:
+                            e["style"] = "chant"; e["gate"] = 0.8
+                        elif is_func:
+                            e["gate"] = 0.75
+                        final_syl = lastsyl and (r == w["rep"] - 1)
+                        if final_syl and w["drag"]:
+                            dur *= 1 + w["drag"]
+                            e["style"] = "hold"; tricks.append(f"drag x{w['drag']}")
+                            if dur >= 0.55:
+                                e["vib_cents"] = 45 if (final and last_phrase and w is ph["ws"][-1]) else 35
+                                e["vib_delay"] = 0.35
+                            if w["drag"] >= 2:
+                                e["shape"] = "swell"
+                            if final and last_phrase and w is ph["ws"][-1]:
+                                e["shape"] = "fade"; tricks.append("fade_out")
+                        if pn is not None and abs(note - pn) >= 3 and w["rep"] == 1:
+                            e["glide_from"] = pn; tricks.append("portamento")
+                        if breathy:
+                            e["breath"] = breathy
+                        e["detune_cents"] = round(rnd.uniform(-6, 6), 1)
+                        e["dur_s"] = dur
+                        e["vol_db"] = max(-30, min(-3, round(vol, 1)))
+                        e["tricks"] = tricks
+                        out.append(e); pn = note
+                k += len(sy)
+            if ph["after"]:
+                out.append(dict(_pause=ph["after"] * beat))
+        fin, tt = [], t
+        for e in out:
+            if "_pause" in e:
+                tt += e["_pause"]; continue
+            e["start_s"] = round(tt, 3); e["dur_s"] = round(e["dur_s"], 3)
+            tt += e["dur_s"]; fin.append(e)
+        t = tt + (0.9 if closed else 0.5) * beat
+        score.append(dict(id=lid, role=role, text=raw, syllables=fin))
+        report.append(dict(line=lid + 1, closed=closed, input=raw, output=show(words, tags),
+                           why=[f"{w['disp']}: " + "; ".join(w["reasons"]) for w in wl if w["reasons"]],
+                           words=[{k2: w[k2] for k2 in ("clean", "drag", "rep", "slow", "emph", "key", "rise", "reasons")}
+                                  for w in wl]))
+    return score, report
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--lyrics", default="sing.txt")
+    ap.add_argument("--bpm", type=int, default=80)
+    ap.add_argument("--scale", default="minor", choices=list(ms.SCALES))
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--tag", default="")
+    ap.add_argument("--auto", default="on", choices=["on", "off"])
+    ap.add_argument("--backing", action="store_true", help="add chords/bass/drums")
+    ap.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
+    a = ap.parse_args()
+    lines = ms.parse(open(a.lyrics, encoding="utf-8").read())
+    score, report = build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on")
+    json.dump(score, open(f"score{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    json.dump(report, open(f"delivery{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    txt = []
+    for r in report:
+        txt += [f"=== LINE {r['line']} ({'closed' if r['closed'] else 'open'}) ===",
+                f"INPUT : {r['input']}", f"OUTPUT: {r['output']}"]
+        txt += [f"  - {x}" for x in r["why"]] or ["  - (no changes)"]
+        txt.append("")
+    open(f"delivery{a.tag}.txt", "w", encoding="utf-8").write("\n".join(txt))
+    print("\n".join(txt))
+    voice = ms.voice_audio(score)
+    mix = voice
+    if a.backing:
+        back, names = ms.backing_audio(score, a.bpm, a.scale, len(voice), a.beat)
+        mix = voice * 0.9 + back
+        print("chords per bar:", " ".join(names))
+    ms.write_wav(f"preview{a.tag}.wav", mix)
+    print(f"wrote delivery{a.tag}.txt delivery{a.tag}.json score{a.tag}.json preview{a.tag}.wav")

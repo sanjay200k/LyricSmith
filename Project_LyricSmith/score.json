@@ -1,0 +1,505 @@
+[
+  {
+    "id": 0,
+    "role": "male_solo",
+    "text": "Single down stars ignite",
+    "syllables": [
+      {
+        "t": "si",
+        "note": 67,
+        "start_s": 0.0,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "ngle",
+        "note": 65,
+        "start_s": 0.3,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "down",
+        "note": 67,
+        "start_s": 0.6,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "stars",
+        "note": 65,
+        "start_s": 0.9,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "i",
+        "note": 67,
+        "start_s": 1.2,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "gni",
+        "note": 69,
+        "start_s": 1.5,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "te",
+        "note": 62,
+        "start_s": 1.8,
+        "dur_s": 1.2,
+        "vol_db": -18,
+        "style": "hold"
+      }
+    ]
+  },
+  {
+    "id": 1,
+    "role": "male_solo",
+    "text": "This ain't no ordinary night",
+    "syllables": [
+      {
+        "t": "this",
+        "note": 72,
+        "start_s": 3.3,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "aint",
+        "note": 72,
+        "start_s": 3.6,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "no",
+        "note": 70,
+        "start_s": 3.9,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "o",
+        "note": 72,
+        "start_s": 4.2,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "rdi",
+        "note": 70,
+        "start_s": 4.5,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "na",
+        "note": 72,
+        "start_s": 4.8,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "ry",
+        "note": 72,
+        "start_s": 5.1,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "night",
+        "note": 62,
+        "start_s": 5.4,
+        "dur_s": 1.2,
+        "vol_db": -12,
+        "style": "hold"
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "role": "males_group",
+    "text": "Ya wayli",
+    "syllables": [
+      {
+        "t": "ya",
+        "note": 72,
+        "start_s": 6.9,
+        "dur_s": 0.3,
+        "vol_db": -6,
+        "style": "shout"
+      },
+      {
+        "t": "way",
+        "note": 72,
+        "start_s": 7.2,
+        "dur_s": 0.3,
+        "vol_db": -6,
+        "style": "shout"
+      },
+      {
+        "t": "li",
+        "note": 62,
+        "start_s": 7.5,
+        "dur_s": 1.2,
+        "vol_db": -14,
+        "style": "hold"
+      }
+    ]
+  },
+  {
+    "id": 3,
+    "role": "male_solo",
+    "text": "Zaeem al khaleej gang",
+    "syllables": [
+      {
+        "t": "zaeem",
+        "note": 70,
+        "start_s": 9.0,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "al",
+        "note": 72,
+        "start_s": 9.3,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "kha",
+        "note": 70,
+        "start_s": 9.6,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "leej",
+        "note": 69,
+        "start_s": 9.9,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "gang",
+        "note": 62,
+        "start_s": 10.2,
+        "dur_s": 1.2,
+        "vol_db": -12,
+        "style": "hold"
+      }
+    ]
+  },
+  {
+    "id": 4,
+    "role": "males_group",
+    "text": "Ya wayli",
+    "syllables": [
+      {
+        "t": "ya",
+        "note": 65,
+        "start_s": 11.7,
+        "dur_s": 0.3,
+        "vol_db": -6,
+        "style": "shout"
+      },
+      {
+        "t": "way",
+        "note": 67,
+        "start_s": 12.0,
+        "dur_s": 0.3,
+        "vol_db": -6,
+        "style": "shout"
+      },
+      {
+        "t": "li",
+        "note": 62,
+        "start_s": 12.3,
+        "dur_s": 1.2,
+        "vol_db": -14,
+        "style": "hold"
+      }
+    ]
+  },
+  {
+    "id": 5,
+    "role": "male_solo",
+    "text": "Aaikiya arabu amiraagam",
+    "syllables": [
+      {
+        "t": "aai",
+        "note": 69,
+        "start_s": 13.8,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "kiya",
+        "note": 67,
+        "start_s": 14.1,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "a",
+        "note": 67,
+        "start_s": 14.4,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "ra",
+        "note": 69,
+        "start_s": 14.7,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "bu",
+        "note": 70,
+        "start_s": 15.0,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "a",
+        "note": 70,
+        "start_s": 15.3,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "mi",
+        "note": 72,
+        "start_s": 15.6,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "raa",
+        "note": 72,
+        "start_s": 15.9,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "gam",
+        "note": 62,
+        "start_s": 16.2,
+        "dur_s": 1.2,
+        "vol_db": -18,
+        "style": "hold"
+      }
+    ]
+  },
+  {
+    "id": 6,
+    "role": "male_solo",
+    "text": "Thangalai varaverkirathu",
+    "syllables": [
+      {
+        "t": "tha",
+        "note": 72,
+        "start_s": 17.7,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "nga",
+        "note": 72,
+        "start_s": 18.0,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "lai",
+        "note": 70,
+        "start_s": 18.3,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "va",
+        "note": 72,
+        "start_s": 18.6,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "ra",
+        "note": 70,
+        "start_s": 18.9,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "ve",
+        "note": 70,
+        "start_s": 19.2,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "rki",
+        "note": 72,
+        "start_s": 19.5,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "ra",
+        "note": 70,
+        "start_s": 19.8,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "thu",
+        "note": 62,
+        "start_s": 20.1,
+        "dur_s": 1.2,
+        "vol_db": -18,
+        "style": "hold"
+      }
+    ]
+  },
+  {
+    "id": 7,
+    "role": "male_solo",
+    "text": "Fa fa fa fa fa fa",
+    "syllables": [
+      {
+        "t": "fa",
+        "note": 62,
+        "start_s": 21.6,
+        "dur_s": 0.15,
+        "vol_db": -14,
+        "style": "chant"
+      },
+      {
+        "t": "fa",
+        "note": 62,
+        "start_s": 21.75,
+        "dur_s": 0.15,
+        "vol_db": -14,
+        "style": "chant"
+      },
+      {
+        "t": "fa",
+        "note": 62,
+        "start_s": 21.9,
+        "dur_s": 0.15,
+        "vol_db": -14,
+        "style": "chant"
+      },
+      {
+        "t": "fa",
+        "note": 62,
+        "start_s": 22.05,
+        "dur_s": 0.15,
+        "vol_db": -14,
+        "style": "chant"
+      },
+      {
+        "t": "fa",
+        "note": 62,
+        "start_s": 22.2,
+        "dur_s": 0.15,
+        "vol_db": -14,
+        "style": "chant"
+      },
+      {
+        "t": "fa",
+        "note": 62,
+        "start_s": 22.35,
+        "dur_s": 0.15,
+        "vol_db": -14,
+        "style": "chant"
+      }
+    ]
+  },
+  {
+    "id": 8,
+    "role": "male_solo",
+    "text": "Sher of arabia",
+    "syllables": [
+      {
+        "t": "sher",
+        "note": 72,
+        "start_s": 22.8,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "of",
+        "note": 72,
+        "start_s": 23.1,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "a",
+        "note": 72,
+        "start_s": 23.4,
+        "dur_s": 0.3,
+        "vol_db": -10,
+        "style": "normal"
+      },
+      {
+        "t": "ra",
+        "note": 72,
+        "start_s": 23.7,
+        "dur_s": 0.3,
+        "vol_db": -16,
+        "style": "normal"
+      },
+      {
+        "t": "bia",
+        "note": 62,
+        "start_s": 24.0,
+        "dur_s": 1.2,
+        "vol_db": -18,
+        "style": "hold"
+      }
+    ]
+  }
+]

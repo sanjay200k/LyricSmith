@@ -1,0 +1,318 @@
+[
+  {
+    "id": 0,
+    "role": "male_solo",
+    "text": "Cherry blossoms dance beneath the sky,",
+    "syllables": [
+      {
+        "t": "che",
+        "note": 62,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 0.0
+      },
+      {
+        "t": "rry",
+        "note": 65,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 0.333
+      },
+      {
+        "t": "blo",
+        "note": 67,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 0.666
+      },
+      {
+        "t": "ssoms",
+        "note": 67,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 0.999
+      },
+      {
+        "t": "dance",
+        "note": 67,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 1.332
+      },
+      {
+        "t": "be",
+        "note": 65,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 1.665
+      },
+      {
+        "t": "neath",
+        "note": 62,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 1.998
+      },
+      {
+        "t": "the",
+        "note": 64,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 2.331
+      },
+      {
+        "t": "sky",
+        "note": 62,
+        "dur_s": 1.0,
+        "vol_db": -12,
+        "style": "hold",
+        "tricks": [],
+        "start_s": 2.664
+      }
+    ]
+  },
+  {
+    "id": 1,
+    "role": "male_solo",
+    "text": "Mount Fuji stands so proud and high.",
+    "syllables": [
+      {
+        "t": "mount",
+        "note": 64,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 4.264
+      },
+      {
+        "t": "fu",
+        "note": 65,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 4.597
+      },
+      {
+        "t": "ji",
+        "note": 67,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 4.93
+      },
+      {
+        "t": "stands",
+        "note": 69,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 5.263
+      },
+      {
+        "t": "so",
+        "note": 67,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 5.596
+      },
+      {
+        "t": "proud",
+        "note": 65,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 5.929
+      },
+      {
+        "t": "and",
+        "note": 65,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 6.262
+      },
+      {
+        "t": "high",
+        "note": 62,
+        "dur_s": 1.0,
+        "vol_db": -12,
+        "style": "hold",
+        "tricks": [],
+        "start_s": 6.595
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "role": "male_solo",
+    "text": "In Japan, where bright dreams glow,",
+    "syllables": [
+      {
+        "t": "in",
+        "note": 62,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 8.195
+      },
+      {
+        "t": "ja",
+        "note": 70,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 8.528
+      },
+      {
+        "t": "pan",
+        "note": 65,
+        "dur_s": 0.733,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 8.861
+      },
+      {
+        "t": "where",
+        "note": 65,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 9.827
+      },
+      {
+        "t": "bright",
+        "note": 72,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 10.16
+      },
+      {
+        "t": "dreams",
+        "note": 65,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 10.493
+      },
+      {
+        "t": "glow",
+        "note": 62,
+        "dur_s": 1.0,
+        "vol_db": -12,
+        "style": "hold",
+        "tricks": [],
+        "start_s": 10.826
+      }
+    ]
+  },
+  {
+    "id": 3,
+    "role": "male_solo",
+    "text": "The land of peace and beauty flows.",
+    "syllables": [
+      {
+        "t": "the",
+        "note": 64,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 12.426
+      },
+      {
+        "t": "land",
+        "note": 67,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 12.759
+      },
+      {
+        "t": "of",
+        "note": 69,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 13.092
+      },
+      {
+        "t": "peace",
+        "note": 70,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 13.425
+      },
+      {
+        "t": "and",
+        "note": 69,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 13.758
+      },
+      {
+        "t": "beau",
+        "note": 69,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 14.091
+      },
+      {
+        "t": "ty",
+        "note": 64,
+        "dur_s": 0.333,
+        "vol_db": -12,
+        "style": "normal",
+        "tricks": [],
+        "start_s": 14.424
+      },
+      {
+        "t": "flows",
+        "note": 62,
+        "dur_s": 1.0,
+        "vol_db": -12,
+        "style": "hold",
+        "tricks": [],
+        "start_s": 14.757
+      }
+    ]
+  }
+]
