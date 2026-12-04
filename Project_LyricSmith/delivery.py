@@ -26,7 +26,8 @@ EMOTION = set("""love heart dream dreams forever fire cry fly gone home alone te
 light night sky rain star stars sun moon free hope miss kiss die live tonight
 together goodbye darling baby""".split())
 SOUND = set("la na oh ooh hey yeah ya yo fa da ah uh mm hmm woah whoa ay aye ha ho oo".split())
-SPEED = {"slow": 1.5, "fast": 0.7}
+SPEED = {"slow": 1.5, "fast": 0.7}          # per-line tags (manual markup only)
+SONG_SPEED = {"slow": 1.15, "normal": 1.0, "fast": 0.87}  # whole song (template); bpm already sets tempo
 
 
 # ---------- read one line with markup ----------
@@ -61,7 +62,7 @@ def parse_line(line):
             extra = sum(len(g.group(0)) - 1 for g in re.finditer(r"(.)\1{2,}", tok))
             drag = max(drag, min(4, extra)); manual_drag = True
             tok = re.sub(r"(.)\1{2,}", r"\1", tok)
-        clean = re.sub(r"[^A-Za-z']", "", tok)
+        clean = re.sub(r"[\s.,;:!?…~*^_|\[\]()\"“”]", "", tok).replace("’", "'")
         if not clean:
             if "." in punct or "…" in punct:
                 words.append(dict(kind="pause", long=True))
@@ -134,7 +135,10 @@ def show(words, tags):
 
 
 # ---------- words -> notes ----------
-def build_score(lines, bpm, seed, scale, auto):
+def build_score(lines, bpm, seed, scale, auto, song_speed=None):
+    """song_speed: None = manual markup, [slow]/[fast] line tags work.
+    "slow"/"normal"/"fast" (from fit_template) = one speed for the whole
+    song, and [slow]/[fast] line tags are ignored."""
     rnd = random.Random(seed)
     iv = ms.SCALES[scale]; n = len(iv)
     dom = iv.index(7) if 7 in iv else n - 1
@@ -142,6 +146,7 @@ def build_score(lines, bpm, seed, scale, auto):
     beat = 60 / bpm
     N = len(lines)
     t, score, report = 0.0, [], []
+    wid = 0
 
     for lid, (role, raw) in enumerate(lines):
         tags, words = parse_line(raw)
@@ -155,9 +160,12 @@ def build_score(lines, bpm, seed, scale, auto):
         if auto:
             auto_decide(words, closed, final)
         wl = [w for w in words if w["kind"] == "word"]
-        speed = 1.0
-        for tg in tags:
-            speed *= SPEED.get(tg, 1.0)
+        if song_speed:
+            speed = SONG_SPEED[song_speed]   # same for every line
+        else:
+            speed = 1.0
+            for tg in tags:
+                speed *= SPEED.get(tg, 1.0)
         f = lid / max(1, N - 1)
         base = -14 + 5 * f + (5 if "loud" in tags else 0) - (5 if "soft" in tags else 0) \
                - (8 if "whisper" in tags else 0)
@@ -208,6 +216,7 @@ def build_score(lines, bpm, seed, scale, auto):
                 sy = w["_sy"]
                 is_func = w["clean"].lower() in ms.FUNC and w["drag"] == 0 and w["rep"] == 1
                 for r in range(w["rep"]):
+                    wid += 1
                     for si, s in enumerate(sy):
                         d = degs[k + si]
                         note = note_of(d)
@@ -223,7 +232,8 @@ def build_score(lines, bpm, seed, scale, auto):
                             if w["slow"] and si == 0: tricks.append("slow")
                         if w["emph"] == "loud": vol += 4
                         if w["emph"] == "soft": vol -= 4
-                        e = dict(t=s, note=note, style="normal")
+                        e = dict(t=s, note=note, style="normal", word=w["clean"],
+                                 wid=wid, sidx=si, nsy=len(sy))
                         if w["rep"] > 1:
                             e["style"] = "chant"; e["gate"] = 0.8
                         elif is_func:

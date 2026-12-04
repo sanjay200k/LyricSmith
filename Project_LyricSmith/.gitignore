@@ -1,0 +1,28 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python / IDE
+.venv/
+__pycache__/
+.idea/
+
+# generated audio and outputs
+*.wav
+*.mp3
+score_*.json
+plan_*.json
+marked_*.txt
+fit_*.txt
+delivery_*.txt
+delivery_*.json
+
+# zips and unpacked folders
+files/
+files.zip
+files3/
+*.zip
+
+# downloaded voice models (Part B)
+voices/
