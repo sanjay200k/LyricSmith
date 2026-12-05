@@ -21,7 +21,7 @@ import numpy as np
 import make_song as ms
 import delivery as dv
 
-SR = 22050
+SR = ms.SR                    # one shared preview rate (22050)
 
 
 # ---------- audio helpers ----------
@@ -124,9 +124,11 @@ def shift_stretch(seg, L, semis):
 
 
 # ---------- voices ----------
-def _ps(script):
+def _ps(script, env=None):
+    """Run a FIXED PowerShell script. User values (voice, paths) go in env vars, never in
+    the script text, so a ' or ; in them cannot break or inject commands."""
     return subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=env)
 
 
 def list_voices():
@@ -141,15 +143,17 @@ def synth_all(words, engine, voice, workdir):
     clips = {}
     if engine == "sapi":
         wf = os.path.join(workdir, "words.txt")
-        open(wf, "w", encoding="utf-8").write("\n".join(uniq))
-        sel = f"try {{ $s.SelectVoice('{voice}') }} catch {{ Write-Host 'voice not found, default used' }}" if voice else ""
-        script = (f"Add-Type -AssemblyName System.Speech; "
-                  f"$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; {sel}; "
-                  f"$d = '{workdir}'; $i = 0; "
-                  f"foreach ($w in (Get-Content -LiteralPath '{wf}' -Encoding UTF8)) {{ "
-                  f"$s.SetOutputToWaveFile(\"$d\\w$i.wav\"); $s.Speak($w); "
-                  f"$s.SetOutputToNull(); $i++ }}; $s.Dispose()")
-        r = _ps(script)
+        with open(wf, "w", encoding="utf-8") as f:
+            f.write("\n".join(uniq))
+        env = dict(os.environ, LS_VOICE=voice or "", LS_DIR=workdir, LS_WORDS=wf)
+        script = ("Add-Type -AssemblyName System.Speech; "
+                  "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                  "if ($env:LS_VOICE) { try { $s.SelectVoice($env:LS_VOICE) } "
+                  "catch { Write-Host 'voice not found, default used' } }; $i = 0; "
+                  "foreach ($w in (Get-Content -LiteralPath $env:LS_WORDS -Encoding UTF8)) { "
+                  "$s.SetOutputToWaveFile((Join-Path $env:LS_DIR \"w$i.wav\")); $s.Speak($w); "
+                  "$s.SetOutputToNull(); $i++ }; $s.Dispose()")
+        r = _ps(script, env)
         if r.stdout.strip():
             print(r.stdout.strip())
         if r.returncode != 0:
@@ -183,6 +187,8 @@ def synth_all(words, engine, voice, workdir):
 # ---------- sing ----------
 def render_sung(score, engine, voice, shift=0.0, depth=1.0):
     evs = [e for l in score for e in l["syllables"]]
+    if not evs:                                         # empty lyrics: 1 s of silence
+        return np.zeros(SR)
     with tempfile.TemporaryDirectory() as wd:
         clips = synth_all([e["word"] for e in evs], engine, voice, wd)
     f0 = {w: est_f0(c) for w, c in clips.items()}
@@ -237,12 +243,16 @@ if __name__ == "__main__":
     ap.add_argument("--backing", action="store_true")
     ap.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
     ap.add_argument("--list-voices", action="store_true")
+    ap.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
     a = ap.parse_args()
+    ms.utf8_console()
     if a.list_voices:
         list_voices(); sys.exit()
-    lines = ms.parse(open(a.lyrics, encoding="utf-8").read())
-    score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on")
-    json.dump(score, open(f"score{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    lines = ms.read_lyrics(a.lyrics)
+    score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle)
+    ms.require_notes(score, a.lyrics)
+    with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
+        json.dump(score, f, ensure_ascii=False, indent=2)
     with open(f"delivery{a.tag}.txt", "w", encoding="utf-8") as f:
         for r in report:
             f.write(f"LINE {r['line']}\nINPUT : {r['input']}\nOUTPUT: {r['output']}\n")

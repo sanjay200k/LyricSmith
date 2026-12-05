@@ -12,10 +12,11 @@ Tricks: dynamics rubato backphrase emphasis cadence scoop fall vibrato
         swell portamento melisma breath staccato drift fermata
 Voice is still a robot sine tone. Backing = chords + bass + drums (synth).
 """
-import json, re, random, math, wave, argparse
+import json, os, re, random, math, sys, wave, argparse
 from collections import Counter
 import numpy as np
 
+SR = 22050                                           # preview / sing_voice rate (sing_world: 44.1k)
 TONIC = 62                                           # D4
 SCALES = {"minor": [0, 2, 3, 5, 7, 8, 10],
           "major": [0, 2, 4, 5, 7, 9, 11],
@@ -24,17 +25,81 @@ FUNC = set("a an the of in on at to so and but or for with by as is are it its".
 ALL_TRICKS = ["dynamics", "rubato", "backphrase", "emphasis", "cadence", "scoop",
               "fall", "vibrato", "swell", "portamento", "melisma", "breath",
               "staccato", "drift", "fermata"]
-LABEL = re.compile(r"^(males?|females?)\s*(part)?\s*:?\s*(.*)$", re.I)
+# a role label needs ":" or "Part":  "Male:", "Males : hi", "Female Part"  (not "Male voices sing")
+LABEL = re.compile(r"^(males?|females?)\s*(?:(part)\b\s*:?|:)\s*(.*)$", re.I)
 ROLE = {"male": "male_solo", "males": "males_group",
         "female": "female_solo", "females": "females_group"}
+STANZA_GAP = 1.0                                     # extra beats of rest between stanzas
+
+
+# ---------- 0. shared helpers ----------
+def utf8_console():
+    """Print Tamil etc. on a cp1252 Windows console without crashing."""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+def read_lyrics(path):
+    """Read a lyrics file (BOM-safe) -> parse() lines. Clean exit on missing/empty file."""
+    if not os.path.isfile(path):
+        sys.exit(f"lyrics file not found: {path}")
+    with open(path, encoding="utf-8-sig") as f:
+        lines = parse(f.read())
+    if not lines:
+        sys.exit(f"no lyrics to sing in {path} (file is empty or has only labels)")
+    return lines
+
+
+def require_notes(score, path=""):
+    if not any(l["syllables"] for l in score):
+        sys.exit(f"nothing to sing in {path or 'the lyrics'}: no words found")
+
+
+def end_punct(text):
+    """Punctuation at the end of a line, markup removed: 'night~~.' -> '.'."""
+    t = re.sub(r"[\s~^_|*\d]+$", "", text.rstrip())
+    m = re.search(r"([.,;:!?…]+)[~^_]*$", t)
+    return m.group(1) if m else ""
+
+
+def is_closed(punct, k, final=False):
+    """Shared line-ending rule. Closed = sounds finished: melody goes home, longer rest.
+    k = line index inside its stanza (lines without punctuation alternate open/closed)."""
+    if final:
+        return True
+    if "..." in punct or "…" in punct:
+        return False
+    if punct[:1] in (".", "!", "?"):
+        return True
+    return punct == "" and k % 2 == 1
+
+
+def line_gap(closed, stanza_end, beat):
+    """Rest after a line, in seconds."""
+    return ((0.9 if closed else 0.5) + (STANZA_GAP if stanza_end else 0.0)) * beat
+
+
+def line_info(lines, i):
+    """-> (role, text, stanza, k_in_stanza, last_in_stanza). Accepts old (role, text) pairs."""
+    it = lines[i]
+    if len(it) >= 4:
+        role, raw, st, k = it[:4]
+        nxt = lines[i + 1] if i + 1 < len(lines) else None
+        return role, raw, st, k, nxt is None or len(nxt) < 4 or nxt[2] != st
+    return it[0], it[1], 0, i, i == len(lines) - 1
 
 
 # ---------- 1. parse ----------
 def parse(text):
-    role, out = "male_solo", []
+    """-> [(role, text, stanza, k_in_stanza)]. Blank lines start a new stanza."""
+    role, out, st, k, gap = "male_solo", [], 0, 0, False
     for raw in text.splitlines():
-        raw = raw.strip()
+        raw = raw.strip().lstrip("﻿")
         if not raw:
+            gap = True
             continue
         m = LABEL.match(raw)
         if m:
@@ -42,7 +107,11 @@ def parse(text):
             raw = m.group(3).strip()
             if not raw:
                 continue
-        out.append((role, raw))
+        if gap and out:
+            st, k = st + 1, 0
+        gap = False
+        out.append((role, raw, st, k))
+        k += 1
     return out
 
 
@@ -56,7 +125,8 @@ def _onset_ok(c):
 
 
 def syllables(word):
-    w = word.lower().replace("'", "")
+    """Spelling syllables. Words with no a/e/i/o/u/y (e.g. Tamil script) stay one syllable."""
+    w = word.lower().replace("'", "").replace("’", "")
     parts = re.findall(r"[^aeiouy]*[aeiouy]+(?:[^aeiouy]*$)?", w)
     if not parts:
         return [w]
@@ -77,12 +147,13 @@ def syllables(word):
 
 
 def build_line(line):
-    """Split line into phrases at , ; : . ! ?  Return (phrases, end punctuation list)."""
-    toks = re.findall(r"[A-Za-z']+|[,;:.!?]", line)
+    """Split line into phrases at , ; : . ! ?  Return (phrases, end punctuation list).
+    Any script counts as a word (Tamil too); tokens without letters are skipped."""
+    toks = re.findall(r"[^\s,;:.!?…\"“”()\[\]]+|[,;:.!?]", line)
     phrases, ends, cur = [], [], []
     for tk in toks:
-        if tk[0].isalpha() or tk[0] == "'":
-            cur.append(tk)
+        if any(ch.isalpha() for ch in tk):
+            cur.append(tk.strip("'’"))
         elif cur:
             phrases.append(cur); ends.append(tk); cur = []
     if cur:
@@ -105,7 +176,8 @@ def annotate(lines, bpm, seed=1, scale="minor", off=frozenset()):
     N = len(lines)
     t, score = 0.0, []
 
-    for lid, (role, line) in enumerate(lines):
+    for lid in range(N):
+        role, line, _, k_st, st_end = line_info(lines, lid)
         phrases, ends = build_line(line)
         if not phrases:
             continue
@@ -113,8 +185,7 @@ def annotate(lines, bpm, seed=1, scale="minor", off=frozenset()):
         final_line = lid == N - 1
         f = lid / max(1, N - 1)
         base_db = (-17 + 9 * f) if on("dynamics") else -12
-        endc = ends[-1]
-        closed = endc in (".", "!", "?") or (endc == "" and lid % 2 == 1) or final_line
+        closed = is_closed(end_punct(line), k_st, final_line)
         if not on("cadence"):
             closed = True
 
@@ -129,7 +200,7 @@ def annotate(lines, bpm, seed=1, scale="minor", off=frozenset()):
                                 style="chant", tricks=["chant"]))
                 st += 0.25 * beat
             score.append(dict(id=lid, role=role, text=line, syllables=out))
-            t = st + 0.5 * beat
+            t = st + line_gap(False, st_end and not final_line, beat)
             continue
 
         if final_line and on("dynamics"):
@@ -279,17 +350,17 @@ def annotate(lines, bpm, seed=1, scale="minor", off=frozenset()):
             e["dur_s"] = round(e["dur_s"], 3)
             tt += e["dur_s"]
             final_out.append(e)
-        t = tt - off_s + (0.9 if closed else 0.5) * beat
+        t = tt - off_s + line_gap(closed, st_end and not final_line, beat)
         score.append(dict(id=lid, role=role, text=line, syllables=final_out))
     return score
 
 
 # ---------- 3. voice render ----------
-SR = 22050
-
-
 def voice_audio(score, sr=SR):
-    end = max(s["start_s"] + s["dur_s"] for l in score for s in l["syllables"]) + 1.0
+    syl = [s for l in score for s in l["syllables"]]
+    if not syl:                                        # empty lyrics: 1 s of silence
+        return np.zeros(sr)
+    end = max(s["start_s"] + s["dur_s"] for s in syl) + 1.0
     audio = np.zeros(int(end * sr) + sr)
     rng = np.random.default_rng(0)
     for l in score:
@@ -346,6 +417,8 @@ def pick_chords(score, bpm, scale):
         triads.append([sc[d], third, fifth])
     syl = [(s["start_s"], s["dur_s"], s["note"]) for l in score for s in l["syllables"]]
     bar = 4 * 60 / bpm
+    if not syl:                                        # nothing sung: one home chord
+        return [0], triads, bar, key
     total = max(a + b for a, b, _ in syl)
     nbars = int(total / bar) + 1
     prog = [0, 5, 2, 6] if key == "minor" else [0, 4, 5, 3]   # i VI III VII / I V vi IV
@@ -464,14 +537,16 @@ if __name__ == "__main__":
     ap.add_argument("--no-backing", action="store_true")
     ap.add_argument("--stems", action="store_true")
     a = ap.parse_args()
-    off = set(ALL_TRICKS) if a.plain else {x for x in a.off.split(",") if x}
+    utf8_console()
+    off = set(ALL_TRICKS) if a.plain else {x.strip() for x in a.off.split(",") if x.strip()}
     bad = off - set(ALL_TRICKS)
     if bad:
-        print("unknown trick:", ", ".join(sorted(bad)), "| valid:", " ".join(ALL_TRICKS))
-    score = annotate(parse(open(a.lyrics, encoding="utf-8").read()),
-                     a.bpm, a.seed, a.scale, frozenset(off))
+        ap.error(f"unknown trick(s): {', '.join(sorted(bad))}. valid: {', '.join(ALL_TRICKS)}")
+    score = annotate(read_lyrics(a.lyrics), a.bpm, a.seed, a.scale, frozenset(off))
+    require_notes(score, a.lyrics)
     jf, wf_ = f"score{a.tag}.json", f"preview{a.tag}.wav"
-    json.dump(score, open(jf, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    with open(jf, "w", encoding="utf-8") as f:
+        json.dump(score, f, ensure_ascii=False, indent=2)
     voice = voice_audio(score)
     if a.no_backing:
         mix = voice

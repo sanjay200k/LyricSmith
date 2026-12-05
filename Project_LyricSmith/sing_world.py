@@ -882,6 +882,7 @@ if __name__ == "__main__":
     ap_.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
     ap_.add_argument("--split-test", help="words to split and print, e.g. \"moonlight little\"")
     a = ap_.parse_args()
+    ms.utf8_console()
     if a.voice.lower().startswith("list"):
         list_voices(a.voice.split(":", 1)[1] if ":" in a.voice else ""); sys.exit()
     if a.split_test:
@@ -890,9 +891,9 @@ if __name__ == "__main__":
         a.formant = float(np.clip(a.formant, -0.15, 0.15)); warn(f"--formant clipped to {a.formant}")
     a.wiggle = float(np.clip(a.wiggle, 0.0, 1.0))
     T0 = time.time()
-    with open(a.lyrics, encoding="utf-8-sig") as f:
-        lines = ms.parse(f.read())
+    lines = ms.read_lyrics(a.lyrics)
     score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle)
+    ms.require_notes(score, a.lyrics)
     with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False, indent=2)
     with open(f"delivery{a.tag}.txt", "w", encoding="utf-8") as f:

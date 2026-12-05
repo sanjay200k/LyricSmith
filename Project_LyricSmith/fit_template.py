@@ -12,7 +12,8 @@ Run:
   py fit_template.py --lyrics sing.txt                   (auto pick template)
   py fit_template.py --lyrics sing.txt --template ballad
   py fit_template.py --lyrics sing.txt --sing --tag _f1  (also make wav)
-  py fit_template.py --markup-to-plan marked_f1.txt      (markup -> plan json)
+  py fit_template.py --markup-to-plan marked_f1.txt [--tag _x]  (-> plan_from_markup_x.json)
+  py fit_template.py --lyrics sing.txt --sing --backing --tag _f1   (wav with chords/drums)
 Out: plan_X.json (machine plan), marked_X.txt (human edit), fit_X.txt (report)
 Edit marked_X.txt then:  py sing_voice.py --lyrics marked_X.txt --auto off --bpm N
 Blank line in lyrics = new stanza.
@@ -191,7 +192,7 @@ def fit_line(words, tpl, k, dyn, closed, final):
         if pause_at == i:
             parts.append("|")
         pw.append(dict(w=w["core"], punct=w["punct"], dur=1 + drag[i], repeat=rep[i],
-                       vol=VOL[dyn], pitch=("up" if "?" in w["punct"] else "fall" if (i == last and closed) else "mid"),
+                       vol=VOL[dyn], pitch=pitch_hint(w["punct"], i == last, closed),
                        pause_after=0.4 if pause_at == i else 0.35 if w["punct"][:1] in (",", ";", ":") else 0.0))
     markup = "".join(f"[{t}] " for t in tags) + " ".join(parts)
     return markup, dict(pattern=pat["src"], slots=N, syllables=M, extras=extras, surplus=surplus,
@@ -209,11 +210,10 @@ def fit_song(text, tpl):
             words = tokens(line)
             if not words:
                 continue
-            lp = words[-1]["punct"]
-            closed = lp[:1] in (".", "!", "?") or (lp == "" and k % 2 == 1)
             final = n == total
+            closed = ms.is_closed(words[-1]["punct"], k, final)
             mk, pl, why = fit_line(words, tpl, k, dyn, closed, final)
-            marked.append(mk)
+            marked.append((mk, si, k))
             pl.update(id=n, stanza=si + 1, text=line)
             plan_lines.append(pl)
             report.append(f"L{n} stanza{si + 1} [{dyn}] syl={pl['syllables']} pattern {pl['pattern']} "
@@ -235,23 +235,37 @@ def choose(text, name):
     return pick, rows
 
 
+def pitch_hint(punct, last, closed):
+    """Same pitch rule as fit_line: ? rises, the last word of a closed line falls."""
+    return "up" if "?" in punct else "fall" if (last and closed) else "mid"
+
+
 def markup_to_plan(path):
-    lines = [l.strip() for l in open(path, encoding="utf-8") if l.strip()]
-    out = []
-    for i, raw in enumerate(lines, 1):
-        tags, ws = dv.parse_line(raw)
-        words, pause_next = [], False
-        for w in ws:
-            if w["kind"] == "pause":
-                if words:
-                    words[-1]["pause_after"] = 0.4
-                continue
-            words.append(dict(w=w["clean"], punct=w["punct"], dur=1 + w["drag"], repeat=w["rep"],
-                              vol=VOL["soft" if "soft" in tags else "loud" if "loud" in tags else "normal"]
-                              + (4 if w["emph"] == "loud" else -4 if w["emph"] == "soft" else 0),
-                              pitch="mid", pause_after=0.35 if w["punct"][:1] in (",", ";", ":") else 0.0))
-        out.append(dict(id=i, text=re.sub(r"\*\d+|[~^_|]|\[\w+\]\s*", "", raw), tags=tags, words=words))
-    return dict(song=dict(template="custom", speed="normal", lang="en"), lines=out)
+    """Edited markup file -> plan dict (keeps pitch hints, stanzas and inner '_')."""
+    with open(path, encoding="utf-8-sig") as f:
+        stanzas = split_stanzas(f.read())
+    total = sum(len(s) for s in stanzas)
+    out, n = [], 0
+    for si, st in enumerate(stanzas):
+        for k, raw in enumerate(st):
+            n += 1
+            tags, ws = dv.parse_line(raw)
+            wl = [w for w in ws if w["kind"] == "word"]
+            closed = ms.is_closed(wl[-1]["punct"], k, n == total) if wl else False
+            words = []
+            for w in ws:
+                if w["kind"] == "pause":
+                    if words:
+                        words[-1]["pause_after"] = 0.4
+                    continue
+                words.append(dict(w=w["raw"], punct=w["punct"], dur=1 + w["drag"], repeat=w["rep"],
+                                  vol=VOL["soft" if "soft" in tags else "loud" if "loud" in tags else "normal"]
+                                  + (4 if w["emph"] == "loud" else -4 if w["emph"] == "soft" else 0),
+                                  pitch=pitch_hint(w["punct"], w is wl[-1], closed),
+                                  pause_after=0.35 if w["punct"][:1] in (",", ";", ":") else 0.0))
+            text = re.sub(r"\s+", " ", re.sub(r"\*\d+|[~^|]|_(?=[\s.,;:!?…]|$)|\[\w+\]\s*", "", raw))
+            out.append(dict(id=n, stanza=si + 1, text=text.strip(), tags=tags, words=words))
+    return dict(song=dict(template="custom", speed="normal", lang="en", stanzas=len(stanzas)), lines=out)
 
 
 if __name__ == "__main__":
@@ -269,16 +283,23 @@ if __name__ == "__main__":
     ap.add_argument("--voice", default="")
     ap.add_argument("--shift", type=float, default=0.0)
     ap.add_argument("--depth", type=float, default=1.0)
+    ap.add_argument("--backing", action="store_true", help="with --sing: add chords/bass/drums")
+    ap.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
     a = ap.parse_args()
+    ms.utf8_console()
     if a.list:
         for t in TEMPLATES:
             print(f"{t['id']:13} bpm {t['bpm']:3} {t['scale']:10} {t['name']}")
         sys.exit()
     if a.markup_to_plan:
         plan = markup_to_plan(a.markup_to_plan)
-        json.dump(plan, open("plan_from_markup.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-        print("wrote plan_from_markup.json"); sys.exit()
-    text = open(a.lyrics, encoding="utf-8").read()
+        out = f"plan_from_markup{a.tag}.json"
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(plan, f, ensure_ascii=False, indent=2)
+        print("wrote", out); sys.exit()
+    ms.read_lyrics(a.lyrics)                     # clean exit on missing / empty file
+    with open(a.lyrics, encoding="utf-8-sig") as f:
+        text = f.read()
     tpl, rows = choose(text, a.template)
     bpm, scale = a.bpm or tpl["bpm"], a.scale or tpl["scale"]
     print(f"template: {tpl['id']}, speed: {tpl['speed']}")
@@ -288,19 +309,26 @@ if __name__ == "__main__":
     print(f"using: {tpl['id']}  speed {tpl['speed']}  bpm {bpm}  scale {scale}\n")
     marked, plan_lines, report, ns = fit_song(text, tpl)
     plan = dict(song=dict(template=tpl["id"], speed=tpl["speed"], bpm=bpm, scale=scale, lang="en", stanzas=ns), lines=plan_lines)
-    json.dump(plan, open(f"plan{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    open(f"marked{a.tag}.txt", "w", encoding="utf-8").write("\n".join(marked) + "\n")
-    open(f"fit{a.tag}.txt", "w", encoding="utf-8").write(
-        f"template: {tpl['id']}, speed: {tpl['speed']}\nbpm {bpm} scale {scale}\n\n" + "\n".join(report))
+    with open(f"plan{a.tag}.json", "w", encoding="utf-8") as f:
+        json.dump(plan, f, ensure_ascii=False, indent=2)
+    with open(f"marked{a.tag}.txt", "w", encoding="utf-8") as f:     # blank line between stanzas
+        f.write("".join(("\n" if k == 0 and si else "") + mk + "\n" for mk, si, k in marked))
+    with open(f"fit{a.tag}.txt", "w", encoding="utf-8") as f:
+        f.write(f"template: {tpl['id']}, speed: {tpl['speed']}\nbpm {bpm} scale {scale}\n\n" + "\n".join(report))
     print("\n".join(report))
     print(f"wrote plan{a.tag}.json marked{a.tag}.txt fit{a.tag}.txt")
     print(f"sing it:  py sing_voice.py --lyrics marked{a.tag}.txt --auto off --bpm {bpm} --scale {scale} --tag {a.tag or '_x'}")
     if a.sing:
         import sing_voice as sv
-        score = dv.build_score([("male_solo", m) for m in marked], bpm, a.seed, scale, False,
-                                song_speed=tpl["speed"])[0]
-        json.dump(score, open(f"score{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+        score = dv.build_score([("male_solo", mk, si, k) for mk, si, k in marked], bpm, a.seed, scale,
+                               False, song_speed=tpl["speed"])[0]
+        with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
+            json.dump(score, f, ensure_ascii=False, indent=2)
         print("making voice, wait...")
         mix = sv.render_sung(score, a.engine, a.voice, a.shift, a.depth)
+        if a.backing:
+            back, names = ms.backing_audio(score, bpm, scale, len(mix), a.beat)
+            mix = mix * 0.9 + back
+            print("chords per bar:", " ".join(names))
         ms.write_wav(f"sing{a.tag}.wav", mix)
         print(f"wrote sing{a.tag}.wav")

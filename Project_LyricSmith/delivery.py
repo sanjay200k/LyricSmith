@@ -54,8 +54,9 @@ def parse_line(line):
             drag = min(6, len(mt.group(1))); tok = tok[:mt.start()]
         if "^" in tok:
             emph = "loud"; tok = tok.replace("^", "")
-        if "_" in tok:
-            emph = "soft"; tok = tok.replace("_", "")
+        if tok.endswith("_") and tok.strip("_"):           # soft_ ; inner _ (rock_n_roll) stays
+            emph = "soft"; tok = tok.rstrip("_")
+        raw_word = tok
         manual_drag, manual_rep = drag > 0, rep > 1
         run = re.search(r"(.)\1{2,}", tok)                      # looove, heyyy
         if run:
@@ -68,7 +69,7 @@ def parse_line(line):
                 words.append(dict(kind="pause", long=True))
             continue
         words.append(dict(kind="word", disp=tok if tok.replace("'", "").isalpha() else clean,
-                          clean=clean, drag=drag, rep=rep, emph=emph, punct=punct,
+                          clean=clean, raw=raw_word, drag=drag, rep=rep, emph=emph, punct=punct,
                           manual_drag=manual_drag, manual_rep=manual_rep,
                           slow=False, key=False, rise=False, reasons=[]))
     return tags, words
@@ -149,15 +150,14 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
     t, score, report = 0.0, [], []
     wid = 0
 
-    for lid, (role, raw) in enumerate(lines):
+    for lid in range(N):
+        role, raw, _, k_st, st_end = ms.line_info(lines, lid)
         tags, words = parse_line(raw)
         wl = [w for w in words if w["kind"] == "word"]
         if not wl:
             continue
         final = lid == N - 1
-        lp = wl[-1]["punct"]
-        ell = "..." in lp or "…" in lp
-        closed = final or ((not ell) and (lp[:1] in (".", "!", "?") or (lp == "" and lid % 2 == 1)))
+        closed = ms.is_closed(wl[-1]["punct"], k_st, final)
         if auto:
             auto_decide(words, closed, final)
         wl = [w for w in words if w["kind"] == "word"]
@@ -271,7 +271,7 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
                 tt += e["_pause"]; continue
             e["start_s"] = round(tt, 3); e["dur_s"] = round(e["dur_s"], 3)
             tt += e["dur_s"]; fin.append(e)
-        t = tt + (0.9 if closed else 0.5) * beat
+        t = tt + ms.line_gap(closed, st_end and not final, beat)
         score.append(dict(id=lid, role=role, text=raw, syllables=fin))
         report.append(dict(line=lid + 1, closed=closed, input=raw, output=show(words, tags),
                            why=[f"{w['disp']}: " + "; ".join(w["reasons"]) for w in wl if w["reasons"]],
@@ -292,17 +292,22 @@ if __name__ == "__main__":
     ap.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
     ap.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
     a = ap.parse_args()
-    lines = ms.parse(open(a.lyrics, encoding="utf-8").read())
+    ms.utf8_console()
+    lines = ms.read_lyrics(a.lyrics)
     score, report = build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle)
-    json.dump(score, open(f"score{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    json.dump(report, open(f"delivery{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    ms.require_notes(score, a.lyrics)
+    with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
+        json.dump(score, f, ensure_ascii=False, indent=2)
+    with open(f"delivery{a.tag}.json", "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
     txt = []
     for r in report:
         txt += [f"=== LINE {r['line']} ({'closed' if r['closed'] else 'open'}) ===",
                 f"INPUT : {r['input']}", f"OUTPUT: {r['output']}"]
         txt += [f"  - {x}" for x in r["why"]] or ["  - (no changes)"]
         txt.append("")
-    open(f"delivery{a.tag}.txt", "w", encoding="utf-8").write("\n".join(txt))
+    with open(f"delivery{a.tag}.txt", "w", encoding="utf-8") as f:
+        f.write("\n".join(txt))
     print("\n".join(txt))
     voice = ms.voice_audio(score)
     mix = voice
