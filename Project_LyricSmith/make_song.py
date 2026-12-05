@@ -46,6 +46,15 @@ def parse(text):
     return out
 
 
+# consonant groups that can start an English syllable (for moon|light, lit|tle, un|der)
+ONSETS = set("bl br ch cl cr dr fl fr gl gr kn ph pl pr qu sc sh sk sl sm sn sp st sw th tr tw wh wr "
+             "chr sch scr shr spl spr squ str thr".split())
+
+
+def _onset_ok(c):
+    return len(c) <= 1 or c in ONSETS
+
+
 def syllables(word):
     w = word.lower().replace("'", "")
     parts = re.findall(r"[^aeiouy]*[aeiouy]+(?:[^aeiouy]*$)?", w)
@@ -54,6 +63,16 @@ def syllables(word):
     if len(parts) > 1 and re.fullmatch(r"[^aeiouy]+e", parts[-1]) and not parts[-1].endswith("le"):
         last = parts.pop()                           # silent e: dance, peace
         parts[-1] += last
+    for i in range(1, len(parts)):                   # give an illegal onset's head to the previous part
+        c = re.match(r"[^aeiouy]*", parts[i]).group(0)
+        if re.fullmatch(r"[^aeiouy]+le", parts[i]):  # syllabic -le keeps one consonant: lit|tle
+            c = c[:-1]
+        k = 0
+        while not _onset_ok(c[k:]):
+            k += 1
+        if k:
+            parts[i - 1] += c[:k]
+            parts[i] = parts[i][k:]
     return parts
 
 

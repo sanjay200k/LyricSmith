@@ -135,10 +135,11 @@ def show(words, tags):
 
 
 # ---------- words -> notes ----------
-def build_score(lines, bpm, seed, scale, auto, song_speed=None):
+def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
     """song_speed: None = manual markup, [slow]/[fast] line tags work.
     "slow"/"normal"/"fast" (from fit_template) = one speed for the whole
-    song, and [slow]/[fast] line tags are ignored."""
+    song, and [slow]/[fast] line tags are ignored.
+    wiggle: chance (0..1) that a melody note moves one scale step (0 = off)."""
     rnd = random.Random(seed)
     iv = ms.SCALES[scale]; n = len(iv)
     dom = iv.index(7) if 7 in iv else n - 1
@@ -200,15 +201,16 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None):
             target = ((0 if closed else dom) + (2 if rise else 0)) if last_phrase else 2
             start_deg = 1 if pi == 0 else 2
             peak = 2 + 2 * f
-            degs = []
+            degs, wig = [], []
             for j, (w, si) in enumerate(slots):
                 p = j / (m - 1) if m > 1 else 1.0
                 d = round((start_deg + peak * math.sin(math.pi * p)) * (1 - p ** 3) + target * p ** 3)
                 if w["key"] and si == 0:
                     d += 1
-                if rnd.random() < 0.2 and j != m - 1:
+                moved = rnd.random() < wiggle and j != m - 1      # random one-step wiggle
+                if moved:
                     d += rnd.choice([-1, 1])
-                degs.append(max(0, d))
+                degs.append(max(0, d)); wig.append(moved)
             degs[-1] = target
             k = 0
             pn = None
@@ -234,6 +236,8 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None):
                         if w["emph"] == "soft": vol -= 4
                         e = dict(t=s, note=note, style="normal", word=w["clean"],
                                  wid=wid, sidx=si, nsy=len(sy))
+                        if wig[k + si]:
+                            e["wiggled"] = True
                         if w["rep"] > 1:
                             e["style"] = "chant"; e["gate"] = 0.8
                         elif is_func:
@@ -286,9 +290,10 @@ if __name__ == "__main__":
     ap.add_argument("--auto", default="on", choices=["on", "off"])
     ap.add_argument("--backing", action="store_true", help="add chords/bass/drums")
     ap.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
+    ap.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
     a = ap.parse_args()
     lines = ms.parse(open(a.lyrics, encoding="utf-8").read())
-    score, report = build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on")
+    score, report = build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle)
     json.dump(score, open(f"score{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     json.dump(report, open(f"delivery{a.tag}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     txt = []

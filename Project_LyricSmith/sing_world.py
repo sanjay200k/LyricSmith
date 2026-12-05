@@ -2,17 +2,19 @@
 
 How: edge-tts says a WHOLE line (with word times) -> WORLD splits it into
 pitch (f0), spectral envelope (sp) and aperiodicity (ap) -> we throw the
-speech pitch away, stretch only vowels to the score, draw a new pitch curve
-from the score -> WORLD re-synthesises the line -> vocal chain -> mix.
+speech pitch away, stretch only the steady vowel core to the score, draw a new
+pitch curve from the score -> WORLD re-synthesises the line -> vocal chain -> mix.
 
 Needs Python 3.11 venv (pyworld has no 3.14 wheel):
    .venv311\\Scripts\\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w1
    .venv311\\Scripts\\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w1b --backing
-Flags: --voice en-US-GuyNeural  --octave -1 (male range)  --formant 0.0 (-0.15..0.15)
+Flags: --voice en-US-GuyNeural (--voice list / list:en-US = show voices)
+       --octave -1 (male range)  --formant 0.0 (-0.15..0.15)  --wiggle 0.2 (0 = off)
+       --split-test "moonlight little"  (print syllable splits, no song)
        --scale --seed --auto --beat  (same as sing_voice.py)
 Output: sing_world{tag}.wav (24-bit stereo 44.1 kHz), score{tag}.json, delivery{tag}.txt
 """
-import argparse, asyncio, hashlib, json, os, re, shutil, subprocess, time, wave
+import argparse, asyncio, hashlib, json, os, re, shutil, subprocess, sys, time, wave
 import numpy as np
 import pyworld as pw
 from scipy import signal
@@ -25,6 +27,10 @@ FP = 5.0                       # WORLD frame period, ms
 FPS = 1000.0 / FP              # frames per second
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache")
 VOICE = "en-US-GuyNeural"
+CONS_CAP = 1.3                 # consonants never stretch more than this
+CORE_DROP_DB = 7.0             # vowel core = frames within 7 dB of the syllable's vowel peak
+BREATH_DB = -28.0              # breath level below the voice peak
+F0_LO, F0_HI = 75.0, 400.0     # comfortable sung range for the TTS voices (Hz)
 WARN = []                      # fallbacks / warnings, printed at the end
 
 
@@ -96,9 +102,18 @@ def tts_line(text, voice):
     return to_sr(x, sr0), marks
 
 
+def list_voices(prefix=""):
+    """Print edge-tts voices whose name starts with prefix (needs internet)."""
+    import edge_tts
+    vs = asyncio.run(edge_tts.list_voices())
+    for v in sorted(vs, key=lambda v: v["ShortName"]):
+        if v["ShortName"].lower().startswith(prefix.lower()):
+            print(f"{v['ShortName']:40} {v['Gender']:7} {v['Locale']}")
+
+
 # ---------- 2. word alignment ----------
 def _norm(w):
-    return re.sub(r"[^0-9a-z]", "", w.lower())
+    return re.sub(r"[^\w]", "", w.lower())
 
 
 def align_words(marks, words, total_s):
@@ -121,7 +136,27 @@ def align_words(marks, words, total_s):
     return out
 
 
-# ---------- 3. WORLD analysis (cached) ----------
+def snap_spans(spans, en, win_s=0.03):
+    """Move touching word borders to the quietest frame within +-30 ms of edge's mark."""
+    out, w = list(spans), int(win_s * FPS)
+    onset = np.argmax(en > en.max() - 35) / FPS - 0.01    # edge says 0.1 s for word 1; snap to audio
+    if onset > out[0][0]:
+        out[0] = (min(onset, out[0][1] - 0.04), out[0][1])
+    for i in range(1, len(out)):
+        (ps, pe), (s, e) = out[i - 1], out[i]
+        if s - pe > 0.035:                          # a real pause between words: keep it
+            continue
+        k = int(round(s * FPS))
+        lo, hi = max(0, k - w), min(len(en), k + w + 1)
+        if hi - lo < 3:
+            continue
+        ns = (lo + int(np.argmin(en[lo:hi]))) / FPS
+        ns = min(max(ns, ps + 0.02), e - 0.02)
+        out[i - 1], out[i] = (ps, ns), (ns, e)
+    return out
+
+
+# ---------- 3. WORLD analysis (cached) + frame features ----------
 def analyse(x, key):
     npz = os.path.join(CACHE, key + "_world.npz")
     if os.path.exists(npz):
@@ -136,64 +171,207 @@ def analyse(x, key):
     return f0, sp, ap
 
 
+def kbin(nb, hz):
+    """Spectrum bin index of hz (nb = bins in a WORLD frame)."""
+    return int(hz / SR * 2 * (nb - 1))
+
+
+def band_db(sp, lo, hi):
+    return 10 * np.log10(sp[:, kbin(sp.shape[1], lo):kbin(sp.shape[1], hi)].sum(axis=1) + 1e-12)
+
+
 def frame_energy(sp):
     """Low-band (<3 kHz) energy in dB: vowels high, fricatives (s, f, sh) low."""
-    k = int(3000 / SR * 2 * (sp.shape[1] - 1))
-    e = 10 * np.log10(sp[:, :k].sum(axis=1) + 1e-12)
-    return np.convolve(e, np.ones(5) / 5, mode="same")      # 25 ms smooth
+    return np.convolve(band_db(sp, 0, 3000), np.ones(5) / 5, mode="same")   # 25 ms smooth
 
 
 def vowel_like(f0, ap, thr=0.5):
     """Voiced AND periodic below 3 kHz (harvest alone also voices some fricatives)."""
-    k = int(3000 / SR * 2 * (ap.shape[1] - 1))
+    k = kbin(ap.shape[1], 3000)
     return (f0 > 0) & (ap[:, 1:k].mean(axis=1) < thr)
 
 
-# ---------- 4. syllables inside a word (energy/voicing) ----------
-def split_syllables(a, b, nsy, en, voiced):
-    """Word frames [a,b) -> list of (onset0, vowel0, vowel1, coda1) per syllable."""
-    b = max(b, a + 2 * nsy)
-    cuts = list(np.linspace(a, b, nsy + 1).round().astype(int))
-    w = (b - a) / nsy
-    for k in range(1, nsy):                          # move cut to nearest energy valley
-        lo, hi = int(cuts[k] - 0.35 * w), int(cuts[k] + 0.35 * w) + 1
-        lo, hi = max(cuts[k - 1] + 1, lo), min(b - 1, hi)
-        if hi > lo:
-            cuts[k] = lo + int(np.argmin(en[lo:hi]))
+def vowel_strength(sp, voiced):
+    """dB score: 300-3500 Hz energy, minus a penalty when <400 Hz dominates
+    (nasal / liquid murmur: m n l r w). Unvoiced frames get -60."""
+    ev, lo = band_db(sp, 300, 3500), band_db(sp, 50, 400)
+    vs = np.where(voiced, ev - 0.5 * np.maximum(0, lo - ev), -60.0)
+    return smooth(vs, 3)
+
+
+def spectral_flux(sp):
+    """Mean change of the 300-4000 Hz log envelope (dB/frame): big at sound borders."""
+    L = 10 * np.log10(sp[:, kbin(sp.shape[1], 300):kbin(sp.shape[1], 4000)] + 1e-12)
+    fx = np.zeros(len(sp))
+    fx[1:-1] = np.abs(L[2:] - L[:-2]).mean(axis=1) / 2
+    return fx
+
+
+def flatness(sp):
+    """Spectral flatness 300-4000 Hz (0 = peaky/tonal, 1 = flat/noisy)."""
+    s = sp[:, kbin(sp.shape[1], 300):kbin(sp.shape[1], 4000)] + 1e-12
+    return np.exp(np.log(s).mean(axis=1)) / s.mean(axis=1)
+
+
+def features(f0, sp, ap):
+    vow = vowel_like(f0, ap)
+    return dict(en=frame_energy(sp), vs=vowel_strength(sp, vow), fx=spectral_flux(sp),
+                fl=flatness(sp), vow=vow)
+
+
+# ---------- 4. syllables inside a word ----------
+def find_nuclei(vs, a, b, n):
+    """Up to n vowel peaks in [a,b): >= 40 ms apart, with a >= 2 dB dip between them."""
+    seg, peaks = vs[a:b], []
+    for i in np.argsort(seg)[::-1]:
+        if seg[i] < seg.max() - 15 or len(peaks) == n:
+            break
+        if (i > 0 and seg[i] < seg[i - 1]) or (i < len(seg) - 1 and seg[i] < seg[i + 1]):
+            continue                                 # not a local maximum
+        ok = all(abs(p - i) >= 8 and seg[min(p, i):max(p, i) + 1].min() <= min(seg[p], seg[i]) - 2
+                 for p in peaks)
+        if ok:
+            peaks.append(i)
+    return sorted(a + p for p in peaks)
+
+
+def has_coda(txt):
+    return bool(re.search(r"[^aeiouy~]$", txt.lower()))
+
+
+def has_onset(txt):
+    return bool(re.match(r"[^aeiouy~]", txt.lower()))
+
+
+def cut_in_valley(lo, hi, left, right, F):
+    """Cut point in [lo,hi): inside the low 'vowel strength' valley, at a consonant border.
+    Never in the middle of one consonant: start of valley if only the right syllable has a
+    consonant, end if only the left one has, else the biggest spectral change (cluster border)."""
+    vs, fx = F["vs"], F["fx"]
+    if hi - lo < 2:
+        return lo
+    m = lo + int(np.argmin(vs[lo:hi]))
+    r0, r1 = m, m + 1
+    while r0 > lo and vs[r0 - 1] <= vs[m] + 3:
+        r0 -= 1
+    while r1 < hi and vs[r1] <= vs[m] + 3:
+        r1 += 1
+    coda, onset = has_coda(left), has_onset(right)
+    if onset and not coda:
+        return r0
+    if coda and not onset:
+        return r1
+    if coda and onset and r1 - r0 >= 3:
+        return r0 + int(np.argmax(fx[r0:r1]))
+    return m
+
+
+def cut_between(p, q, left, right, F):
+    """Cut between vowel peaks p < q. The consonants between the two vowel cores go to the
+    syllable that spells them; a cluster both spell (moo|n|light, u|n|der) is cut at its inner
+    border: the letter-ratio point, moved to the biggest spectral change near it."""
+    lc1 = vowel_core(p, q, F, p)[1]
+    rc0 = vowel_core(p + 1, q + 1, F, q)[0]
+    if rc0 - lc1 < 2:                                # vowel meets vowel: deepest dip
+        return p + 1 + int(np.argmin(F["vs"][p + 1:q]))
+    coda = re.search(r"[^aeiouy~]*$", left.lower()).group(0)
+    onset = re.match(r"[^aeiouy~]*", right.lower()).group(0)
+    if not coda:
+        return lc1
+    if not onset:
+        return rc0
+    g = lc1 + (rc0 - lc1) * len(coda) / (len(coda) + len(onset))
+    w = max(1, int(0.25 * (rc0 - lc1)))
+    lo, hi = max(lc1 + 1, int(g) - w), min(rc0 - 1, int(g) + w + 1)
+    if hi <= lo:
+        return int(round(g))
+    i = np.arange(lo, hi)
+    return int(i[np.argmax(F["fx"][lo:hi] - 0.05 * np.abs(i - g))])
+
+
+def syllable_cuts(a, b, texts, F):
+    """-> (cut frames [a, ..., b], vowel peaks or None per syllable)."""
+    n = len(texts)
+    if n == 1:
+        return [a, b], [None]
+    peaks = find_nuclei(F["vs"], a, b, n)
+    if len(peaks) == n:                              # one clear vowel per syllable
+        cuts = [a] + [cut_between(p, q, texts[k], texts[k + 1], F)
+                      for k, (p, q) in enumerate(zip(peaks, peaks[1:]))] + [b]
+        return cuts, peaks
+    wts = np.array([max(1, len(t)) for t in texts], float)       # fallback: letter count
+    guess = a + (b - a) * np.cumsum(wts)[:-1] / wts.sum()
+    half = 0.35 * (b - a) / n
+    cuts = [a]
+    for k, g in enumerate(guess):
+        lo, hi = max(cuts[-1] + 2, int(g - half)), min(b - 2, int(g + half) + 1)
+        cuts.append(cut_in_valley(lo, hi, texts[k], texts[k + 1], F) if hi > lo else int(g))
+    return cuts + [b], [None] * n
+
+
+def vowel_core(s0, s1, F, peak=None):
+    """Steady vowel part of syllable [s0,s1): grow from the vowel peak while frames stay
+    within CORE_DROP_DB of it, the envelope is stable (flux < 6 dB) and not noisy."""
+    vs, fx, fl = F["vs"], F["fx"], F["fl"]
+    if peak is None or not s0 <= peak < s1:
+        peak = s0 + int(np.argmax(vs[s0:s1]))
+    if vs[peak] <= -50:                              # nothing voiced: middle half is "vowel"
+        q = (s1 - s0) // 4
+        return s0 + q, max(s0 + q + 1, s1 - q)
+    thr = vs[peak] - CORE_DROP_DB
+    ok = lambda i: vs[i] >= thr and fx[i] < 6 and fl[i] < 0.5
+    v0, v1 = peak, peak + 1
+    while v0 > s0 and ok(v0 - 1):
+        v0 -= 1
+    while v1 < s1 and ok(v1):
+        v1 += 1
+    while v1 - v0 < 3 and (v0 > s0 or v1 < s1):      # at least 15 ms of core
+        if v0 > s0:
+            v0 -= 1
+        if v1 - v0 < 3 and v1 < s1:
+            v1 += 1
+    return v0, v1
+
+
+def split_syllables(a, b, texts, F):
+    """Word frames [a,b) -> [(onset0, core0, core1, coda1)] per syllable."""
+    b = max(b, a + 3 * len(texts))
+    cuts, peaks = syllable_cuts(a, b, texts, F)
     segs = []
-    for k in range(nsy):
+    for k in range(len(texts)):
         s0, s1 = cuts[k], max(cuts[k + 1], cuts[k] + 2)
-        e = en[s0:s1]
-        good = np.where(voiced[s0:s1] & (e >= e.max() - 15))[0]
-        if len(good) < 4:                            # short vowel: take all voiced frames
-            good = np.where(voiced[s0:s1])[0]
-        if len(good) >= 2:
-            v0, v1 = s0 + good[0], s0 + good[-1] + 1
-        else:                                        # fallback: middle half is "vowel"
-            q = (s1 - s0) // 4
-            v0, v1 = s0 + q, max(s0 + q + 1, s1 - q)
-        segs.append((s0, v0, v1, s1))
+        segs.append((s0, *vowel_core(s0, s1, F, peaks[k]), s1))
     return segs
 
 
-# ---------- 5. time map (only vowels stretch) ----------
-def map_syllable(seg, T):
-    """Fractional source frame index for T output frames."""
+# ---------- 5. time map (only the vowel core stretches) ----------
+def drift_walk(n, amp, rng):
+    """Slow random walk, peak +-amp (frames): keeps a held vowel from sounding frozen."""
+    w = np.cumsum(rng.standard_normal(n))
+    w -= np.linspace(w[0], w[-1], n)
+    w = smooth(w, 40)
+    return w / (np.abs(w).max() + 1e-9) * amp
+
+
+def map_syllable(seg, T, rng=None):
+    """-> (fractional source frame per output frame [T], (out onset, out core, out coda))."""
     s0, v0, v1, s1 = seg
     n_on, n_v, n_co = v0 - s0, v1 - v0, s1 - v1
     cons = n_on + n_co
     min_v = max(2, min(n_v, T // 3))
     c = 1.0 if cons + min_v <= T else max(0.3, (T - min_v) / max(1, cons))
-    c = min(c, 1.3)                                  # consonant stretch cap
+    c = min(c, CONS_CAP)
     o_on, o_co = int(round(n_on * c)), int(round(n_co * c))
     o_v = max(1, T - o_on - o_co)
     u = np.arange(o_v) / o_v
-    if o_v >= 2 * n_v:                               # long hold: steady vowel, glide at end
-        u = np.where(u < 0.8, u * 0.5 / 0.8, 0.5 + (u - 0.8) * 0.5 / 0.2)
-    parts = [np.linspace(s0, v0, o_on, endpoint=False),
-             v0 + u * n_v,
+    if o_v >= 2 * n_v:                               # long hold: 85 % of time on first 70 % of core
+        u = np.where(u < 0.85, u * 0.7 / 0.85, 0.7 + (u - 0.85) * 0.3 / 0.15)
+    core = v0 + u * n_v
+    if rng is not None and o_v >= 1.5 * n_v and n_v >= 3:     # envelope drift on stretched vowels
+        core = np.clip(core + drift_walk(o_v, min(1.5, 0.2 * n_v), rng), v0, v1 - 1)
+    parts = [np.linspace(s0, v0, o_on, endpoint=False), core,
              np.linspace(v1, s1, o_co, endpoint=False)]
-    return np.concatenate(parts)[:T]
+    return np.concatenate(parts)[:T], (o_on, o_v, o_co)
 
 
 def interp_frames(m, src):
@@ -213,44 +391,105 @@ def smooth(x, n):
     return np.convolve(np.pad(x, (n // 2, n - 1 - n // 2), mode="edge"), k, mode="valid")
 
 
-def score_midi(syls, offs, N, octave, rng):
-    """Per-frame MIDI curve for a line (continuous, legato)."""
-    base = np.full(N, np.nan)
-    for e, o in zip(syls, offs):
-        T = max(1, int(round(e["dur_s"] * FPS)))
-        tt = np.arange(T) / FPS
-        m = np.full(T, e["note"] + 12 * octave + e.get("detune_cents", 0) / 100.0)
-        g = e.get("glide_from")
-        if g is not None:                            # portamento ~60 ms
-            p = np.clip(tt / 0.06, 0, 1)
-            m += (g - e["note"]) * (1 - p * p * (3 - 2 * p))
-        if e.get("bend_start_st"):                   # scoop
-            m += e["bend_start_st"] * np.exp(-tt / 0.05)
-        if e.get("bend_end_st"):                     # fall
-            m += e["bend_end_st"] * np.clip((tt / e["dur_s"] - 0.7) / 0.3, 0, 1)
-        base[o:o + T] = m[:max(0, N - o)]
-    idx = np.where(~np.isnan(base))[0]               # hold pitch through gaps
-    base = np.interp(np.arange(N), idx, base[idx])
-    base = smooth(base, 5)                            # 25 ms note-to-note transition
-    for e, o in zip(syls, offs):                      # vibrato on top
+def note_midi(e, n, octave):
+    """MIDI curve over the n core frames of one note: note + detune + scoop + fall."""
+    tt = np.arange(n) / FPS
+    m = np.full(n, e["note"] + 12 * octave + e.get("detune_cents", 0) / 100.0)
+    if e.get("bend_start_st"):                       # scoop into the vowel
+        m += e["bend_start_st"] * np.exp(-tt / 0.05)
+    if e.get("bend_end_st"):                         # fall at the end
+        m += e["bend_end_st"] * np.clip((np.arange(n) / max(1, n - 1) - 0.7) / 0.3, 0, 1)
+    return m
+
+
+def bridge(base, a, b):
+    """Cosine slide from base[a-1] to base[b] over frames [a, b)."""
+    y0, y1 = base[a - 1], base[b]
+    p = (np.arange(b - a) + 1) / (b - a + 1)
+    base[a:b] = y0 + (y1 - y0) * (1 - np.cos(np.pi * p)) / 2
+
+
+def transition(c_prev, c_next, glide):
+    """Frames [a,b) where the pitch moves between two vowel cores.
+    Normal: last 60 ms before the next vowel (= its onset consonant), min 40 ms.
+    glide_from (portamento): 80 ms, may slide into the start of the next vowel."""
+    a, b = c_prev[1], c_next[0]
+    if b - a > 12:
+        a = b - 12
+    need = 16 if glide else 8
+    if b - a < need:
+        extra = need - (b - a)
+        if glide:
+            b += min(extra, (c_next[1] - c_next[0]) // 3)
+        else:
+            a -= min(extra // 2, (c_prev[1] - c_prev[0]) // 4)
+            b += min(extra - extra // 2, (c_next[1] - c_next[0]) // 4)
+    return a, b
+
+
+def add_vibrato(base, syls, offs, cores, rng):
+    """Vibrato on the vowel core only; depth grows from 60 % to 100 % over the note."""
+    for e, o, (c0, c1) in zip(syls, offs, cores):
         vc = e.get("vib_cents", 0)
-        if not vc:
+        if not vc or c1 <= c0:
             continue
-        T = max(1, int(round(e["dur_s"] * FPS)))
-        tt = np.arange(min(T, N - o)) / FPS
-        ramp = np.clip((tt - e.get("vib_delay", 0.4) * e["dur_s"]) / 0.2, 0, 1)
-        base[o:o + len(tt)] += ramp * (vc / 100) * np.sin(2 * np.pi * 5.5 * tt)
+        tt = (np.arange(c0, c1) - o) / FPS
+        d0 = e.get("vib_delay", 0.4) * e["dur_s"]
+        ramp = np.clip((tt - d0) / 0.2, 0, 1)
+        grow = 0.6 + 0.4 * np.clip((tt - d0) / max(0.3, e["dur_s"] - d0), 0, 1)
+        tail = np.clip((c1 - np.arange(c0, c1)) / 4, 0, 1)        # fade out, no pitch step
+        rate = 5.5 + rng.uniform(-0.3, 0.3)
+        base[c0:c1] += ramp * grow * tail * vc / 100 * np.sin(2 * np.pi * rate * tt)
+
+
+def pitch_curve(syls, offs, cores, N, octave, rng):
+    """Per-frame MIDI for a line. Notes sit on vowel cores; pitch moves on consonants."""
+    base = np.full(N, np.nan)
+    for e, (c0, c1) in zip(syls, cores):
+        base[c0:c1] = note_midi(e, c1 - c0, octave)
+    for i in range(len(cores) - 1):
+        a, b = transition(cores[i], cores[i + 1], syls[i + 1].get("glide_from") is not None)
+        if 1 <= a < b < N and not np.isnan(base[a - 1]) and not np.isnan(base[b]):
+            bridge(base, a, b)
+    idx = np.where(~np.isnan(base))[0]               # hold pitch through rests
+    base = smooth(np.interp(np.arange(N), idx, base[idx]), 3)
+    add_vibrato(base, syls, offs, cores, rng)
     drift = smooth(rng.standard_normal(N + 80), 60)[:N]   # slow +-3 cent drift
     drift = np.clip(drift / (drift.std() + 1e-9) * 1.5, -3, 3) / 100
     return base + drift
 
 
-# ---------- 7. formant warp ----------
+# ---------- 7. formant warp + note "life" ----------
 def warp_formant(sp, alpha):
     if not alpha:
         return sp
     k = np.arange(sp.shape[1]) / (1 + alpha)          # alpha>0: formants up (brighter)
     return interp_frames(sp.T, k).T
+
+
+def shimmer(n, rng, db=0.35):
+    """Slow random loudness wobble (3-6 Hz), peak +-db dB (stays under 0.5 dB)."""
+    if n < 60:
+        return np.ones(n)
+    sos = signal.butter(2, [3, 6], "bandpass", fs=FPS, output="sos")
+    s = signal.sosfilt(sos, rng.standard_normal(n + 100))[100:]
+    return 10 ** (db * s / (np.abs(s).max() + 1e-9) / 20)
+
+
+def edge_air(n):
+    """Extra aperiodicity at note start (30 ms) and end (50 ms): softer, natural edges."""
+    k = np.arange(n)
+    return 0.10 * np.clip(1 - k / 6, 0, 1) + 0.12 * np.clip(1 - (n - 1 - k) / 10, 0, 1)
+
+
+def syllable_gain(e, n, rng):
+    tt = np.arange(n) / FPS
+    g = np.full(n, 10 ** (e["vol_db"] / 20))
+    if e.get("shape") == "swell":
+        g *= 0.6 + 0.4 * np.sin(np.pi * tt / e["dur_s"])
+    elif e.get("shape") == "fade":
+        g *= 1 - 0.6 * np.clip((tt / e["dur_s"] - 0.4) / 0.6, 0, 1)
+    return g * shimmer(n, rng)
 
 
 # ---------- 8. render one line ----------
@@ -267,94 +506,160 @@ def line_words(line):
     return out
 
 
-def render_line(line, voice, octave, formant, rng):
-    """-> (audio, start_s) for one line, ONE WORLD synthesis."""
+def plan_line(line, voice, octave, rng):
+    """Everything WORLD needs for one line, plus per-syllable frame info."""
     words = line_words(line)
     text = " ".join(w for w, _ in words)
     x, marks = tts_line(text, voice)
     f0s, sp, ap = analyse(x, _key(text, voice))
-    en, voiced = frame_energy(sp), f0s > 0
-    vow = vowel_like(f0s, ap)
-    spans = align_words(marks, [w for w, _ in words], len(x) / SR)
-    onset = np.argmax(en > en.max() - 35) / FPS - 0.01    # edge says 0.1 s for word 1; snap to audio
-    if onset > spans[0][0]:
-        spans[0] = (min(onset, spans[0][1] - 0.04), spans[0][1])
+    F = features(f0s, sp, ap)
+    spans = snap_spans(align_words(marks, [w for w, _ in words], len(x) / SR), F["en"])
     syls = [e for _, sy in words for e in sy]
     t0 = syls[0]["start_s"]
-    t1 = max(e["start_s"] + e["dur_s"] for e in syls)
-    N = int(np.ceil((t1 - t0) * FPS)) + 4
-    src = np.full(N, -1.0)                            # -1 = silence
-    gain = np.zeros(N)
-    vmask = np.zeros(N, bool)                         # inside a vowel -> force voiced
-    offs = []
+    N = int(np.ceil((max(e["start_s"] + e["dur_s"] for e in syls) - t0) * FPS)) + 4
+    P = dict(src=np.full(N, -1.0), gain=np.zeros(N), air=np.zeros(N), core=np.zeros(N, bool),
+             offs=[], cores=[], info=[], syls=syls, t0=t0, N=N, f0s=f0s, sp=sp, ap=ap)
     for (w, sy), (ws, we) in zip(words, spans):
         a = int(ws * FPS)
-        b = min(len(f0s), max(int(np.ceil(we * FPS)), a + 2 * len(sy)))
-        segs = split_syllables(a, b, len(sy), en, vow)
-        for e, seg in zip(sy, segs):
-            o = int(round((e["start_s"] - t0) * FPS)); offs.append(o)
-            T = max(2, int(round(e["dur_s"] * e.get("gate", 1.0) * FPS)))
-            T = min(T, N - o)
-            m = map_syllable(seg, T)
-            src[o:o + len(m)] = m
-            vm = (m >= seg[1]) & (m < seg[2])
-            vmask[o:o + len(m)] |= vm
-            tt = np.arange(len(m)) / FPS
-            g = np.full(len(m), 10 ** (e["vol_db"] / 20))
-            if e.get("shape") == "swell":
-                g *= 0.6 + 0.4 * np.sin(np.pi * tt / e["dur_s"])
-            elif e.get("shape") == "fade":
-                g *= 1 - 0.6 * np.clip((tt / e["dur_s"] - 0.4) / 0.6, 0, 1)
-            gain[o:o + len(m)] = g
+        b = min(len(f0s), max(int(np.ceil(we * FPS)), a + 3 * len(sy)))
+        for e, seg in zip(sy, split_syllables(a, b, [s["t"] for s in sy], F)):
+            o = int(round((e["start_s"] - t0) * FPS))
+            T = min(max(2, int(round(e["dur_s"] * e.get("gate", 1.0) * FPS))), N - o)
+            m, (o_on, o_v, o_co) = map_syllable(seg, T, rng)
+            n = len(m)
+            P["src"][o:o + n] = m
+            P["gain"][o:o + n] = syllable_gain(e, n, rng)
+            P["air"][o:o + n] = edge_air(n)
+            c0, c1 = o + o_on, min(N, o + o_on + o_v)
+            P["core"][c0:c1] = True
+            P["offs"].append(o); P["cores"].append((c0, c1))
+            s0, v0, v1, s1 = seg
+            P["info"].append(dict(word=w, t=e["t"], src=(v0 - s0, v1 - v0, s1 - v1),
+                                  out=(o_on, o_v, o_co), ms=((s0 - a) * FP, (s1 - a) * FP)))
+    return P
+
+
+def synth_line(P, octave, formant, rng):
+    """WORLD synthesis of a planned line -> (audio, start_s, breath)."""
+    src, N, syls = P["src"], P["N"], P["syls"]
+    f0s, sp, ap = P["f0s"], P["sp"], P["ap"]
     live = src >= 0
     s2 = np.where(live, src, 0)
     f_sp = np.exp(interp_frames(np.log(sp + 1e-16), s2))
     f_ap = interp_frames(ap, s2)
+    f_ap = f_ap + P["air"][:, None] * (1 - f_ap)          # airy note edges
     breath = max(e.get("breath", 0) for e in syls)
     if breath:                                         # whisper lines: breathier
         f_ap = f_ap * (1 - 0.5 * breath) + 0.5 * breath
     f_ap[~live] = 1.0
     f_sp = warp_formant(f_sp, formant)
-    v_src = vowel_like(f0s, ap, 0.6)[np.clip(np.round(s2).astype(int), 0, len(voiced) - 1)]
-    v_out = live & (v_src | vmask)
+    v_src = vowel_like(f0s, ap, 0.6)[np.clip(np.round(s2).astype(int), 0, len(f0s) - 1)]
+    v_out = live & (v_src | P["core"])
     v_out = np.convolve(v_out, np.ones(3), "same") >= 2   # fill 1-frame holes
     v_out &= live
-    midi = score_midi(syls, offs, N, octave, rng)
+    midi = pitch_curve(syls, P["offs"], P["cores"], N, octave, rng)
     f0 = np.where(v_out, ms.midi_hz(midi), 0.0)
     y = pw.synthesize(np.ascontiguousarray(f0), np.ascontiguousarray(f_sp),
                       np.ascontiguousarray(f_ap), SR, FP)
-    gs = np.interp(np.arange(len(y)) / SR * FPS, np.arange(N), gain)
+    gs = np.interp(np.arange(len(y)) / SR * FPS, np.arange(N), P["gain"])
     gs = smooth(gs, int(0.010 * SR))                  # 10 ms gain smoothing
-    return y * gs, t0, breath
+    return y * gs, P["t0"], breath
 
 
-def breath_noise(rng, level=0.02):
-    """~150 ms band-passed breath."""
-    n = int(0.15 * SR)
-    sos = signal.butter(2, [900, 5000], "bandpass", fs=SR, output="sos")
-    x = signal.sosfilt(sos, rng.standard_normal(n))
-    env = np.sin(np.pi * np.arange(n) / n) ** 2
-    return x / (np.abs(x).max() + 1e-9) * env * level
+def render_line(line, voice, octave, formant, rng):
+    """-> (audio, start_s, breath) for one line, ONE WORLD synthesis."""
+    return synth_line(plan_line(line, voice, octave, rng), octave, formant, rng)
+
+
+def breath_noise(rng, dur):
+    """Inhale-like breath, peak 1: noise through two soft resonances, rise 60 % / fall 40 %."""
+    n = int(dur * SR)
+    x = signal.sosfilt(signal.butter(2, [500, 6000], "bandpass", fs=SR, output="sos"),
+                       rng.standard_normal(n))
+    for fc, g in ((rng.uniform(1000, 1500), 6.0), (rng.uniform(2300, 2900), 4.0)):
+        b, a = peaking(fc, g, 2.0)
+        x = signal.lfilter(b, a, x)
+    x = signal.sosfilt(signal.butter(1, 3500, "lowpass", fs=SR, output="sos"), x)
+    k = np.arange(n) / n
+    env = np.where(k < 0.6, np.sin(np.pi * k / 1.2) ** 2, np.cos(np.pi * (k - 0.6) / 0.8) ** 2)
+    y = x * env
+    return y / (np.abs(y).max() + 1e-9)
+
+
+def add_breaths(out, marks, rng):
+    """Breath before lines after a gap >= 0.3 s (150-300 ms long, BREATH_DB below voice peak)."""
+    peak = np.abs(out).max() + 1e-9
+    for t0, gap, whisper in marks:
+        dur = float(np.clip(gap - 0.06, 0.15, 0.30)) if gap >= 0.3 else 0.2
+        lvl = 10 ** ((-22.0 if whisper else BREATH_DB) / 20) * peak
+        b = breath_noise(rng, dur) * lvl
+        s = max(0, int((t0 - 0.03) * SR) - len(b))
+        out[s:s + len(b)] += b[:len(out) - s]
 
 
 def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1):
     """Score -> dry mono voice at 44.1 kHz."""
     rng = np.random.default_rng(seed)
     lines = [l for l in score if l["syllables"]]
+    if not lines:
+        raise ValueError("score has no syllables to sing (empty lyrics?)")
     end = max(e["start_s"] + e["dur_s"] for l in lines for e in l["syllables"])
     out = np.zeros(int((end + 2.5) * SR))
-    prev_end = 0.0
+    breaths, prev_end = [], None
     for li, line in enumerate(lines):
         y, t0, br = render_line(line, voice, octave, formant, rng)
         a = int(t0 * SR)
         out[a:a + len(y)] += y[:len(out) - a]
-        if br or (li > 0 and t0 - prev_end > 0.35):      # breath before line
-            b = breath_noise(rng, 0.03 if br else 0.012)
-            s = max(0, a - len(b) - int(0.02 * SR))
-            out[s:s + len(b)] += b[:len(out) - s] * (np.abs(y).max() + 1e-9)
-        prev_end = t0 + len(y) / SR
+        gap = t0 - prev_end if prev_end is not None else 0.0
+        if br or gap >= 0.3:
+            breaths.append((t0, gap, br))
+        prev_end = max(e["start_s"] + e["dur_s"] for e in line["syllables"])
         print(f"  line {li + 1}/{len(lines)} done")
+    add_breaths(out, breaths, rng)
     return out / (np.abs(out).max() + 1e-9) * 0.9
+
+
+# ---------- 8b. checks + diagnostics ----------
+def check_range(score, octave):
+    """Warn when sung notes leave the comfortable TTS range (F0_LO..F0_HI Hz)."""
+    notes = [e["note"] + 12 * octave for l in score for e in l["syllables"]]
+    if not notes:
+        return
+    lo, hi = ms.midi_hz(min(notes) - 0.5), ms.midi_hz(max(notes) + 0.5)   # +-vibrato/bend margin
+    print(f"sung range {lo:.0f}-{hi:.0f} Hz (octave {octave:+d})")
+    if lo < F0_LO or hi > F0_HI:
+        warn(f"sung range {lo:.0f}-{hi:.0f} Hz is outside {F0_LO:.0f}-{F0_HI:.0f} Hz; "
+             f"try --octave {octave + 1 if lo < F0_LO else octave - 1}")
+
+
+def split_test(words, voice):
+    """Print how each word (said alone by TTS) is split into syllables."""
+    for w in words:
+        x, marks = tts_line(w, voice)
+        f0, sp, ap = analyse(x, _key(w, voice))
+        F = features(f0, sp, ap)
+        (ws, we), = snap_spans(align_words(marks, [w], len(x) / SR), F["en"])
+        a, b = int(ws * FPS), min(len(f0), int(np.ceil(we * FPS)))
+        texts = ms.syllables(w)
+        segs = split_syllables(a, b, texts, F)
+        print(f"{w:10} " + " | ".join(
+            f"{t} {(s0 - a) * FP:.0f}-{(s1 - a) * FP:.0f} ms (core {(v0 - a) * FP:.0f}-{(v1 - a) * FP:.0f})"
+            for t, (s0, v0, v1, s1) in zip(texts, segs)))
+
+
+def frame_report(score, voice, octave, names, seed=1):
+    """Source vs output frame counts (onset/core/coda) for the first syllables of these words."""
+    rng, rows, want = np.random.default_rng(seed), [], {n.lower() for n in names}
+    for line in score:
+        if not want & {e["word"].lower() for e in line["syllables"]}:
+            continue
+        for d in plan_line(line, voice, octave, rng)["info"]:
+            if d["word"].lower() in want:
+                rows.append(d)
+        want -= {d["word"].lower() for d in rows}
+        if not want:
+            break
+    return rows
 
 
 # ---------- 9. vocal chain ----------
@@ -537,24 +842,33 @@ if __name__ == "__main__":
     ap_.add_argument("--seed", type=int, default=1)
     ap_.add_argument("--tag", default="")
     ap_.add_argument("--auto", default="on", choices=["on", "off"])
-    ap_.add_argument("--voice", default=VOICE, help="edge-tts voice (default en-US-GuyNeural)")
+    ap_.add_argument("--voice", default=VOICE,
+                     help="edge-tts voice (default en-US-GuyNeural); 'list' or 'list:en-US' shows voices")
     ap_.add_argument("--backing", action="store_true")
     ap_.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
     ap_.add_argument("--formant", type=float, default=0.0, help="-0.15..0.15 envelope warp")
     ap_.add_argument("--octave", type=int, default=-1, help="shift score octaves (-1 = male range)")
+    ap_.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
+    ap_.add_argument("--split-test", help="words to split and print, e.g. \"moonlight little\"")
     a = ap_.parse_args()
+    if a.voice.lower().startswith("list"):
+        list_voices(a.voice.split(":", 1)[1] if ":" in a.voice else ""); sys.exit()
+    if a.split_test:
+        split_test(a.split_test.split(), a.voice); sys.exit()
     if not -0.15 <= a.formant <= 0.15:
         a.formant = float(np.clip(a.formant, -0.15, 0.15)); warn(f"--formant clipped to {a.formant}")
+    a.wiggle = float(np.clip(a.wiggle, 0.0, 1.0))
     T0 = time.time()
     with open(a.lyrics, encoding="utf-8-sig") as f:
         lines = ms.parse(f.read())
-    score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on")
+    score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle)
     with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False, indent=2)
     with open(f"delivery{a.tag}.txt", "w", encoding="utf-8") as f:
         for r in report:
             f.write(f"LINE {r['line']}\nINPUT : {r['input']}\nOUTPUT: {r['output']}\n")
             f.write("\n".join(f"  - {x}" for x in r["why"]) + "\n\n")
+    check_range(score, a.octave)
     print(f"singing {len(score)} lines with {a.voice} (WORLD), wait...")
     dry = render_world(score, a.voice, a.octave, a.formant, a.seed)
     st = vocal_chain(dry)
