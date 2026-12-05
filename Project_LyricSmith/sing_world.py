@@ -21,6 +21,7 @@ from scipy import signal
 from scipy.ndimage import minimum_filter1d
 import make_song as ms
 import delivery as dv
+import export as ex
 
 SR = 44100
 FP = 5.0                       # WORLD frame period, ms
@@ -764,44 +765,66 @@ def vocal_chain(x, wet=0.15):
 
 
 # ---------- 10. loudness, limiter, mix, write ----------
-def _biquad_shelf(f0, gain_db, q=0.707, sr=SR):
-    A = 10 ** (gain_db / 40); w = 2 * np.pi * f0 / sr; al = np.sin(w) / (2 * q); c = np.cos(w)
-    b = [A * ((A + 1) + (A - 1) * c + 2 * np.sqrt(A) * al), -2 * A * ((A - 1) + (A + 1) * c),
-         A * ((A + 1) + (A - 1) * c - 2 * np.sqrt(A) * al)]
-    a = [(A + 1) - (A - 1) * c + 2 * np.sqrt(A) * al, 2 * ((A - 1) - (A + 1) * c),
-         (A + 1) - (A - 1) * c - 2 * np.sqrt(A) * al]
-    return np.array(b) / a[0], np.array(a) / a[0]
+def k_weighting(sr):
+    """ITU-R BS.1770-4 K-weighting (shelf + high-pass) for any sample rate.
+    Constants are the analog prototype of the standard's 48 kHz filters."""
+    f0, G, Q = 1681.974450955533, 3.999843853973347, 0.7071752369554196
+    K = np.tan(np.pi * f0 / sr); Vh = 10 ** (G / 20); Vb = Vh ** 0.4996667741545416
+    a0 = 1 + K / Q + K * K
+    shelf = ([(Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0],
+             [1.0, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0])
+    f0, Q = 38.13547087602444, 0.5003270373238773
+    K = np.tan(np.pi * f0 / sr); a0 = 1 + K / Q + K * K
+    hp = ([1.0, -2.0, 1.0], [1.0, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0])
+    return shelf, hp
 
 
 def lufs(st, sr=SR):
-    """Approx integrated loudness (BS.1770 K-weight + gating). st: (ch, n)."""
+    """Integrated loudness, ITU-R BS.1770-4 / EBU R128: K-weighting, 400 ms blocks with
+    75 % overlap, absolute gate -70 LUFS, relative gate -10 LU. st: (ch, n), L/R weight 1."""
     st = np.atleast_2d(st)
-    b1, a1 = _biquad_shelf(1681, 4.0, sr=sr)
-    hp = signal.butter(2, 38, "highpass", fs=sr, output="sos")
-    k = np.array([signal.sosfilt(hp, signal.lfilter(b1, a1, c)) for c in st])
-    blk, hop = int(0.4 * sr), int(0.1 * sr)
+    (b1, a1), (b2, a2) = k_weighting(sr)
+    k = np.array([signal.lfilter(b2, a2, signal.lfilter(b1, a1, c)) for c in st])
+    blk, hop = int(round(0.4 * sr)), int(round(0.1 * sr))
     if k.shape[1] < blk:
         return -70.0
-    ms_ = np.array([(k[:, i:i + blk] ** 2).mean(axis=1).sum()
-                    for i in range(0, k.shape[1] - blk, hop)])
-    L = -0.691 + 10 * np.log10(ms_ + 1e-12)
-    g = ms_[L > -70]
+    cs = np.concatenate([np.zeros((len(k), 1)), np.cumsum(k ** 2, axis=1)], axis=1)
+    starts = np.arange(0, k.shape[1] - blk + 1, hop)
+    z = ((cs[:, starts + blk] - cs[:, starts]) / blk).sum(axis=0)      # mean square per block
+    L = -0.691 + 10 * np.log10(z + 1e-20)
+    g = z[L > -70]
     if not len(g):
         return -70.0
     rel = -0.691 + 10 * np.log10(g.mean()) - 10
-    g = ms_[(L > -70) & (L > rel)]
+    g = z[(L > -70) & (L > rel)]
     return float(-0.691 + 10 * np.log10(g.mean()))
 
 
+def true_peak_track(st, os_=4):
+    """Per-sample true peak (max over channels of a 4x oversampled signal)."""
+    st = np.atleast_2d(st)
+    up = np.array([signal.resample_poly(c, os_, 1) for c in st])
+    return np.abs(up).max(axis=0)[:st.shape[1] * os_].reshape(-1, os_).max(axis=1)
+
+
+def true_peak_db(st):
+    return float(20 * np.log10(true_peak_track(st).max() + 1e-12))
+
+
 def limit(st, ceil_db=-1.0, look_ms=5):
-    """Lookahead brickwall limiter (vectorised)."""
+    """Lookahead limiter on TRUE peak (4x oversampled check), ceiling ceil_db dBTP."""
     thr = 10 ** (ceil_db / 20)
-    peak = np.abs(st).max(axis=0)
-    req = np.minimum(1.0, thr / np.maximum(peak, 1e-9))
     L = int(look_ms / 1000 * SR)
-    g = minimum_filter1d(req, 2 * L + 1)
-    g = smooth(g, L + 1)
-    return np.clip(st * g, -thr, thr)
+    for _ in range(4):                                # gain changes can move inter-sample peaks
+        req = np.minimum(1.0, thr / np.maximum(true_peak_track(st), 1e-9))
+        if req.min() >= 1.0:
+            break
+        g = smooth(minimum_filter1d(req, 2 * L + 1), L + 1)
+        st = st * np.minimum(g, 1.0)
+    tp = true_peak_track(st).max()
+    if tp > thr:                                      # last resort: trim the whole mix
+        st = st * (thr / tp)
+    return st
 
 
 def master(voice_st, back=None, target=-14.0):
@@ -811,8 +834,14 @@ def master(voice_st, back=None, target=-14.0):
         bst = np.stack([back, back])
         gb = 10 ** ((lufs(voice_st) - 3.0 - lufs(bst)) / 20)   # voice 3 dB above backing
         mix = voice_st + bst * gb
-    mix = mix * 10 ** ((target - lufs(mix)) / 20)
-    return limit(mix)
+    gain = target - lufs(mix)
+    for _ in range(3):                                # limiting lowers loudness: top it up
+        out = limit(mix * 10 ** (gain / 20))
+        miss = target - lufs(out)
+        if abs(miss) < 0.1:
+            break
+        gain += miss
+    return out
 
 
 def write_wav24(path, st):
@@ -825,11 +854,13 @@ def write_wav24(path, st):
 
 
 def write_mp3(wav):
+    """320 kbit/s MP3 next to the wav, only if ffmpeg is on PATH."""
     if not shutil.which("ffmpeg"):
-        print("ffmpeg not found on PATH, MP3 skipped")
+        warn("ffmpeg not found on PATH, MP3 skipped. Install it with:  winget install Gyan.FFmpeg"
+             "  (then open a NEW terminal)")
         return None
     mp3 = wav[:-4] + ".mp3"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-b:a", "192k", mp3], check=True)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-b:a", "320k", mp3], check=True)
     return mp3
 
 
@@ -880,9 +911,11 @@ if __name__ == "__main__":
     wav = f"sing_world{a.tag}.wav"
     write_wav24(wav, out)
     mp3 = write_mp3(wav)
-    print(f"render time {time.time() - T0:.1f} s | peak {20 * np.log10(np.abs(out).max()):.1f} dBFS"
-          f" | {lufs(out):.1f} LUFS")
+    mid = ex.write_midi(f"sing_world{a.tag}.mid", score, a.bpm, a.octave)
+    lrc = ex.write_lrc(f"sing_world{a.tag}.lrc", score, os.path.basename(a.lyrics))
+    print(f"render time {time.time() - T0:.1f} s | sample peak {20 * np.log10(np.abs(out).max()):.1f} dBFS"
+          f" | true peak {true_peak_db(out):.1f} dBTP | {lufs(out):.1f} LUFS")
     if WARN:
         print("fallbacks/warnings:", *WARN, sep="\n  - ")
-    print("wrote", *[os.path.abspath(p) for p in (wav, mp3, f"score{a.tag}.json",
+    print("wrote", *[os.path.abspath(p) for p in (wav, mp3, mid, lrc, f"score{a.tag}.json",
                                                   f"delivery{a.tag}.txt") if p], sep="\n  ")

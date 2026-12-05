@@ -4,7 +4,9 @@
 
 Prints: median pitch error (cents) vs score, the same after removing one global
 offset (fair for the old renderer, whose key is the TTS speaking pitch),
-% voiced frames inside sung notes, peak dBFS, approx LUFS.
+% voiced frames inside sung notes, sample peak dBFS, true peak dBTP (4x oversampled),
+BS.1770 LUFS. --frames bright,little also prints onset/core/coda frame counts
+(source -> output) from the CURRENT sing_world renderer.
 """
 import argparse, json, wave
 import numpy as np
@@ -32,6 +34,7 @@ def read_wav(path):
 def evaluate(path, score_path, octave):
     st, sr = read_wav(path)
     peak = 20 * np.log10(np.abs(st).max() + 1e-12)
+    tpk = sw.true_peak_db(st)
     loud = sw.lufs(st, sr)
     x = signal.resample_poly(st.mean(axis=0), EV_SR, sr) if sr != EV_SR else st.mean(axis=0)
     x = np.ascontiguousarray(x, dtype=np.float64)
@@ -57,7 +60,8 @@ def evaluate(path, score_path, octave):
                 pitch_err_cents=float(np.median(np.abs(errs))) if len(errs) else float("nan"),
                 pitch_err_offset_removed=float(np.median(np.abs(errs - off))) if len(errs) else float("nan"),
                 global_offset_cents=float(off),
-                voiced_pct=100.0 * vcount / max(1, ncount), peak_dbfs=float(peak), lufs=float(loud))
+                voiced_pct=100.0 * vcount / max(1, ncount), peak_dbfs=float(peak),
+                true_peak_dbtp=tpk, lufs=float(loud))
 
 
 if __name__ == "__main__":
@@ -65,8 +69,17 @@ if __name__ == "__main__":
     ap.add_argument("wav")
     ap.add_argument("score")
     ap.add_argument("--octave", type=int, default=-1, help="octave the renderer used")
+    ap.add_argument("--frames", default="", help="words for a frame report, e.g. bright,little")
+    ap.add_argument("--voice", default=sw.VOICE)
     a = ap.parse_args()
     r = evaluate(a.wav, a.score, a.octave)
     print(f"{r['file']}: notes={r['notes_measured']} | pitch err median {r['pitch_err_cents']:.1f} c"
           f" (offset-removed {r['pitch_err_offset_removed']:.1f} c, global offset {r['global_offset_cents']:+.0f} c)"
-          f" | voiced {r['voiced_pct']:.0f}% | peak {r['peak_dbfs']:.1f} dBFS | {r['lufs']:.1f} LUFS")
+          f" | voiced {r['voiced_pct']:.0f}% | peak {r['peak_dbfs']:.1f} dBFS"
+          f" | true peak {r['true_peak_dbtp']:.1f} dBTP | {r['lufs']:.1f} LUFS")
+    if a.frames:
+        with open(a.score, encoding="utf-8") as f:
+            sc = json.load(f)
+        for d in sw.frame_report(sc, a.voice, a.octave, a.frames.split(",")):
+            print(f"  {d['word']:8} {d['t']:6} onset/core/coda frames: source {tuple(map(int, d['src']))}"
+                  f" -> output {tuple(map(int, d['out']))}  (1 frame = 5 ms)")
