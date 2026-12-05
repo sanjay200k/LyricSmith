@@ -33,3 +33,12 @@ cache/
 
 # output folder (renders, exports)
 out/
+
+# more generated outputs
+score.json
+plan_from_markup*.json
+*.mid
+*.lrc
+preview*.wav
+.idea/
+.pytest_cache/
