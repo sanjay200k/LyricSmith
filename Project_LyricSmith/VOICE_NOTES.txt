@@ -1,48 +1,49 @@
 LYRICSMITH - VOICE NOTES (sing_world.py)
 ========================================
-Date: 2026-12-04
+First written 2026-12-04. Updated 2026-12-05 after the fix round (see FIX_REPORT.txt).
 
 WHAT WAS BUILT
 --------------
-sing_world.py  New singing renderer: render_world(score, voice, octave, formant, seed).
-               sing_voice.py is unchanged, so you can compare old and new.
-eval_voice.py  Measures a sung wav against its score: pitch error, voiced %, peak, LUFS.
+sing_world.py  Singing renderer: render_world(score, voice, octave, formant, seed).
+               sing_voice.py is unchanged in sound, so you can compare old and new.
+eval_voice.py  Measures a sung wav against its score: pitch error, voiced %, sample peak,
+               true peak (dBTP), BS.1770 LUFS, and --frames bright,little frame counts.
+export.py      score -> .mid melody (with lyric events) and .lrc timed lyrics.
 
 How render_world works, step by step:
- 1. TTS: edge-tts speaks one WHOLE LINE per call with en-US-GuyNeural. It also returns
-    the time of each word. The audio and word times are saved in cache/, so a rerun
-    does not call the internet again.
-    Edge always says word 1 starts at 0.100 s. We move that start to where the sound
-    really begins.
- 2. WORLD analysis at 44.1 kHz, 5 ms frames: harvest + stonemask (pitch), cheaptrick
-    (spectral envelope), d4c (aperiodicity). This is also cached (cache/*_world.npz).
- 3. Syllables: each word is split at energy dips into the number of syllables the score
-    wants. Inside each syllable the vowel = frames that are voiced, periodic below
-    3 kHz and loud. Before the vowel = onset consonant, after it = coda consonant.
- 4. Time map: consonants keep their real length. If the note is too short they shrink
-    (to no less than 0.3x); they never stretch more than 1.3x. Only the vowel stretches
-    to fill dur_s. Envelope frames are interpolated, not repeated. On long holds the
-    first 80 % of the note holds the start of the vowel, and the glide to its end
-    comes last. The coda goes at the end of the sounding part (dur_s * gate).
- 5. Pitch: the speech pitch is thrown away. The new f0 is built from the score:
-    note (+ --octave), detune_cents, glide_from (60 ms), bend_start_st (scoop),
-    bend_end_st (fall), 25 ms smoothing between notes, vib_cents at 5.5 Hz after
-    vib_delay (0.2 s ramp-in), and a slow random drift of +-3 cents.
-    A frame is voiced only if the source frame is periodic or it is inside a vowel,
-    so s / sh / t stay as noise.
- 6. Legato: each line is ONE WORLD synthesis, with no fades per syllable. The gain curve
-    comes from vol_db, swell/fade and gate, smoothed over 10 ms. A short breath noise is
-    added before each line that comes after a gap. Lines with "breath" (whisper) also
-    get more aperiodicity, so they sound breathier.
- 7. --formant (-0.15..0.15) warps the envelope: + = brighter / smaller, - = darker.
- 8. Vocal chain (scipy): high-pass 80 Hz, +2 dB at 3 kHz, de-esser 6-8 kHz,
-    compressor 3:1 at -18 dB (5/80 ms), Freeverb-style plate (about 1.2 s, 15 % wet,
-    L/R different), stereo out.
- 9. Master: with --backing, make_song.backing_audio(..., sr=44100) is used. It already
-    supports 44.1 kHz, so no resampling is needed. The voice sits 3 LU above the
-    backing. Then the mix is normalised to -14 LUFS and a lookahead limiter holds it at
-    -1 dBFS. Output: 24-bit stereo 44.1 kHz WAV. MP3 only if ffmpeg is on PATH (it is
-    not on this PC, so the MP3 is skipped).
+ 1. TTS: edge-tts speaks one WHOLE LINE per call (default en-US-GuyNeural, --voice list shows
+    others). It also returns the time of each word. Audio + word times are cached in cache/.
+ 2. Word borders: edge's word times, each border moved to the quietest frame within +-30 ms.
+    Edge always says word 1 starts at 0.100 s; we move it to where the sound really begins.
+ 3. WORLD analysis at 44.1 kHz, 5 ms frames: harvest + stonemask (pitch), cheaptrick
+    (spectral envelope), d4c (aperiodicity). Cached (cache/*_world.npz).
+ 4. Frame features (NEW): 300-3500 Hz energy, a penalty when <400 Hz energy is stronger
+    (nasal / liquid murmur: m n l r w), spectral flux (envelope change), flatness, voicing.
+ 5. Syllables (NEW): one vowel peak per syllable. The consonants between two vowel cores go
+    to the syllable that spells them (text syllables now: moon|light, lit|tle, un|der).
+    A cluster both spell is cut at its inner border. Fallback: letter count + energy valley.
+ 6. Vowel core (NEW): grow from the vowel peak while frames stay within 7 dB, the envelope
+    is stable (flux < 6 dB) and not noisy. Everything before = onset, after = coda.
+    So voiced consonants (b r l m n w y v z) are no longer stretched like a vowel.
+ 7. Time map: consonants keep their real length (shrink to 0.3x on short notes, never more
+    than 1.3x). Only the core stretches. Long holds: 85 % of the time on the first 70 % of
+    the core. Stretched cores get a slow random envelope drift (+-1.5 frames).
+ 8. Pitch (NEW): the speech pitch is thrown away. Each note sits on its vowel core
+    (note + --octave + detune, scoop/fall). The pitch moves during the consonants before the
+    next vowel (last 60 ms, min 40 ms); portamento slides 80 ms. Vibrato only on the core,
+    depth grows from 60 % to 100 %, rate 5.2-5.8 Hz, fades out at the core end. Slow random
+    drift +-3 cents. Voiced only where the source is periodic or inside a core.
+ 9. Note life (NEW): more aperiodicity at note start (30 ms) and end (50 ms); amplitude
+    shimmer 3-6 Hz, +-0.35 dB on notes >= 0.3 s.
+10. Legato: each line is ONE WORLD synthesis. Gain from vol_db, swell/fade, gate, 10 ms smooth.
+11. Breath (NEW): filtered noise with two random resonances, rise 60 % / fall 40 %,
+    150-300 ms, before lines after a gap >= 0.3 s, -28 dB below the voice peak.
+12. --formant (-0.15..0.15) warps the envelope: + = brighter / smaller, - = darker.
+13. Vocal chain (scipy): high-pass 80 Hz, +2 dB at 3 kHz, de-esser 6-8 kHz, compressor 3:1
+    at -18 dB, Freeverb-style plate (~1.2 s, 15 % wet), stereo out.
+14. Master (NEW): exact BS.1770-4 loudness -14 LUFS (re-checked after limiting), lookahead
+    limiter on TRUE peak (4x oversampled) at -1 dBTP. 24-bit stereo 44.1 kHz WAV.
+    MP3 320k only if ffmpeg is on PATH (winget install Gyan.FFmpeg). Also .mid and .lrc.
 
 HOW TO RUN
 ----------
@@ -50,62 +51,46 @@ HOW TO RUN
              .venv311\Scripts\python.exe -m pip install -r requirements.txt
   .venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w1
   .venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w1b --backing
-  options: --voice en-US-GuyNeural  --octave -1  --formant 0.0  --scale  --seed  --auto
-           --beat ballad|pop|none
-  measure: .venv311\Scripts\python.exe eval_voice.py sing_world_w1.wav score_w1.json
-  old A/B: .venv\Scripts\python.exe sing_voice.py --lyrics sing.txt --bpm 80 --tag _old --engine edge
-Outputs: sing_world{tag}.wav, score{tag}.json, delivery{tag}.txt in the current folder.
-cache/ sits next to the script and is git-ignored.
+  options: --voice en-US-GuyNeural | list | list:en-US   --octave -1   --wiggle 0.2
+           --formant 0.0  --scale  --seed  --auto  --beat ballad|pop|none
+           --split-test "moonlight little"   (print syllable splits only)
+  measure: .venv311\Scripts\python.exe eval_voice.py sing_world_w1.wav score_w1.json --frames bright,little
+  play:    (New-Object Media.SoundPlayer "$PWD\sing_world_w1.wav").PlaySync()
+Outputs: sing_world{tag}.wav/.mid/.lrc, score{tag}.json, delivery{tag}.txt in the current
+folder. cache/ sits next to the script and is git-ignored.
 
-RESULTS (sing.txt, bpm 80, seed 1)
-----------------------------------
- file                 pitch err (median)  offset-removed  voiced  peak       loudness
- sing_world_w1.wav    2.2 cents           2.2 cents       99 %    -1.0 dBFS  -14.0 LUFS
- sing_world_w1b.wav   (same voice as w1)  -               -       -1.0 dBFS  -14.0 LUFS
- sing_old.wav         1735 cents          393 cents       87 %    -1.9 dBFS  -22.2 LUFS
- sing_oldb.wav        (mix)               400 cents       96 %    -1.9 dBFS  -18.4 LUFS
- - Pitch for files with backing cannot be measured with harvest: it follows the bass and
-   pad. w1b uses the same voice render as w1.
- - The old renderer is about 17 semitones off (it keeps the speaking pitch). Even after
-   removing that offset it is ~4 semitones off, because the speech intonation is kept.
- - Voiced % comes from harvest, which is lenient at note edges. On the dry voice,
-   ~89 % of frames are periodic.
- Render time: first run ~100 s (12 TTS calls + WORLD analysis, plus ~12 s of scipy
- import on a cold disk). Cached rerun: ~9-20 s wall (6-17 s inside the script, most of
- it the reverb). The old sing_voice.py --engine edge takes ~42 s.
+RESULTS (sing.txt, bpm 80, seed 1; new meter for all rows)
+----------------------------------------------------------
+ file                  pitch err  voiced  peak       true peak   loudness
+ sing_world_base.wav   2.2 c      99 %    -1.0 dBFS  -0.9 dBTP   -14.0 LUFS   (before fixes)
+ sing_world_fix.wav    2.1 c      99 %    -1.0 dBFS  -1.0 dBTP   -14.0 LUFS   (after fixes)
+ sing_world_fixb.wav   (mix)      -       -1.0 dBFS  -1.0 dBTP   -14.0 LUFS
+ japan.txt _fix        1.5 c      99 %    -2.5 dBFS  -2.5 dBTP   -14.0 LUFS
+ ChristopherNeural     1.7 c      99 %    (japan.txt)
+ Older A/B (2026-12-04, old meter): sing_voice.py --engine edge = 1735 c off (393 c after
+ removing the global offset), 87 % voiced, -22 LUFS.
+ Frame counts "bright" (onset/core/coda): before 0/64/33 -> 0/117/33, after 19/30/42 -> 19/89/42.
+ Render time: ~18-30 s for sing.txt from cache (about 2x the old renderer: more analysis).
 
 KNOWN LIMITS
 ------------
- - It is still a SPEAKING voice that is re-pitched. The timbre is speech-like. There is
-   no singer's formant, and long vowels can sound "frozen" or buzzy (static envelope).
- - --octave -1 is the default, because the score is centred on D4 and that is too high
-   for a male voice. The pitch error is measured against note + 12 * octave.
- - Syllable split uses energy and voicing, not phonemes. Some words get odd splits
-   (e.g. "moonlight" 2nd syllable, words whose spelling syllables differ from the sound).
- - Edge word times are good, but only for words, not phonemes. If TTS returns a
-   different number of words than the score, the words are spread by letter count
-   (WARN is printed).
- - If edge-tts fails (no internet), it falls back to Windows SAPI per line. SAPI gives
-   no word times, so the words are spread by letter count. Lower quality.
- - Onset consonants start ON the beat (real singers put them slightly before it).
- - The breath noise is synthetic band-passed noise, not a real breath.
- - LUFS is an approximation (K-weighting + gating, not certified). The limiter uses
-   sample peak, not true peak.
- - Needs internet for new lines (cached afterwards). edge-tts is an unofficial client
-   for a Microsoft service; it could stop working.
+ - Still a SPEAKING voice re-pitched. Speech-like timbre, no singer's formant.
+ - "Note life" (drift, shimmer, edge air) is subtle; it did not change our held-note metric.
+   Judge by ear.
+ - Syllable cuts use acoustics + spelling, not phonemes. "moonlight" n/l border is a guess.
+   Spelling syllables can differ from sound (whi|skers).
+ - The range check (75-400 Hz) suits male voices; it warns too early for female voices.
+ - If TTS returns a different number of words than the score, words are spread by letters.
+ - If edge-tts fails (no internet), Windows SAPI per line (no word times, lower quality).
+ - Onset consonants start ON the beat (real singers start them slightly before).
+ - Tamil script words are one syllable each.
+ - edge-tts is an unofficial client for a Microsoft service; it could stop working.
 
 NEXT IDEAS
 ----------
- 1. Phoneme alignment (e.g. Montreal Forced Aligner or a CTC aligner) for exact
-    consonant/vowel borders. Check its license and that it runs on Windows.
+ 1. Phoneme alignment (Montreal Forced Aligner or a CTC aligner) for exact borders.
+    Check its license and that it runs on Windows.
  2. Shift onset consonants before the beat so the vowel lands on it.
- 3. Small envelope "life" on long vowels: slow formant wobble, tie vibrato to a slight
-    amplitude tremolo.
- 4. Singer's formant: +3 dB around 2.8-3.2 kHz, applied to voiced frames only, done
-    inside WORLD.
- 5. DiffSinger (OpenUtau voicebanks): a real singing model. It needs phoneme + note input
-    (our score maps well onto it). Runs with ONNX on CPU/GPU. Check each voicebank's
-    license.
- 6. RVC: run this WORLD output through an RVC singing model for a real singer timbre.
-    It needs torch (check Python 3.11 + GTX 1650 4 GB). Use only voices you have rights to.
- 7. NNSVS / ENUNU as another open singing-synthesis option.
+ 3. Singer's formant: +3 dB around 2.8-3.2 kHz on voiced frames, inside WORLD.
+ 4. DiffSinger (OpenUtau voicebanks), RVC, NNSVS/ENUNU for real singing timbre.
+    Check every model/voicebank license; use only voices you have rights to.

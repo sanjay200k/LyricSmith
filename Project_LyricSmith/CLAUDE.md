@@ -18,10 +18,15 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 ```
 
 ## Environment
-- Windows, PowerShell, PyCharm. Python 3.14.5 in `.venv`. Only numpy installed.
-- Run with: `.venv\Scripts\python.exe <script>.py ...` (or `py` if it points to the venv).
+- Windows, PowerShell, PyCharm. Main work venv: `.venv311` (Python 3.11.9, numpy scipy pyworld
+  edge-tts soundfile, pinned in requirements.txt). Old `.venv` (3.14, numpy) still runs the
+  non-WORLD scripts. pyworld has no 3.14 wheel.
+- Run with: `.venv311\Scripts\python.exe <script>.py ...`. Tests: `tests\test_basic.py`.
 - **Git root is the PARENT folder** (`...\MainFIle\LyricSmith`); this folder is `Project_LyricSmith/`.
-- Windows console is cp1252: printing Tamil text crashes unless `PYTHONIOENCODING=utf-8`.
+- Windows console is cp1252: scripts call `make_song.utf8_console()`; ad-hoc `python -c`
+  that prints Tamil still needs `PYTHONIOENCODING=utf-8`.
+- sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
+  Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
 
 ## File map
 | File | Purpose | Key functions |
@@ -72,30 +77,20 @@ Audit tip: run from a scratch folder with full script paths so committed outputs
   report every dataset license.
 - At end of each task: what changed, files touched, exact test commands, what was uncertain.
 
-## Known issues (audit, 2026-12-04)
-1. Empty lyrics file -> `ValueError: max() iterable argument is empty` (voice_audio).
-2. Tamil text: make_song drops non-ASCII words silently (`[A-Za-z']` regex); delivery keeps
-   them but `print` crashes on cp1252 console before the wav is written; syllables() treats
-   a Tamil word as one syllable.
-3. BOM: files read as `utf-8`, so soft.txt's first word becomes `"﻿Soft"` (goes to TTS).
-4. LABEL regex: a lyric starting with "Female"/"Male"/"Males" is eaten as a role label.
-5. sing_voice: per-word `f0` is computed but never used; speech intonation is kept -> talking
-   sound. Drag stretches whole syllable incl. consonants (up to ~33x), plain phase vocoder,
-   syllables cut by letter count -> smear. Upshift resampling has no anti-alias filter.
-   (Pitch accuracy on pure tones is fine: error <= 0.16 semitone.)
-6. fit_template: `--markup-to-plan` ignores `--tag`; markup_to_plan loses pitch info and strips
-   `_` inside words; no plan -> markup. `--sing` has no backing and loses stanza gaps.
-7. "Closed line" rule: delivery uses global line index %2, fit_template uses index in stanza %2.
-8. Blank lines (stanzas) are ignored by make_song.parse. No mood input.
-9. `--off bogus` only warns. Files opened without close. SR=22050 duplicated in two modules.
-10. SAPI: voice name / temp path pasted into a PowerShell string; a `'` would break it.
-11. Repo hygiene: no .gitignore; .wav/.zip outputs committed; no tests/README/requirements.
+## Known issues
+Audit 2026-12-04 issues 1-4 and 6-11 were fixed on 2026-12-05 (details: FIX_REPORT.txt).
+Still open:
+- sing_voice.py (old renderer) keeps speech intonation; superseded by sing_world.py.
+- Tamil script words = one syllable each. No `--mood`. No plan -> markup converter.
+- Old git commits still contain .wav/.zip files (needs a history rewrite to remove).
+- sing_world "note life" (drift/shimmer) effect is not measurable yet; judged by ear.
+- parse() now returns (role, text, stanza, k_in_stanza); use make_song.line_info() to read it.
 
 ## Roadmap
 1. Audit + CLAUDE.md — done
-2. Hygiene: requirements.txt, README, pytest tests
+2. Hygiene: requirements.txt, README, tests — done (2026-12-05)
 3. Edit loop: `--score score.json`, recompute start_s, CSV export/import
-4. Stanza pause + `--mood`
+4. Stanza pause (done) + `--mood`
 5. learn_templates.py from GTSinger (check license) -> templates.json
 6. Tamil syllables, Tanglish helper, ta-IN edge voices
 7. Optional ElevenLabs Music adapter

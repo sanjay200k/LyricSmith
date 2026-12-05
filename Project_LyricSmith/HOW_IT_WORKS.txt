@@ -1,5 +1,35 @@
 HOW sing_world.py MAKES THE SONG
 ================================
+
+*** UPDATE 2026-12-05 (fix round, see FIX_REPORT.txt) ***
+Parts 1-4 below describe the _w1 run BEFORE the fixes (code of commit 554b605; the line
+numbers point there). What is different now:
+ - Syllable text: "little" = lit | tle, "Wanders" = wan | ders, "softly" = soft | ly.
+   (make_song.syllables: consonants that cannot start a syllable move back.)
+   Times, notes and volumes of lines 1-2 are the same as in the tables below.
+ - Rules moved into shared functions in make_song.py: is_closed() (open/closed line, now
+   counted INSIDE the stanza), line_gap() (rest after a line), parse() (blank line = stanza).
+ - New rest: +1 beat (0.75 s) after the last line of a stanza. Gap line 4 -> 5 is now
+   1.425 s instead of 0.675 s. The song is 1.5 s longer.
+ - --wiggle 0.2: the random step is now a flag; moved notes say "wiggled": true in the score.
+ - Breath: a new, softer breath sound (150-300 ms, -28 dB below the voice peak) before every
+   line with a gap >= 0.3 s.
+ - Voice step 5 + 6 below changed. Vowel core = the STEADY vowel only; "b r", "l", "m n" are
+   consonants now. Line 1 with the new code (source -> output, onset / core / coda frames):
+     a       1 /  3 /  0  ->   1 / 38 /  0
+     lit     3 / 13 /  6  ->   3 / 92 /  6
+     tle     6 / 10 / 27  ->   6 / 68 / 27
+     cat    22 / 25 / 13  ->  22 / 40 / 13
+     with   11 / 12 /  8  ->  11 / 20 /  8
+     eyes    6 / 38 / 13  ->   6 / 56 / 13
+     so     23 / 19 /  2  ->  23 / 14 /  2
+     bright 19 / 30 / 42  ->  19 / 89 / 42   (before: 0 / 64 / 33 -> 0 / 117 / 33)
+   "bright": 19 frames of "b r" play at real speed, the "a" core (30 frames) stretches x3.0,
+   then 42 frames of "i" glide + "t". Before, "b r" was stretched with the vowel.
+ - Pitch: notes sit on the vowel core; the pitch moves during the consonants before the next
+   vowel (last 60 ms). Vibrato only on the core and grows over the note.
+ - Master: exact BS.1770 loudness and a TRUE-peak limiter (-1 dBTP). Also writes .mid + .lrc.
+***
 Real data from: sing.txt, bpm 80, seed 1, scale minor, auto on.
 Run:  .venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w1
 Files: out\score_w1.json  out\delivery_w1.txt  out\sing_world_w1.wav
@@ -308,7 +338,10 @@ c) LOUD - put ^ after a word (+4 dB) or [loud] at line start (+5 dB whole line):
      [loud] She chases stars in pale moonlight.
    (Soft is the opposite: word_ or [soft].)
 
+d) STANZA - leave a blank line between lines: +1 beat rest there (new).
+
 Run and play (from the project folder):
    .venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w2
    (New-Object Media.SoundPlayer "$PWD\sing_world_w2.wav").PlaySync()
 Then open delivery_w2.txt to see what the rules did with your markup.
+Extra outputs now: sing_world_w2.mid (melody) and sing_world_w2.lrc (timed lyrics).

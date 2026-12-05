@@ -1,0 +1,183 @@
+LYRICSMITH - FIX REPORT
+=======================
+Date: 2026-12-05.  All new work runs in .venv311 (Python 3.11.9).
+Commits (git root = parent folder):
+  554b605 phase 0: baseline (sing_world, eval_voice, notes before fixes)   <- extra, for a clean A/B diff
+  3437714 phase 1: voice quality
+  e9007d5 phase 2: audio + export
+  a17db5f phase 3: text/robustness
+  3aa2266 phase 4: repo hygiene
+  (+ this report / docs commit)
+Tests: .venv311\Scripts\python.exe tests\test_basic.py  -> 17/17 passed
+       (also 17/17 in the old 3.14 .venv; the WORLD tests skip there, no pyworld)
+
+
+NUMBERS: BEFORE (_base) vs AFTER (_fix)   sing.txt, bpm 80, seed 1, en-US-GuyNeural
+-------------------------------------------------------------------------------
+Both files measured with the NEW eval_voice.py (BS.1770 meter, 4x true peak).
+                         _base            _fix
+ pitch error (median)    2.2 cents        2.1 cents
+ offset-removed          2.2 cents        2.1 cents
+ voiced frames in notes  99 %             99 %
+ sample peak             -1.0 dBFS        -1.0 dBFS
+ TRUE peak               -0.9 dBTP        -1.0 dBTP   (old limiter let inter-sample peaks over)
+ loudness                -14.0 LUFS       -14.0 LUFS
+ song length             same lines; _fix is 1.5 s longer (2 stanza breaks x 0.75 s)
+
+Frame counts (1 frame = 5 ms), onset / vowel core / coda, source -> output:
+                 _base (old code)                  _fix
+ bright          0 / 64 / 33 -> 0 / 117 / 33       19 / 30 / 42 -> 19 / 89 / 42
+ little  (1st)   li   0 / 17 / 0 -> 0 / 101 / 0    lit  3 / 13 / 6  -> 3 / 92 / 6
+ little  (2nd)   ttle 0 / 38 / 0 -> 0 / 101 / 0    tle  6 / 10 / 27 -> 6 / 68 / 27
+ cat             0 / 56 / 4  -> 0 / 71 / 4         22 / 25 / 13 -> 22 / 40 / 13
+ What it means: before, "b r" in bright, "l" in little, the "k" of cat were counted as vowel
+ and stretched with it. Now they play at real speed (x1.0) and only the steady vowel stretches.
+ (_base numbers come from running the old sing_world.py on the same cache, see HOW_IT_WORKS.txt.)
+
+Held notes (34 notes >= 0.5 s, middle 30-85 %), scratch measurement, not in eval_voice:
+ envelope change   _base 4.56  _fix 3.68 dB/20ms     loudness wobble  _base 3.18  _fix 2.69 dB
+ dry A/B of _fix:  note-life OFF 3.67 / 3.38   note-life ON 3.55 / 3.39
+ Reading: the middle of a held note is steadier now. I think that is because the old renderer
+ smeared consonants and glides (r, l, the "i" of "ai") through the whole note. The new
+ "note life" (item 2) does not show up in this number: it is very subtle on purpose, and
+ vibrato dominates this metric. Only listening can judge it.
+
+Other renders (no crash, all -14.0 LUFS):
+ out\sing_world_fixb.wav          sing.txt + backing (true peak -1.0 dBTP)
+ out\sing_world_fix_japan.wav     japan.txt, pitch err 1.5 c, voiced 99 %
+ out\sing_world_fix_tanglish.wav  lyrics.txt (Tanglish, Male/Males labels), + backing, no word-mismatch warning
+ out\sing_world_fix_tamil.wav     test file with Tamil script, voice ta-IN-PallaviNeural
+ out\sing_world_chris.wav         japan.txt with en-US-ChristopherNeural, pitch err 1.7 c
+Each sing_world render also writes .mid, .lrc, score_*.json, delivery_*.txt.
+
+
+ITEMS
+-----
+PHASE 1  voice quality (sing_world.py)
+ 1  Vowel core detect ................ DONE
+    New features per frame: 300-3500 Hz energy, a penalty when <400 Hz energy dominates
+    (nasal/liquid murmur m n l r w), spectral flux (envelope change), flatness.
+    Core = grow from the vowel peak while within 7 dB, flux < 6 dB, flatness < 0.5.
+    Consonants: x1.0 normally, can shrink to x0.3 on short notes, cap x1.3 (CONS_CAP).
+    Note: flatness did NOT separate voiced consonants from vowels in our data (both low);
+    it only blocks noisy frames. The low-band ratio + energy drop did the real work.
+ 2  Held-note life ................... PARTIAL (built, effect not measurable)
+    Envelope drift: slow random walk of the source frame (+-1.5 frames) on stretched cores.
+    Aperiodicity +0.10 at note start (30 ms), +0.12 at note end (50 ms).
+    Amplitude shimmer 3-6 Hz, peak +-0.35 dB, notes >= 0.3 s.
+    Vibrato depth grows 60 % -> 100 % over the note, rate 5.2-5.8 Hz per note.
+    Why partial: see "Held notes" above. Listen and tell me if it should be stronger.
+ 3  Syllable split .................... DONE
+    Text: syllables() now moves consonants that cannot start an English syllable back
+    (moon|light, lit|tle, un|der, slee|ping, soft|ly, wan|ders). Count unchanged.
+    Audio: one vowel peak per syllable; the consonants between two vowel cores go to the
+    syllable that spells them; a cluster both spell is cut at its inner border.
+    WordBoundary borders are moved to the quietest frame within +-30 ms.
+    Printed splits (word said alone):  sing_world.py --split-test "moonlight little under sleeping"
+      moonlight  moon 0-235 | light 235-700 ms   (n/l border unclear: letter-ratio estimate)
+      little     lit 0-270 | tle 270-680 ms      (cut at the t release)
+      under      un 0-245 | der 245-655 ms       (cut at n/d border)
+      sleeping   slee 0-250 | ping 250-595 ms    (p closure goes to "ping")
+ 4  Note transitions ................. DONE
+    Notes sit on vowel cores. Pitch moves in the last 60 ms before the next vowel (= its
+    onset consonant), at least 40 ms; vowel-to-vowel takes 1/4 of each core at the border.
+    Portamento (glide_from): 80 ms, may slide into the start of the next vowel.
+    Vibrato only on the core, faded out over 20 ms (no pitch step).
+ 5  Breath ........................... DONE
+    Noise through 2 random resonances (1.0-1.5 kHz, 2.3-2.9 kHz), rise 60 % / fall 40 %,
+    150-300 ms, before every line with a gap >= 0.3 s, -28 dB below the voice peak.
+    Measured: 11 breaths, all -28.0 dB, audible ~210-230 ms. Whisper lines: -22 dB.
+ 6  Octave ........................... DONE (flag existed; range check added)
+    --octave default -1 unchanged. Warns if the sung range leaves 75-400 Hz and suggests
+    an octave. sing.txt: 143-240 Hz OK. Note: 75-400 Hz suits male voices; with a female
+    voice at --octave 0 it warns although it is fine.
+ 7  Melody wiggle .................... DONE
+    --wiggle (default 0.2, 0 = off) in sing_world.py, delivery.py, sing_voice.py.
+    Moved notes get "wiggled": true. sing.txt: 17 of 99 notes at 0.2, 0 at 0.
+ 8  Voice list ....................... DONE
+    --voice list  or  --voice list:en-US . en-US-ChristopherNeural tested: works, 1.7 cents.
+
+PHASE 2  audio + export
+ 9  True-peak limiter ................ DONE  4x oversampled peak check, -1 dBTP ceiling,
+    up to 4 passes + final trim. Test: fs/4 sine (sample peak -3 dB, true 0 dB) -> -1.00 dBTP.
+ 10 LUFS ............................. DONE  exact BS.1770-4 K-weighting for any sample rate
+    (matches the standard's 48 kHz coefficients to 8 decimals), 400 ms / 75 % overlap,
+    -70 LUFS absolute + -10 LU relative gate. EBU 1 kHz -23 dBFS test: -22.99 LUFS.
+    master() re-checks loudness after limiting and tops up (up to 3 passes).
+ 11 MP3 .............................. DONE (320k branch not run: no ffmpeg on this PC)
+    Without ffmpeg it warns:  winget install Gyan.FFmpeg  (then open a NEW terminal)
+ 12 Export ........................... DONE  export.py (no new deps):
+    sing_world{tag}.mid  format 0, 480 tpb, tempo, one note + lyric event per syllable, sung
+    octave, velocity from vol_db. Read back in tests: same note count and pitches.
+    sing_world{tag}.lrc  one [mm:ss.xx] line per sung line, markup removed.
+    score{tag}.json as before.  export.py can also run alone on any score json.
+
+PHASE 3  text / robustness
+ 13 fit_template stray "c" ........... DONE
+ 14 utf-8-sig everywhere ............. DONE  (make_song.read_lyrics used by all scripts;
+    markup_to_plan too). soft.txt first word is now "Soft".
+ 15 Tamil / non-ASCII ................ DONE  make_song.build_line keeps any-script words;
+    utf8_console() in every script (tested on the real cp1252 console). Limit: a Tamil word is
+    still ONE syllable (roadmap item 6).
+ 16 Empty lyrics ..................... DONE  read_lyrics/require_notes: one clean line, exit 1.
+    voice_audio, render_sung -> 1 s silence; pick_chords -> home chord; render_world ->
+    ValueError with a message. Missing file -> "lyrics file not found".
+ 17 LABEL regex ...................... DONE  needs ":" or "Part" ("Male :", "Male Part" in
+    lyrics.txt still work; "Male voices sing ..." is a lyric).
+ 18 Blank lines = stanzas ............ DONE  parse() returns (role, text, stanza, k);
+    +1 beat rest after a stanza (STANZA_GAP). fit_template --sing keeps them too.
+ 19 One "closed line" rule ........... DONE  make_song.is_closed(punct, k_in_stanza, final),
+    used by make_song, delivery, fit_template. "..." = open everywhere now.
+ 20 SAPI injection ................... DONE  voice + paths passed as env vars; the PowerShell
+    script is fixed text. Test: --voice "Bad'Name; Remove-Item x" -> "voice not found".
+ 21 with open / SR / --off ........... DONE  no bare open() left. sing_voice uses make_song.SR
+    (22050). sing_world keeps 44100 on purpose (its own master rate). --off bogus -> error +
+    list of valid tricks (exit 2).
+ 22 fit_template markup-to-plan ...... DONE  writes plan_from_markup{tag}.json (no tag = old
+    name), keeps pitch hints (up / fall / mid) and stanzas, keeps "_" inside words
+    (rock_n_roll). Only a trailing "_" means soft now (also in delivery.parse_line).
+    Extra: fit_template --sing --backing (new flag).
+
+PHASE 4  repo hygiene
+ 23 Untrack outputs .................. DONE  git rm --cached: 10 preview*.wav, 7 score*.json,
+    delivery_s1.*, files.zip, .idea/*. Files are still on disk. .gitignore extended
+    (out/, *.mid, *.lrc, score.json, plan_from_markup*.json, .idea/).
+    NOT done: they are still in OLD commits (history). Removing them needs a history
+    rewrite (git filter-repo) + force push. Ask me if you want that.
+ 24 requirements.txt + README.md ..... DONE  pinned to the exact .venv311 versions.
+ 25 Tests ............................ DONE  tests\test_basic.py, 17 tests, plain asserts
+    (pytest not installed; file also works with pytest).
+
+
+FALLBACKS USED
+--------------
+ - ffmpeg not on PATH -> MP3 skipped every time (install: winget install Gyan.FFmpeg).
+ - pytest not installed -> tests have their own small runner.
+ - Spectral flatness not useful for voiced consonants -> low-band ratio + energy used instead.
+ - "moonlight": no clear spectral border between n and l -> cut at the letter-ratio point.
+ - If a word has fewer clear vowel peaks than syllables -> old method (letter-count guess,
+   moved to an energy valley). Did not show up in any warning in the test songs.
+ - No SAPI fallback needed: edge-tts worked for every line (internet was on).
+
+
+LISTEN FOR (A/B: out\sing_world_base.wav vs out\sing_world_fix.wav)
+-----------------------------------------------------------------
+ 1. "bright", "night", "moonlight": the "br" / "n" / "l" should be short and clear, not a
+    long smeared "rrrr" at the start of the note. The vowel should hold "ah" then close to
+    "ee-t" only at the end.
+ 2. Melody steps: the pitch should change on consonants ("lit-TLE", "soft-LY") and not
+    jump in the middle of a vowel.
+ 3. Long notes (night, bright, heart): buzzy/frozen or alive? If still frozen, I can raise
+    the envelope drift and shimmer (CONS_CAP / drift_walk amp / shimmer db in sing_world.py).
+ 4. Breaths before lines: audible but quiet. Too loud? Change BREATH_DB (-28).
+ 5. The longer rest between stanzas (after "moonlight." and "lap.").
+ 6. First word "A": it is tiny in the TTS (5 frames) and stretched ~8x. Listen for buzz.
+ 7. Tanglish file: words like "Aaikiya", "Thangalai" are read by an English voice.
+
+
+OPEN / NOT DONE
+---------------
+ - Tamil syllables, ta-IN voices by default, --mood (roadmap 4/6).
+ - Phoneme-level alignment (MFA / CTC aligner) would make cuts exact (needs license check).
+ - Old commits still contain wav/zip files (see 23).
+ - 320k MP3 path untested until ffmpeg is installed.
