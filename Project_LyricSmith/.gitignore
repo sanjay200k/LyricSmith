@@ -26,3 +26,10 @@ files3/
 
 # downloaded voice models (Part B)
 voices/
+
+# python 3.11 venv (pyworld) and TTS/WORLD cache
+.venv311/
+cache/
+
+# output folder (renders, exports)
+out/
