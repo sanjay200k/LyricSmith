@@ -27,6 +27,7 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   that prints Tamil still needs `PYTHONIOENCODING=utf-8`.
 - sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
+- PROJECT_SCAN.txt = full reference (pipeline, flags, numbers, file:line). Old scans in `docs\`.
 
 ## File map
 | File | Purpose | Key functions |
@@ -76,6 +77,8 @@ Audit tip: run from a scratch folder with full script paths so committed outputs
 - Never commit audio files, zips, or keys. No scraping copyrighted lyrics/audio; check and
   report every dataset license.
 - At end of each task: what changed, files touched, exact test commands, what was uncertain.
+- After any code change, update PROJECT_SCAN.txt (sections affected + CHANGELOG). Keep it the
+  single source of truth.
 
 ## Known issues
 Audit 2026-12-04 issues 1-4 and 6-11 were fixed on 2026-12-05 (details: FIX_REPORT.txt).

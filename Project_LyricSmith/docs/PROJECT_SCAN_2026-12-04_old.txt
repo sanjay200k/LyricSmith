@@ -1,0 +1,623 @@
+LYRICSMITH - PROJECT SCAN
+=========================
+Date: 2026-12-04
+Folder: F:\AI automation\LyricSmith\LyricSmith\MainFIle\LyricSmith\Project_LyricSmith
+Git root: parent folder (...\MainFIle\LyricSmith). Branch: main.
+Method: read files, git diff/ls-files, pip list, syntax/import checks, hardware queries.
+Nothing installed. No file changed except this new one.
+The .env file was NOT read (blocked by .claude/settings.json deny rule). Only its size is listed.
+
+
+======================================================================
+1. TREE (sizes in bytes; skipped .venv, .git, __pycache__, node_modules, build, dist)
+======================================================================
+Project_LyricSmith/
+  .claude/settings.json                 92   (denies Read of .env, .env.*)
+  .env                                 144   (secrets file, not read, git-ignored)
+  .env.example                         155   (not readable from this session)
+  .gitignore                           305
+  .idea/  (PyCharm)
+    .gitignore                         103
+    misc.xml                           261
+    modules.xml                        295
+    Project_LyricSmith.iml             704
+    vcs.xml                            188
+    workspace.xml                     4118
+    inspectionProfiles/profiles_settings.xml  174
+  CLAUDE.md                           6272
+  PROJECT_SCAN.txt                     (this file)
+
+  --- code ---
+  make_song.py                       19962
+  delivery.py                        14664
+  sing_voice.py                      10838
+  fit_template.py                    14646   (currently has a SyntaxError, see section 9)
+  config.py                           1432
+
+  --- sample lyrics ---
+  sing.txt   424    cat.txt   426    hook.txt   78    japan.txt  138
+  lyrics.txt 240    soft.txt   71    angry.txt  66
+
+  --- generated text/json ---
+  score.json 9811          score_angry.json 4777     score_cat1.json 35133
+  score_edge.json 36375    score_edge2.json 36378    score_music.json 11568
+  score_one.json 36375     score_plain.json 6519     score_s1.json 11272
+  score_sing1.json 36383   score_sing2.json 36383    score_soft.json 5178
+  score_tricks.json 12321
+  plan_edge.json 19172     plan_f1.json 18270        plan_one.json 19172
+  plan_sing1.json 19174    plan_sing2.json 19174
+  marked_edge.txt 529      marked_f1.txt 524         marked_one.txt 529
+  marked_sing1.txt 536     marked_sing2.txt 536
+  fit_edge.txt 2398        fit_f1.txt 2352           fit_one.txt 2398
+  fit_sing1.txt 2421       fit_sing2.txt 2421
+  delivery_cat1.txt 2097   delivery_edge2.txt 1397
+  delivery_s1.json 7739    delivery_s1.txt 1141
+
+  --- generated audio ---
+  preview.wav 1133414            preview_angry.wav 602714
+  preview_ballad.wav 1352534     preview_music.wav 1145938
+  preview_music_backing.wav 1145938   preview_music_voice.wav 1145938
+  preview_plain.wav 783126       preview_s1.wav 1167448
+  preview_soft.wav 646372        preview_tricks.wav 1206752
+  sing_cat1.wav 2412446          sing_edge.wav 3339604
+  sing_edge2.wav 2969958         sing_f1.wav 3096910
+  sing_one.wav 3339604           sing_sing1.wav 3091144
+  sing_sing2.wav 3091144         sing_v1.wav 1189498
+
+  --- zips ---
+  files.zip 837764       files (1).zip 775992       files3.zip 2098360
+
+
+======================================================================
+2. STACK
+======================================================================
+Language: Python only. No web/Node/frameworks.
+Python needed: 3.14 (venv has Python 3.14.5). Code uses nothing 3.14-specific that was
+  found; minimum working version = UNKNOWN (not tested).
+Dependency files: NONE (no requirements.txt, no pyproject.toml, no setup.py, no package.json).
+
+Installed in .venv (pip list):
+  numpy 2.5.5            <- REQUIRED by all scripts
+  edge-tts 7.4.2         <- optional, only for sing_voice --engine edge (needs internet)
+  soundfile 0.14.0       <- optional, only for --engine edge (reads the mp3)
+  aiohttp 3.14.5, aiohappyeyeballs 2.7.1, aiosignal 1.4.0, attrs 26.1.0, certifi 2026.11.20,
+  cffi 2.1.1, frozenlist 1.8.0, idna 3.21, multidict 7.2.1, propcache 0.5.4,
+  pycparser 3.12, typing_extensions 4.16.0, yarl 1.25.1   <- dependencies of edge-tts/soundfile
+  tabulate 0.10.0        <- installed, NOT used by any project file
+  pip 26.2.2
+
+Standard library used: argparse, json, re, random, math, wave, collections, os, subprocess,
+  sys, tempfile, asyncio.
+External programs:
+  powershell + .NET System.Speech (SAPI)  <- default engine on Windows. Present.
+  espeak-ng                               <- only for --engine espeak. NOT on PATH.
+  ffmpeg                                  <- not used by code. NOT on PATH.
+Not installed (checked): scipy, torch, onnxruntime, tensorflow, cupy, librosa, pyworld,
+  parselmouth, pyrubberband, crepe.
+SAPI voices on this machine: "Microsoft David Desktop | en-US", "Microsoft Zira Desktop | en-US".
+
+
+======================================================================
+3. ENTRY POINTS
+======================================================================
+All scripts are run from the project folder. Outputs go to the CURRENT folder.
+Run as:  .venv\Scripts\python.exe <script>.py ...   (or `py` if it points to the venv)
+
+A) make_song.py  (lyrics -> score -> sine "robot" voice + backing)
+   --lyrics lyrics.txt  --bpm 90  --scale minor|major|pentatonic (minor)  --seed 1
+   --plain  --off "trick,trick"  --tag ""  --beat pop|ballad|none (pop)
+   --no-backing  --stems
+   Out: score{tag}.json, preview{tag}.wav, [preview{tag}_voice.wav, preview{tag}_backing.wav]
+
+B) delivery.py  (markup + auto rules -> score + report -> sine voice)
+   --lyrics sing.txt  --bpm 80  --scale minor  --seed 1  --tag ""  --auto on|off
+   --backing  --beat pop|ballad|none (ballad)
+   Out: score{tag}.json, delivery{tag}.json, delivery{tag}.txt, preview{tag}.wav
+
+C) sing_voice.py  (TTS words bent to the score)
+   --lyrics sing.txt  --bpm 80  --scale minor  --seed 1  --tag ""  --auto on|off
+   --engine sapi|edge|espeak (sapi on Windows, espeak elsewhere)  --voice ""
+   --shift 0.0  --depth 1.0  --backing  --beat ballad  --list-voices
+   Out: score{tag}.json, delivery{tag}.txt, sing{tag}.wav
+
+D) fit_template.py  (10 templates; fit lyrics; markup -> plan)  ** BROKEN NOW: SyntaxError **
+   --lyrics sing.txt  --template auto|lullaby|ballad|sad_slow|pop_bounce|power_chorus|
+     hook_chant|kuthu|rap_burst|folk_story|prayer  --list  --markup-to-plan FILE
+   --bpm (template)  --scale (template)  --seed 1  --tag ""  --sing
+   --engine sapi|edge|espeak  --voice ""  --shift 0.0  --depth 1.0
+   Out: plan{tag}.json, marked{tag}.txt, fit{tag}.txt, [score{tag}.json, sing{tag}.wav]
+        --markup-to-plan always writes plan_from_markup.json (ignores --tag)
+
+E) config.py  (tiny .env loader)
+   `py config.py` prints for each key "set"/"empty":
+   GOOGLE_TTS_API_KEY, ELEVENLABS_API_KEY, EDGE_VOICE, PIPER_MODEL
+   Function: config.load_env(path=None). NOT imported by any other script.
+
+Env vars: the 4 names above (only via config.py, which nothing uses yet).
+  For console Tamil printing you need PYTHONIOENCODING=utf-8.
+Config files: .env (secrets, git-ignored), .env.example, .claude/settings.json, .idea/*.
+
+
+======================================================================
+4. PIPELINE MAP
+======================================================================
+Flow: lyrics.txt -> parse -> (markup / template) -> syllables -> score -> voice -> backing
+      -> mix -> wav
+
+Step 1  LYRICS INPUT                                                    DONE
+  File: any .txt, read with open(path, encoding="utf-8") (BOM not stripped).
+  Where: make_song.__main__, delivery.__main__, sing_voice.__main__, fit_template.__main__.
+
+Step 2  PARSE lines + roles                                             DONE
+  make_song.parse(text) -> list of (role, line_text)
+  Uses LABEL regex ^(males?|females?)\s*(part)?\s*:?\s*(.*)$ ; roles male_solo,
+  males_group, female_solo, females_group. Blank lines dropped (no stanzas).
+  fit_template.split_stanzas(text) -> list of stanzas (list of lines); keeps blank-line
+  stanzas, drops role labels.
+
+Step 3  LANGUAGE TAG                                                    MISSING
+  No language detection. plan json has song.lang = "en" hard-coded (fit_template).
+  make_song.build_line regex [A-Za-z']+ drops non-ASCII (Tamil) words.
+
+Step 4  PHONEMES / SYLLABLES                                            PARTIAL
+  make_song.syllables(word) -> list of strings. Vowel-group regex
+  [^aeiouy]*[aeiouy]+(?:[^aeiouy]*$)? + silent-e rule. English spelling only.
+  No phonemes (no G2P, no IPA). Tamil word = 1 syllable.
+
+Step 5  MARKUP + AUTO DELIVERY RULES                                    DONE
+  delivery.parse_line(line) -> (tags, words)  [word~ drag, *N repeat, ^ loud, _ soft,
+    | pause, [slow]/[fast]/[soft]/[loud]/[whisper], looove]
+  delivery.auto_decide(words, closed, final) -> edits words in place (drag/repeat/slow/loud/rise)
+  delivery.show(words, tags) -> markup string
+
+Step 5b TEMPLATE FIT                                                    DONE (file broken now)
+  fit_template.choose(text, name) -> (template, ranking)
+  fit_template.fit_song(text, tpl) -> (marked lines, plan lines, report, n stanzas)
+  fit_template.fit_line(...) / parse_pat / tokens / line_cost
+  fit_template.markup_to_plan(path) -> plan dict (loses pitch info)
+  Output: marked_X.txt (markup), plan_X.json. plan json is NOT consumed by any renderer;
+  the renderer uses the marked lines.
+
+Step 6  SCORE / ANNOTATE                                                DONE
+  make_song.annotate(lines, bpm, seed, scale, off) -> score list (15 "tricks")
+  delivery.build_score(lines, bpm, seed, scale, auto, song_speed=None) -> (score, report)
+  Melody = rule-based arch over scale degrees, tonic D4 (MIDI 62). Output: score JSON
+  (section 6).
+
+Step 7  SYNTH / VOICE                                                   DONE (low quality)
+  a) make_song.voice_audio(score, sr=22050) -> numpy float array. Additive sine (4
+     harmonics) + breath noise. Robot tone, no words.
+  b) sing_voice.render_sung(score, engine, voice, shift, depth) -> numpy array.
+     TTS each word (sapi/edge/espeak) -> cut into syllables -> phase-vocoder
+     shift+stretch -> vibrato -> envelope. See section 5.
+
+Step 8  BEAT / BACKING                                                  DONE
+  make_song.pick_chords(score, bpm, scale) -> (chords, triads, bar, key) one chord per bar
+  make_song.backing_audio(score, bpm, scale, length, beat_style, sr) -> (audio, names)
+  Instruments: _pad (saw-like additive), _bass, _kick, _snare, _hat (all synthesised).
+
+Step 9  MIX                                                             PARTIAL
+  mix = voice * 0.9 + back   (make_song, delivery, sing_voice __main__)
+  No EQ, no compression, no reverb, no limiter, no stereo. fit_template --sing has no backing.
+
+Step 10 EXPORT                                                          DONE
+  make_song.write_wav(path, audio, sr=22050): peak-normalise, *0.8, int16 mono WAV.
+  JSON via json.dump. No mp3/flac export.
+
+
+======================================================================
+5. VOICE ENGINE (most important)
+======================================================================
+What makes the "singing" voice:
+  NO singing model, NO neural network, NO voicebank.
+  It is ordinary text-to-speech, one word at a time, then bent with DIY numpy DSP.
+  Engines (sing_voice.synth_all):
+    sapi   = Windows System.Speech via PowerShell (default; voices David / Zira, en-US)
+    edge   = edge-tts Python library, Microsoft online neural TTS (default voice
+             en-US-GuyNeural), returns mp3, read with soundfile. Needs internet.
+    espeak = espeak-ng command line (not installed here)
+  Pitch/time: own phase vocoder (sing_voice.stretch) + linear-interpolation resample
+  (sing_voice.shift_stretch). Pure numpy.
+  The other "voice" (make_song.voice_audio) is a sine-wave synth with no words.
+
+--- sing_voice.py imports + constants (verbatim, lines 19-24) ---
+import argparse, json, math, os, subprocess, sys, tempfile, wave
+import numpy as np
+import make_song as ms
+import delivery as dv
+
+SR = 22050
+
+--- sing_voice.py stretch / shift_stretch (verbatim, lines 97-123) ---
+def stretch(x, rate, n=1024, hop=256):
+    """Phase vocoder time stretch. rate<1 = longer."""
+    S = _stft(x, n, hop)
+    steps = np.arange(0, S.shape[0] - 1, rate)
+    omega = 2 * np.pi * hop * np.arange(S.shape[1]) / n
+    phase = np.angle(S[0])
+    out = []
+    for st in steps:
+        i = int(st); fr = st - i
+        mag = (1 - fr) * np.abs(S[i]) + fr * np.abs(S[i + 1])
+        out.append(mag * np.exp(1j * phase))
+        d = np.angle(S[i + 1]) - np.angle(S[i]) - omega
+        d -= 2 * np.pi * np.round(d / (2 * np.pi))
+        phase = phase + omega + d
+    return _istft(np.array(out), n, hop)
+
+
+def shift_stretch(seg, L, semis):
+    """Make seg exactly L samples long and `semis` semitones higher."""
+    r = 2 ** (semis / 12)
+    rate = float(np.clip(len(seg) / (L * r), 0.03, 4.0))
+    y = stretch(seg, rate)
+    pos = np.arange(0, len(y) - 1, r)
+    out = np.interp(pos, np.arange(len(y)), y)
+    if len(out) >= L:
+        return out[:L]
+    return np.pad(out, (0, L - len(out)))
+
+--- sing_voice.py synth_all (verbatim, lines 139-180) ---
+def synth_all(words, engine, voice, workdir):
+    uniq = sorted({w.lower() for w in words})
+    clips = {}
+    if engine == "sapi":
+        wf = os.path.join(workdir, "words.txt")
+        open(wf, "w", encoding="utf-8").write("\n".join(uniq))
+        sel = f"try {{ $s.SelectVoice('{voice}') }} catch {{ Write-Host 'voice not found, default used' }}" if voice else ""
+        script = (f"Add-Type -AssemblyName System.Speech; "
+                  f"$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; {sel}; "
+                  f"$d = '{workdir}'; $i = 0; "
+                  f"foreach ($w in (Get-Content -LiteralPath '{wf}' -Encoding UTF8)) {{ "
+                  f"$s.SetOutputToWaveFile(\"$d\\w$i.wav\"); $s.Speak($w); "
+                  f"$s.SetOutputToNull(); $i++ }}; $s.Dispose()")
+        r = _ps(script)
+        if r.stdout.strip():
+            print(r.stdout.strip())
+        if r.returncode != 0:
+            sys.exit("SAPI error: " + r.stderr)
+        for i, w in enumerate(uniq):
+            clips[w] = trim(read_wav(os.path.join(workdir, f"w{i}.wav")))
+    elif engine == "espeak":
+        for i, w in enumerate(uniq):
+            p = os.path.join(workdir, f"w{i}.wav")
+            subprocess.run(["espeak-ng", "-v", voice or "en", "-s", "130", "-w", p, w],
+                           check=True, capture_output=True)
+            clips[w] = trim(read_wav(p))
+    elif engine == "edge":
+        try:
+            import asyncio, edge_tts, soundfile as sf
+        except ImportError:
+            sys.exit("run:  py -m pip install edge-tts soundfile")
+
+        async def one(word, path):
+            await edge_tts.Communicate(word, voice or "en-US-GuyNeural").save(path)
+        for i, w in enumerate(uniq):
+            p = os.path.join(workdir, f"w{i}.mp3")
+            asyncio.run(one(w, p))
+            x, sr0 = sf.read(p, dtype="float64")
+            if x.ndim > 1:
+                x = x.mean(axis=1)
+            clips[w] = trim(resample(x, sr0))
+    return clips
+
+--- sing_voice.py render_sung (verbatim, lines 184-221) ---
+def render_sung(score, engine, voice, shift=0.0, depth=1.0):
+    evs = [e for l in score for e in l["syllables"]]
+    with tempfile.TemporaryDirectory() as wd:
+        clips = synth_all([e["word"] for e in evs], engine, voice, wd)
+    f0 = {w: est_f0(c) for w, c in clips.items()}
+    center = float(np.median([e["note"] for e in evs]))
+    audio = np.zeros(int((max(e["start_s"] + e["dur_s"] for e in evs) + 1.5) * SR) + SR)
+    groups = {}
+    for e in evs:
+        groups.setdefault(e["wid"], []).append(e)
+    for ge in groups.values():
+        ge.sort(key=lambda e: e["sidx"])
+        clip = clips[ge[0]["word"].lower()]
+        wts = [max(1, len(e["t"].replace("~", ""))) for e in ge]
+        cut = np.round(np.cumsum([0] + wts) / sum(wts) * len(clip)).astype(int)
+        for k, e in enumerate(ge):
+            seg = clip[cut[k]:cut[k + 1]]
+            if len(seg) < 64:
+                seg = np.pad(seg, (0, 64 - len(seg)))
+            L = max(64, int(e["dur_s"] * SR))
+            st = float(np.clip((e["note"] - center) * depth + shift
+                               + e.get("detune_cents", 0) / 100, -10, 10))
+            y = shift_stretch(seg, L, st)
+            tt = np.arange(L) / SR
+            vc = e.get("vib_cents", 0)
+            if vc:                                              # delayed vibrato
+                ramp = np.clip((tt - e.get("vib_delay", 0.4) * e["dur_s"]) / 0.2, 0, 1)
+                idx = np.cumsum(1 + (2 ** (vc / 1200) - 1) * ramp * np.sin(2 * np.pi * 5.5 * tt))
+                y = np.interp(np.clip(idx - idx[0], 0, L - 1), np.arange(L), y)
+            sound = e["dur_s"] * e.get("gate", 1.0)
+            env = np.minimum(1, tt / 0.008) * np.clip((sound - tt) / 0.02, 0, 1)
+            if e.get("shape") == "swell":
+                env *= 0.6 + 0.4 * np.sin(np.pi * tt / e["dur_s"])
+            elif e.get("shape") == "fade":
+                env *= 1 - 0.6 * np.clip((tt / e["dur_s"] - 0.4) / 0.6, 0, 1)
+            a = int(e["start_s"] * SR)
+            audio[a:a + L] += y * env * 10 ** (e["vol_db"] / 20)
+    return audio / max(1e-9, np.abs(audio).max())
+
+--- make_song.py voice_audio (sine voice, verbatim, lines 272-311) ---
+def voice_audio(score, sr=SR):
+    end = max(s["start_s"] + s["dur_s"] for l in score for s in l["syllables"]) + 1.0
+    audio = np.zeros(int(end * sr) + sr)
+    rng = np.random.default_rng(0)
+    for l in score:
+        for s in l["syllables"]:
+            dur = s["dur_s"]
+            n = int(dur * sr)
+            if n < 20:
+                continue
+            tt = np.arange(n) / sr
+            semis = np.zeros(n)
+            g = s.get("glide_from")
+            if g is not None:                                  # portamento
+                semis += (g - s["note"]) * np.exp(-tt / 0.035)
+            if s.get("bend_start_st"):                         # scoop
+                semis += s["bend_start_st"] * np.exp(-tt / 0.05)
+            if s.get("bend_end_st"):                           # fall
+                semis += s["bend_end_st"] * np.clip((tt / dur - 0.7) / 0.3, 0, 1)
+            vc = s.get("vib_cents", 0)
+            if vc:                                             # delayed vibrato
+                ramp = np.clip((tt - s.get("vib_delay", 0.4) * dur) / 0.2, 0, 1)
+                semis += ramp * (vc / 100) * np.sin(2 * np.pi * 5.5 * tt)
+            semis += s.get("detune_cents", 0) / 100
+            ph = 2 * np.pi * np.cumsum(midi_hz(s["note"] + semis)) / sr
+            w = (np.sin(ph) + 0.5 * np.sin(2 * ph) + 0.3 * np.sin(3 * ph)
+                 + 0.15 * np.sin(4 * ph))
+            sound = dur * s.get("gate", 1.0)
+            env = np.minimum(1, tt / 0.02) * np.clip((sound - tt) / 0.05, 0, 1)
+            shape = s.get("shape")
+            if shape == "swell":                               # messa di voce
+                env *= 0.55 + 0.45 * np.sin(np.pi * tt / dur)
+            elif shape == "fade":
+                env *= 1 - 0.6 * np.clip((tt / dur - 0.4) / 0.6, 0, 1)
+            br = s.get("breath", 0)
+            if br:                                             # breath noise
+                w = w + rng.standard_normal(n) * br * 0.5 * (0.3 + 0.7 * np.exp(-tt / 0.12))
+            a = int(s["start_s"] * sr)
+            audio[a:a + n] += w * env * 10 ** (s["vol_db"] / 20)
+    return audio / max(1e-9, np.abs(audio).max())
+
+--- PARAMETERS of the TTS singing path (render_sung) ---
+  Sample rate      : 22050 Hz (SR constant in sing_voice.py; separate SR in make_song.py).
+                     TTS input resampled by np.interp (read_wav/resample) - no filter.
+  Analysis         : STFT n=1024, hop=256, Hann window (_stft/_istft).
+  Pitch handling   : semitone shift st = (note - median note of song) * depth + shift
+                     + detune_cents/100, clipped to -10..+10. Shift is RELATIVE to the
+                     spoken pitch. est_f0() is computed per word into `f0` but NEVER used.
+                     So the result keeps the TTS speech intonation, moved up/down.
+                     Pitch shift = phase-vocoder stretch then linear resample by ratio r.
+  Time stretch     : rate = len(seg)/(L*r), clipped 0.03..4.0 (up to ~33x longer).
+                     The whole syllable is stretched (consonants too).
+  Syllable cut     : word clip split by LETTER COUNT of each syllable text, not by sound.
+  Note transitions : NONE in TTS path. glide_from, bend_start_st, bend_end_st are
+                     ignored. Each syllable is a separate block; 8 ms fade-in,
+                     20 ms fade-out, no crossfade between syllables.
+  Vibrato          : 5.5 Hz sine, depth vib_cents (35 or 45), starts at vib_delay*dur,
+                     ramps in over 0.2 s; done by time-warping the samples.
+  Breath           : ignored in TTS path ("breath" key not read). Only sine voice uses it.
+  Formant          : no formant preservation. Shifting up/down moves formants too
+                     (chipmunk / giant effect).
+  Dynamics         : vol_db per syllable (-30..-3 dB), gate, shape swell/fade.
+  Effects/reverb   : NONE (no reverb, EQ, compression, de-esser, doubling).
+  Output           : mono float array, peak-normalised; write_wav -> 16-bit PCM mono
+                     22050 Hz WAV at 0.8 peak. Example sing_edge.wav: 1 ch, 2 bytes,
+                     22050 Hz, 75.7 s.
+
+--- WHY IT SOUNDS ROBOTIC / BAD (from the code) ---
+  1. It is speech, not singing. Speech intonation (rise/fall inside each word) is kept,
+     because f0 is never flattened to the note (est_f0 result unused).
+  2. Each word is spoken alone (one TTS call per unique word): no coarticulation, every
+     word has a "dictionary" stress and ending fall. Same clip reused for every
+     occurrence of the word.
+  3. Drag stretches the whole syllable including consonants (s, t, ch) up to ~33x, so
+     consonants smear and buzz. Singers hold the vowel only.
+  4. Plain phase vocoder without phase locking -> "phasey", metallic, reverb-like smear.
+  5. No formant preservation -> shifted notes sound like a different, odd-sized voice.
+  6. Syllables cut by letter count -> cut lands in the wrong place; parts of the next
+     syllable leak in, or vowels are cut off.
+  7. Upshift resampling by np.interp with no anti-alias filter -> aliasing hiss.
+  8. No transitions: hard 8/20 ms fades per syllable, no legato, no portamento/scoop
+     even though the score has them.
+  9. 22.05 kHz mono, dry, no reverb/compression -> thin and harsh next to backing.
+ 10. Melody is rule-based (arch + random +-1 step), so even a perfect voice would sound
+     generic. (Pitch accuracy itself on pure tones is fine: <= 0.16 semitone error,
+     from CLAUDE.md audit.)
+
+
+======================================================================
+6. SCORE FORMAT
+======================================================================
+File: score{tag}.json. A JSON list of LINES.
+Line keys:
+  id (int, line index), role (male_solo|males_group|female_solo|females_group),
+  text (original line incl. markup), syllables (list)
+Syllable keys:
+  t          syllable text ("~" = melisma tail, make_song only)
+  note       MIDI note (tonic D4 = 62)
+  start_s    absolute start time, seconds
+  dur_s      duration, seconds
+  vol_db     -30..-3
+  style      normal | hold | chant | shout
+  tricks     list of strings (why)
+  optional:  gate (0.7/0.75/0.8), glide_from (MIDI), bend_start_st, bend_end_st,
+             vib_cents, vib_delay, shape (swell|fade), breath, detune_cents
+  delivery.py only (needed by sing_voice): word, wid (word instance id), sidx
+             (syllable index in word), nsy (syllables in word)
+
+Real example: score_edge.json, line 0 (12 lines, 99 syllables total):
+{"id": 0, "role": "male_solo", "text": "[soft] A little cat with eyes so bright~~,",
+ "syllables": [
+  {"t": "a", "note": 62, "style": "normal", "word": "A", "wid": 1, "sidx": 0, "nsy": 1,
+   "gate": 0.75, "detune_cents": -1.3, "dur_s": 0.366, "vol_db": -22.0, "tricks": [],
+   "start_s": 0.0},
+  {"t": "li", "note": 66, "style": "normal", "word": "little", "wid": 2, "sidx": 0, "nsy": 2,
+   "glide_from": 62, "detune_cents": 1.3, "dur_s": 0.523, "vol_db": -16.0,
+   "tricks": ["portamento"], "start_s": 0.366},
+  ...
+  {"t": "bright", "note": 69, "style": "hold", "word": "bright", "wid": 7, "sidx": 0, "nsy": 1,
+   "vib_cents": 35, "vib_delay": 0.35, "shape": "swell", "glide_from": 66,
+   "detune_cents": -4.8, "dur_s": 1.568, "vol_db": -16.0,
+   "tricks": ["drag x2", "portamento"], "start_s": 3.19}
+ ]}
+
+Note: older score_s1.json (made by an older delivery.py) has NO word/wid/sidx/nsy, so it
+cannot be fed to sing_voice.
+
+Plan format (fit_template, plan{tag}.json) - not used by any renderer:
+{"song": {"template": "lullaby", "bpm": 66, "scale": "pentatonic", "lang": "en", "stanzas": 3},
+ "lines": [{"pattern": "xxxxxxxxxX", "slots": 10, "syllables": 8, "extras": 2, "surplus": 0,
+            "tags": ["soft"], "words": [{"w": "A", "punct": "", "dur": 1, "repeat": 1,
+            "vol": -4, "pitch": "mid", "pause_after": 0.0}, ...], "id": 1, "stanza": 1,
+            "text": "..."}]}
+(from plan_f1.json)
+
+
+======================================================================
+7. AUDIO OUTPUT
+======================================================================
+Saved to: the CURRENT working folder (not a fixed output dir).
+  make_song.py   -> preview{tag}.wav (+ preview{tag}_voice.wav, preview{tag}_backing.wav with --stems)
+  delivery.py    -> preview{tag}.wav (sine voice, backing only with --backing)
+  sing_voice.py  -> sing{tag}.wav
+  fit_template.py --sing -> sing{tag}.wav (no backing)
+Format: WAV, PCM 16-bit, mono, 22050 Hz (make_song.write_wav). No mp3/flac/stereo.
+Mixing code: `mix = voice * 0.9 + back` in make_song/delivery/sing_voice __main__.
+  voice and back are each built separately; voice is peak-normalised first.
+Mastering: only write_wav peak normalise + *0.8 gain. No limiter, compressor, EQ, reverb,
+  loudness (LUFS) target, or dither.
+Temp files: TTS clips go to tempfile.TemporaryDirectory() (deleted after use).
+
+
+======================================================================
+8. MODELS / ASSETS
+======================================================================
+Model files / weights / voicebanks: NONE found.
+  .gitignore reserves voices/ for "downloaded voice models (Part B)" - folder does not exist.
+  config.py mentions PIPER_MODEL env var - no Piper code or model exists.
+Voices used: Windows SAPI system voices (David, Zira; system files, not in project) and
+  online edge-tts voices (nothing stored locally).
+Sample lyrics: sing.txt (424 B, cat poem), cat.txt (426 B, same poem + final "."),
+  hook.txt 78, japan.txt 138, lyrics.txt 240 (Male/Males labels + Tanglish/Arabic words),
+  soft.txt 71, angry.txt 66 (soft/angry have UTF-8 BOM per CLAUDE.md).
+Sample audio: 18 generated WAVs, total ~37 MB (see tree). All are program outputs.
+Zips (old snapshots, no models):
+  files.zip      : delivery.py 14017, delivery_s1.json, delivery_s1.txt, preview_s1.wav, score_s1.json, sing.txt
+  files (1).zip  : sing_voice.py 10838, delivery.py 14181, sing.txt, sing_v1.wav
+  files3.zip     : fit_template.py 13954, cat.txt, hook.txt, plan_f1.json, marked_f1.txt, fit_f1.txt, sing_f1.wav
+
+
+======================================================================
+9. PROBLEMS
+======================================================================
+Checks run: ast.parse of every .py, `import make_song, delivery, sing_voice, config`,
+`import fit_template`, git diff, grep for TODO/FIXME. No script was executed end-to-end
+(to avoid overwriting outputs).
+
+NEW / CRITICAL
+P1. fit_template.py line 1 starts with  c"""LyricSmith FIT: ...  -> SyntaxError.
+    `import fit_template` fails:
+      File "...\fit_template.py", line 1
+        c"""LyricSmith FIT: pick a delivery template, fit any lyrics onto it.
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      SyntaxError: invalid syntax
+    This is the only uncommitted change (git diff: `-"""` -> `+c"""`). Looks like a typo.
+    Fix: delete the "c". (Not fixed here - task said edit no other file.)
+P2. config.py (.env loader) is not imported anywhere. Env vars in .env are never loaded.
+P3. Repo hygiene: .gitignore exists now, but these are still TRACKED in git (committed
+    before): files.zip, 10 preview*.wav, score.json + 6 score_*.json, delivery_s1.json,
+    delivery_s1.txt. Need `git rm --cached`. (CLAUDE.md rule: never commit audio/zips.)
+    Also .idea/ is ignored but .idea files are tracked.
+P4. Still missing: requirements.txt, README, tests.
+P5. tabulate is installed but unused.
+
+KNOWN ISSUES (from CLAUDE.md audit, re-checked against current code - still present)
+K1. Empty lyrics -> max() of empty in make_song.voice_audio line 273 (also
+    sing_voice.render_sung line 190, pick_chords line 330).
+K2. Tamil: make_song.build_line regex [A-Za-z']+ (line 62) drops non-ASCII words;
+    delivery prints to cp1252 console (print at line 301 / sing_voice 250) before the wav
+    is written -> crash; syllables() makes a Tamil word one syllable.
+K3. BOM: files opened with encoding="utf-8" not "utf-8-sig" (make_song 452, delivery 290,
+    sing_voice 243, fit_template 281) -> first word of soft.txt/angry.txt gets \ufeff.
+K4. LABEL regex (make_song line 27) eats lyric lines starting with Male/Female(s).
+K5. sing_voice: f0 computed (line 188) but unused; drag stretches consonants;
+    letter-count cuts (lines 197-198); plain phase vocoder; no anti-alias in
+    shift_stretch / resample.
+K6. fit_template: --markup-to-plan ignores --tag (line 279); markup_to_plan sets
+    pitch="mid" always and its regex strips "_" inside words (line 253); --sing has no
+    backing and no stanza gaps; plan json is never rendered.
+K7. "Closed line" rule differs: delivery uses global lid % 2 (line 159), make_song uses
+    lid % 2 (line 98), fit_template uses index in stanza k % 2 (line 213).
+K8. make_song.parse drops blank lines -> no stanza pauses. No --mood flag.
+K9. `--off bogus` only prints a warning (make_song 450-451). Files opened without close
+    (json.dump(open(...)) in all __main__ blocks; open(wf,"w").write in synth_all).
+    SR = 22050 defined twice (make_song 269, sing_voice 24).
+K10. SAPI: voice name and temp dir are pasted inside single quotes in a PowerShell string
+    (sing_voice lines 145-149). A ' in voice name or temp path breaks it (injection risk).
+K11. delivery.build_score lid/N counting includes lines that have no words (skipped with
+    continue) so "final" may never be true if last line is empty. (Minor.)
+
+OTHER
+- cat.txt and sing.txt are almost identical (cat.txt has a final ".").
+- delivery.py local variable `wl` computed at auto_decide line 79 then overwritten (dead).
+- No TODO / FIXME / HACK comments in code.
+- No hardcoded absolute paths in code (all relative to current folder).
+- Missing optional deps: espeak-ng (for --engine espeak) not installed; edge engine needs
+  internet (not tested this run).
+
+
+======================================================================
+10. GPU / HARDWARE
+======================================================================
+CUDA needed by code: NO. Nothing imports torch/onnxruntime/tensorflow/cupy. All CPU numpy.
+Detected on this machine:
+  GPU : NVIDIA GeForce GTX 1650, 4096 MiB VRAM, driver 616.56 (nvidia-smi works)
+  CPU : AMD Ryzen 5 3400G, 4 cores (Radeon Vega iGPU)
+  RAM : 15.9 GB
+  OS  : Windows 10 Pro 10.0.19045
+Python-side GPU libs: none installed (torch NOT installed), so CUDA availability from
+  Python = UNKNOWN / not testable without install.
+Note: 4 GB VRAM is enough for small inference models (e.g. small vocoders / ONNX singing
+  models); large models will not fit. Whether a given library has Python 3.14 Windows
+  wheels = UNKNOWN, must be checked before install (CLAUDE.md rule).
+
+
+======================================================================
+11. SUMMARY
+======================================================================
+Status (10 bullets):
+ 1. Pure-Python, rule-based lyrics-to-song tool; only numpy required. No ML, no models.
+ 2. Parsing, markup language, auto-delivery rules and score building work (make_song, delivery).
+ 3. fit_template.py is BROKEN right now by a stray "c" on line 1 (SyntaxError).
+ 4. Syllables are English-spelling rules only; no phonemes, no language tag; Tamil dropped.
+ 5. Two voices: sine robot (make_song.voice_audio) and TTS-bent "talk-singing"
+    (sing_voice.render_sung, SAPI/edge/espeak).
+ 6. Backing (chords/bass/drums) is synthesised and works; mix is a plain sum, no mastering.
+ 7. Output: 16-bit mono 22050 Hz WAV in the current folder.
+ 8. config.py/.env added but not wired in; no ElevenLabs/Google/Piper code exists yet.
+ 9. Repo hygiene half done: .gitignore added, but wav/zip/json outputs still tracked;
+    no requirements.txt, README or tests.
+10. Hardware has a GTX 1650 4 GB GPU, unused today.
+
+Top 5 changes to improve voice quality (ranked, biggest win first):
+ 1. Replace "bend the spoken word" with a real singing render: analyse the TTS clip
+    (f0 + spectral envelope + aperiodicity, WORLD-style) and resynthesise it with the
+    SCORE's f0 curve. This removes speech intonation and keeps formants (no chipmunk).
+    Library candidate pyworld = install on Python 3.14 Windows UNKNOWN, must check first;
+    a numpy-only fallback (PSOLA on detected pitch marks) is possible.
+ 2. Flatten pitch to the note: use est_f0 per frame (not one median) and correct every
+    frame to the target note + vibrato, instead of a relative semitone shift.
+ 3. Stretch only the vowel: find vowel region (energy/voicing) in each syllable, hold the
+    vowel, keep consonants at natural length; cut syllables at sound boundaries, not by
+    letter count.
+ 4. Use the score's transitions in the TTS path: glide_from, bend_start_st/bend_end_st,
+    breath; crossfade/legato between syllables of a phrase; synthesise whole phrases in
+    one TTS call (with word timestamps) for natural coarticulation.
+ 5. Audio quality + mix: 44.1 kHz, anti-alias low-pass before resampling (or scipy
+    resample_poly - scipy install on 3.14 Windows UNKNOWN), phase-locked vocoder,
+    light compression + reverb on the vocal, limiter on the mix.
