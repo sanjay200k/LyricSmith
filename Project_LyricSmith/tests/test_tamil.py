@@ -192,6 +192,10 @@ def test_world_borders_match_aksharas():
     assert len(P["info"]) == n_ak == len(sc[0]["syllables"])
     ms_borders = [i["ms"] for i in P["info"]]
     assert all(b > a for a, b in ms_borders)                          # every akshara got frames
+    for e, d in zip(sc[0]["syllables"], P["info"]):                   # held: coda in last ~15 %, not stretched
+        if e.get("style") == "hold" and e.get("coda"):
+            on, v, co = d["out"]
+            assert co <= sw.TAMIL_HOLD_CODA * (on + v + co) + 1 and co <= d["src"][2], (e["t"], d)
 
 
 if __name__ == "__main__":

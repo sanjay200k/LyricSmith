@@ -29,6 +29,7 @@ FP = 5.0                       # WORLD frame period, ms
 FPS = 1000.0 / FP              # frames per second
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache")
 VOICE = "en-US-GuyNeural"
+TAMIL_HOLD_CODA = 0.15                    # held Tamil syllable: coda only in the last 15 % of the note
 CONS_CAP = 1.3                 # consonants never stretch more than this
 CORE_DROP_DB = 7.0             # vowel core = frames within 7 dB of the syllable's vowel peak
 BREATH_DB = -28.0              # breath level below the voice peak
@@ -355,8 +356,9 @@ def drift_walk(n, amp, rng):
     return w / (np.abs(w).max() + 1e-9) * amp
 
 
-def map_syllable(seg, T, rng=None):
-    """-> (fractional source frame per output frame [T], (out onset, out core, out coda))."""
+def map_syllable(seg, T, rng=None, coda_frac=None):
+    """-> (fractional source frame per output frame [T], (out onset, out core, out coda)).
+    coda_frac: optional cap, coda <= this share of T (played faster, never stretched). None = off."""
     s0, v0, v1, s1 = seg
     n_on, n_v, n_co = v0 - s0, v1 - v0, s1 - v1
     cons = n_on + n_co
@@ -364,6 +366,8 @@ def map_syllable(seg, T, rng=None):
     c = 1.0 if cons + min_v <= T else max(0.3, (T - min_v) / max(1, cons))
     c = min(c, CONS_CAP)
     o_on, o_co = int(round(n_on * c)), int(round(n_co * c))
+    if coda_frac is not None:
+        o_co = min(o_co, int(T * coda_frac))
     o_v = max(1, T - o_on - o_co)
     u = np.arange(o_v) / o_v
     if o_v >= 2 * n_v:                               # long hold: 85 % of time on first 70 % of core
@@ -528,7 +532,8 @@ def plan_line(line, voice, octave, rng):
         for e, seg in zip(sy, split_syllables(a, b, [s.get("rom", s["t"]) for s in sy], F)):
             o = int(round((e["start_s"] - t0) * FPS))
             T = min(max(2, int(round(e["dur_s"] * e.get("gate", 1.0) * FPS))), N - o)
-            m, (o_on, o_v, o_co) = map_syllable(seg, T, rng)
+            hold_cap = TAMIL_HOLD_CODA if e.get("coda") and e.get("style") == "hold" else None
+            m, (o_on, o_v, o_co) = map_syllable(seg, T, rng, hold_cap)
             n = len(m)
             P["src"][o:o + n] = m
             P["gain"][o:o + n] = syllable_gain(e, n, rng)
