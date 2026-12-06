@@ -51,7 +51,7 @@ def test_syllables():
     assert s("under") == ["un", "der"]
     assert s("sleeping") == ["slee", "ping"]
     assert s("dance") == ["dance"] and s("bright") == ["bright"]
-    assert s("நிலா") == ["நிலா"]                                     # no Latin vowels: one part
+    assert s("நிலா") == ["நி", "லா"]                                 # Tamil: akshara split
 
 
 def test_bom_file():
@@ -96,9 +96,11 @@ def test_empty_score_no_crash():
 def test_tamil_line_no_crash():
     text = "நிலா வெளிச்சம் இரவில்\nMale voices sing tonight."
     sc = _score(text)
-    assert [e["word"] for e in sc[0]["syllables"]] == ["நிலா", "வெளிச்சம்", "இரவில்"]
+    words = list(dict.fromkeys((e["wid"], e["word"]) for e in sc[0]["syllables"]))
+    assert [w for _, w in words] == ["நிலா", "வெளிச்சம்", "இரவில்"]
+    assert [e["t"] for e in sc[0]["syllables"]] == ["நி", "லா", "வெ", "ளிச்", "சம்", "இ", "ர", "வில்"]
     old = ms.annotate(ms.parse(text), 90)
-    assert len(old[0]["syllables"]) == 3                          # make_song keeps Tamil words
+    assert len([e for e in old[0]["syllables"] if e["t"] != "~"]) >= 8   # make_song: aksharas too
     assert ms.voice_audio(old).size > 0
 
 

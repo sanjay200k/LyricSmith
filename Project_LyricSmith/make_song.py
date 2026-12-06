@@ -15,6 +15,7 @@ Voice is still a robot sine tone. Backing = chords + bass + drums (synth).
 import json, os, re, random, math, sys, wave, argparse
 from collections import Counter
 import numpy as np
+from text_frontend import tamil
 
 SR = 22050                                           # preview / sing_voice rate (sing_world: 44.1k)
 TONIC = 62                                           # D4
@@ -98,6 +99,8 @@ def parse(text):
     role, out, st, k, gap = "male_solo", [], 0, 0, False
     for raw in text.splitlines():
         raw = raw.strip().lstrip("﻿")
+        if tamil.has_tamil(raw):
+            raw = tamil.normalize(raw)               # NFC, no ZWJ/ZWNJ, single spaces
         if not raw:
             gap = True
             continue
@@ -125,7 +128,10 @@ def _onset_ok(c):
 
 
 def syllables(word):
-    """Spelling syllables. Words with no a/e/i/o/u/y (e.g. Tamil script) stay one syllable."""
+    """Spelling syllables. Tamil script -> aksharas (text_frontend.tamil). Other words with
+    no a/e/i/o/u/y stay one syllable."""
+    if tamil.has_tamil(word):
+        return tamil.split_aksharas(word)
     w = word.lower().replace("'", "").replace("’", "")
     parts = re.findall(r"[^aeiouy]*[aeiouy]+(?:[^aeiouy]*$)?", w)
     if not parts:
