@@ -883,6 +883,7 @@ if __name__ == "__main__":
     ap_.add_argument("--octave", type=int, default=-1, help="shift score octaves (-1 = male range)")
     ap_.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
     ap_.add_argument("--split-test", help="words to split and print, e.g. \"moonlight little\"")
+    dv.add_tamil_flags(ap_)
     a = ap_.parse_args()
     ms.utf8_console()
     if a.voice.lower().startswith("list"):
@@ -894,8 +895,11 @@ if __name__ == "__main__":
     a.wiggle = float(np.clip(a.wiggle, 0.0, 1.0))
     T0 = time.time()
     lines = ms.read_lyrics(a.lyrics)
-    score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle)
+    score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
+                                   heavy_coda_hold=a.heavy_coda_hold)
     ms.require_notes(score, a.lyrics)
+    if a.dump_syllables:
+        print(dv.dump_syllables(score)); sys.exit()
     with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False, indent=2)
     with open(f"delivery{a.tag}.txt", "w", encoding="utf-8") as f:

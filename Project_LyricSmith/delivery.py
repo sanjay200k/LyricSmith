@@ -364,6 +364,26 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2, heav
     return score, report
 
 
+def dump_syllables(score):
+    """Text rows: syllable | length | coda_type | weight | romanized | level (+HOLD). English = '-'."""
+    rows = []
+    for l in score:
+        rows.append(f"L{l['id'] + 1}: {l['text']}")
+        for e in l["syllables"]:
+            hold = " HOLD" if e.get("style") == "hold" else ""
+            rows.append(f"  {e['t']:<8} | {e.get('length', '-'):<5} | {e.get('coda_type') or '-':<8} | "
+                        f"{e.get('weight', '-'):<5} | {e.get('rom', e['t']):<8} | L{e.get('speed', '?')}{hold}")
+    return "\n".join(rows)
+
+
+def add_tamil_flags(ap):
+    """--dump-syllables and --heavy-coda-hold / --no-heavy-coda-hold (delivery + sing_world)."""
+    ap.add_argument("--dump-syllables", action="store_true",
+                    help="print syllable | length | coda_type | weight | romanized per line, no audio")
+    ap.add_argument("--heavy-coda-hold", action=argparse.BooleanOptionalAction, default=None,
+                    help="Tamil kuril + sonorant coda may hold (default: tamil.HEAVY_CODA_HOLD = on)")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--lyrics", default="sing.txt")
@@ -375,11 +395,15 @@ if __name__ == "__main__":
     ap.add_argument("--backing", action="store_true", help="add chords/bass/drums")
     ap.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
     ap.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
+    add_tamil_flags(ap)
     a = ap.parse_args()
     ms.utf8_console()
     lines = ms.read_lyrics(a.lyrics)
-    score, report = build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle)
+    score, report = build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
+                                heavy_coda_hold=a.heavy_coda_hold)
     ms.require_notes(score, a.lyrics)
+    if a.dump_syllables:
+        print(dump_syllables(score)); raise SystemExit
     with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False, indent=2)
     with open(f"delivery{a.tag}.json", "w", encoding="utf-8") as f:
