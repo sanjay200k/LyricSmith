@@ -131,6 +131,30 @@ date        commit   item                                                     fi
                        check 2026-12-06: "No matching distribution").
                      - summary printed: levels count, pitch range, max stretch,
                        vowel-hold count, max shift, clipped count. Tests 25 -> 30.
+2026-12-06  9eeac1d  baseline commit of the three items above (pre-Tamil)      -
+2026-12-06  81686f9  TAMIL FRONT-END v0 (commits 81686f9..7d6115a + docs):     NEW text_frontend/tamil.py
+            ..       - NEW text_frontend/tamil.py (stdlib only): normalize       make_song.py delivery.py
+            7d6115a    (NFC, no ZWJ/ZWNJ, one space), split_aksharas, tag       sing_world.py export.py
+                       {text, vowel, length kuril|nedil, coda, coda_type         tests\test_basic.py
+                       sonorant|stop|None, weight heavy|light, romanized},       NEW tests\test_tamil.py
+                       romanize (ISO-15919 style), holdable, hold_index.         NEW tests\data\*.txt
+                     - make_song.syllables: Tamil word -> aksharas (was 1).      NEW TODO_TAMIL.md
+                       make_song.parse normalizes Tamil lines. English/mixed:
+                       English words unchanged (sing.txt score identical).
+                     - delivery.build_score(heavy_coda_hold=None): drag/hold
+                       goes to tamil.hold_index (same word); not-holdable
+                       Tamil syllables capped at level 2, never hold/vib/swell.
+                       Config tamil.HEAVY_CODA_HOLD = True.
+                     - score.json SCHEMA 2: line key "schema"; Tamil notes get
+                       length, coda, coda_type, weight, rom.
+                     - export: MIDI lyric = rom (LRC stays Tamil script).
+                     - sing_world: split_syllables gets rom (alignment hint);
+                       held Tamil syllable coda <= 15 % of the note
+                       (TAMIL_HOLD_CODA, map_syllable coda_frac; None for English).
+                     - NEW flags (delivery + sing_world): --dump-syllables,
+                       --heavy-coda-hold / --no-heavy-coda-hold.
+                     - Tests: test_basic 30 (2 updated for akshara split),
+                       NEW test_tamil 16. Unclear grammar: TODO_TAMIL.md.
 
 
 ======================================================================
@@ -151,7 +175,15 @@ CODE (all TRK)
   export.py            4306  121 lines  score -> .mid (with lyrics) + .lrc
   eval_voice.py        4115   85 lines  measure a wav vs its score (pitch, voiced, peaks, LUFS, frames)
   config.py            1432   43 lines  tiny .env loader. Used by sing_voice.pick_voice (EDGE_VOICE)
-  tests\test_basic.py 10262  283 lines  25 plain-assert tests
+  tests\test_basic.py        30 plain-assert tests
+  tests\test_tamil.py        16 tests: Tamil splits/tags, hold rules, schema, MIDI/LRC, WORLD borders
+  text_frontend\tamil.py     Tamil front-end v0 (normalize, aksharas, tags, romanizer, hold rules)
+  text_frontend\__init__.py  package marker
+
+TEST DATA (TRK)
+  tests\data\tamil_lines.txt  20 original Tamil lines (ழ ள ற ன ண, grantha, ஃ, doubles, [slow], ~~)
+  tests\data\tamil_listen5.txt 5 lines for native listener scoring (A/B heavy_coda_hold)
+  tests\data\tamil_one.txt    1 line (வாழ்க்கை ஒரு பயணம்) for end-to-end + A/B
 
 DATA (sample lyrics, TRK)
   sing.txt   424  cat poem, 12 lines, 3 stanzas (main test file)
@@ -167,6 +199,7 @@ DOC
   CLAUDE.md          ~5.8k TRK  context for Claude sessions (rules, file map, commands)
   PROJECT_SCAN.txt         TRK  THIS file
   FIX_REPORT.txt     12048 TRK  2026-12-05 fix round, items 1-25, numbers before/after
+  TODO_TAMIL.md            TRK  Tamil cases NOT guessed in v0 (decide with a native speaker)
   VOICE_NOTES.txt     6608 TRK  how sing_world works, results, limits
   HOW_IT_WORKS.txt   18752 TRK  long explanation (older + fix-round notes)
   README.md           3704 TRK  setup, run, markup, tests
@@ -267,7 +300,12 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --formant FLOAT   default 0.0, clipped to -0.15..0.15 (+ = brighter)
   --octave INT      default -1 (score is D4-based; -1 = male range)
   --wiggle FLOAT    default 0.2, clipped 0..1 (chance a note moves one scale step)
-  --split-test "w1 w2"  print syllable splits of words said alone, then exit
+  --split-test "w1 w2"  print syllable splits of words said alone, then exit (Tamil: aksharas)
+  --dump-syllables  print per line: syllable | length | coda_type | weight | romanized | level
+                    (HOLD mark). English syllables show "-". No audio, no files. Exit.
+  --heavy-coda-hold / --no-heavy-coda-hold   Tamil kuril + sonorant coda may hold (default on =
+                    text_frontend.tamil.HEAVY_CODA_HOLD). off = strict: only nedil holds.
+  Tamil: use --voice ta-IN-PallaviNeural --octave 0 (range check warns, O4).
   writes: sing_world{tag}.wav (24-bit stereo 44.1k), sing_world{tag}.mp3 (if ffmpeg),
           sing_world{tag}.mid, sing_world{tag}.lrc, score{tag}.json, delivery{tag}.txt
   prints: sung range, line progress, render time, sample/true peak, LUFS, warnings.
@@ -280,7 +318,10 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   writes nothing; prints one result line (+ frame lines).
 
 --- tests\test_basic.py   .venv311\Scripts\python.exe tests\test_basic.py
-  no flags. 17 tests, prints PASS/FAIL + "N/17 passed", exit 1 on any fail.
+  no flags. 30 tests, prints PASS/FAIL + "N/30 passed", exit 1 on any fail.
+--- tests\test_tamil.py   .venv311\Scripts\python.exe tests\test_tamil.py
+  no flags. 16 tests ("N/16 passed"). test_world_borders_match_aksharas SKIPs until
+  tests\data\tamil_one.txt was rendered once with ta-IN-PallaviNeural (cache\).
 
 --- make_song.py  (v2: sine robot + backing)  main at make_song.py:527
   --lyrics PATH     default lyrics.txt
@@ -304,6 +345,7 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --backing         flag
   --beat            ballad (default) | pop | none
   --wiggle FLOAT    default 0.2
+  --dump-syllables  --heavy-coda-hold / --no-heavy-coda-hold   (same as sing_world)
   writes: score{tag}.json, delivery{tag}.json, delivery{tag}.txt, preview{tag}.wav (sine voice)
 
 --- sing_voice.py  (OLD TTS renderer)  main at sing_voice.py:422
@@ -445,7 +487,15 @@ S7. SYLLABLES  make_song.syllables  make_song.py:127
   Spelling rule: groups "consonants + vowels(aeiouy)". Silent final e joins the previous part
   (dance, peace) except "-le". Consonants that cannot start a syllable (not in ONSETS
   make_song.py:119) move back: moon|light, lit|tle, un|der, slee|ping, soft|ly.
-  No a/e/i/o/u/y (e.g. Tamil script) -> whole word = 1 syllable.
+  Tamil script word -> text_frontend.tamil.split_aksharas (first line of syllables()):
+    each vowel unit (uyir, or consonant + sign / inherent a) starts a syllable; a mei (க்) or ஃ
+    joins the previous syllable as coda (அம்மா -> அம் | மா, வாழ்க்கை -> வாழ்க் | கை);
+    meis before the first vowel join forward (ஸ்ரீ, க்ஷமா). Tamil lines are normalized in parse()
+    (NFC, no ZWJ/ZWNJ, one space). Mixed line: each word takes its own path.
+  Other words with no a/e/i/o/u/y -> whole word = 1 syllable.
+  TAMIL TAGS (delivery.build_score, tamil.tag): length kuril (அ இ உ எ ஒ, inherent a) | nedil
+    (ஆ ஈ ஊ ஏ ஐ ஓ ஔ); coda_type sonorant (ம ன ண ங ஞ ந ல ள ழ ர ய வ) | stop (க ச ட த ப ற) | None
+    (grantha, ஃ); weight heavy = nedil or any coda, light = open kuril.
 
 S8. MELODY (note choice)  delivery.py:192-214
   Scale degrees on TONIC 62 (D4), scale from --scale (make_song.SCALES make_song.py:21):
@@ -471,6 +521,14 @@ S9. TIMING (how long)  delivery.speed_level + LEVELS/BEAT_UNIT (top of delivery.
     3 slow   0.75 beat : key / long word, drag x1 on the last syllable
     4 hold   1.25 beat : drag x2 or more (never longer)
   [slow] / [fast] line tags move one level (+1 / -1), clamped 1..4.
+  TAMIL HOLD RULES (tamil.holdable / hold_index, heavy_coda_hold default on):
+    holdable = nedil, or kuril + sonorant coda when heavy_coda_hold (off = only nedil).
+    A word's drag goes to: last syllable if holdable; else (stop-coda kuril) nearest earlier nedil;
+    else (open kuril) nearest earlier holdable; none -> no hold (kept short). Same word only.
+    Not-holdable Tamil syllables: level <= 2 always (also [slow]/slow word), never style hold,
+    vib_cents or swell. Reason in delivery{tag}.txt: "Tamil: டு is kuril -> hold moved to பாட் (nedil)".
+    sing_world: a HELD Tamil syllable's coda uses at most 15 % of the note (TAMIL_HOLD_CODA,
+    map_syllable coda_frac: coda played faster, never stretched). English: no cap (unchanged).
   Templates: one song speed SONG_SPEED slow 1.15 / normal 1.0 / fast 0.87, line tags ignored.
   BEAT_UNIT = 1.0 gives the "exact" grid 0.5/1/1.5/2.5 beats (songs 2x slower).
   gate            : function words 0.75 (sound for 75 % of the slot), chant 0.8.
@@ -661,6 +719,8 @@ SCORE JSON  score{tag}.json = list of lines
   role      str    male_solo | males_group | female_solo | females_group
   text      str    raw line incl. markup
   syllables list   one dict per sung syllable (repeats/melisma = separate entries)
+  schema    int    2 (delivery.SCHEMA, since 2026-12-06). Missing = old file (v1). No reader needs it;
+                   old score files still load (export test). make_song.py scores have no schema key.
  syllable keys (type, range, writer -> readers)
   t            str    syllable text; "~" = melisma tail (make_song only)   all -> all
   note         int    MIDI, tonic 62 = D4; sing.txt 62-70                  all -> renderers, export
@@ -683,6 +743,14 @@ SCORE JSON  score{tag}.json = list of lines
   word, wid, sidx, nsy  delivery only: word text, word id (unique per repeat), syllable index,
                syllable count. REQUIRED by sing_voice and sing_world.
   wiggled      bool   delivery only, true when the wiggle moved the note
+  length       str    TAMIL notes only (schema 2): kuril | nedil              delivery -> tests, dump
+  coda         str|null  mei/ஃ after the vowel, e.g. "ம்", "ழ்க்"            delivery -> sing_world (cap)
+  coda_type    str|null  sonorant | stop | null                                 delivery -> hold rules
+  weight       str    heavy | light                                             delivery -> info
+  rom          str    romanized syllable, e.g. "ṇam"                           -> export MIDI lyric,
+                                                                                  sing_world alignment
+  real (out\score_ta1.json, last note): {"t": "ணம்", "word": "பயணம்", "style": "hold", "speed": 4,
+   "length": "kuril", "coda": "ம்", "coda_type": "sonorant", "weight": "heavy", "rom": "ṇam", ...}
  real example (out\score_scan.json, line 0, last syllable):
   {"t": "bright", "note": 69, "style": "hold", "word": "bright", "wid": 7, "sidx": 0, "nsy": 1,
    "vib_cents": 35, "vib_delay": 0.35, "glide_from": 65, "detune_cents": -4.8, "dur_s": 0.75,
@@ -726,7 +794,7 @@ LRC  export.write_lrc export.py:71
 
 MIDI  export.write_midi export.py:45
   Format 0, 1 track, 480 ticks/beat, tempo meta from --bpm, track name "LyricSmith melody".
-  Per syllable: lyric meta (0x05, not for "~"), note-on at start, note-off at start + dur x gate.
+  Per syllable: lyric meta (0x05, not for "~"; Tamil = "rom" text, e.g. vāḻk kai o ru), note-on at start, note-off at start + dur x gate.
   Note = score note + 12 x octave (sing_world passes its --octave), clamp 0-127.
   Velocity = 40 + 80 x (vol_db + 30) / 27  (-30 dB -> 40, -3 dB -> 120).
   Real: out\sing_world_scan.mid = 99 notes, first notes (tick, note, vel) (0,50,79) (168,55,96).
@@ -820,6 +888,14 @@ eval_voice.py (sing.txt, bpm 80, seed 1, en-US-GuyNeural, BS.1770 meter, 99 note
  Pitch error = median |sung - target| in the middle 30-85 % of each note.
  Held-note steadiness (scratch, FIX_REPORT): envelope change base 4.56 -> fix 3.68 dB/20 ms.
 
+TESTS (2026-12-06, after Tamil front-end)
+ .venv311 : test_basic 30/30, test_tamil 16/16 (WORLD border test ran: Tamil line in cache)
+ .venv    : test_basic 30/30, test_tamil 16/16 (WORLD parts SKIP)
+TAMIL END-TO-END (out\score_ta1.json, tamil_one.txt, ta-IN-PallaviNeural, --octave 0)
+ 7 aksharas -> 7 WORLD segments, no word-count warning, -14.0 LUFS, render 1.0 s (cached).
+ held ணம் (on): out onset/core/coda 0/160/28 frames = coda 15 % (was 32 % before the cap).
+ off: ணம் level 2, 0/18/57 = coda 76 % of a short note (TODO_TAMIL #12).
+ A/B files: out\ab_test\on.wav (1.60 MB) off.wav (1.46 MB).
 TESTS (2026-12-06)
  .venv    : 25/25 passed (one-voice helpers, templates.json, features, auto pick added)
 TESTS (2026-12-05, this scan)
@@ -833,9 +909,9 @@ TESTS (2026-12-05, this scan)
 OLD ISSUES (from the 2026-12-04 scan)
  K1  empty lyrics crash ............ FIXED  read_lyrics/require_notes exit cleanly; voice_audio and
                                             render_sung give 1 s silence; render_world ValueError.
- K2  Tamil ......................... PARTIAL words kept (build_line any script), utf8_console fixed
-                                            the console crash. STILL: a Tamil word = 1 syllable
-                                            (make_song.py:131). Fix idea: Tamil G2P / akshara split.
+ K2  Tamil ......................... PARTIAL akshara split + kuril/nedil/coda tags + hold rules
+                                            (2026-12-06, text_frontend/tamil.py). STILL: no G2P
+                                            (romanizer letter-by-letter), grammar cases in TODO_TAMIL.md.
  K3  BOM ........................... FIXED  utf-8-sig in read_lyrics + markup_to_plan.
  K4  LABEL regex ................... FIXED  needs ":" or "Part" (make_song.py:29).
  K5  sing_voice quality ............ PARTIAL (2026-12-06) one voice per song, edge line TTS
@@ -885,7 +961,8 @@ OPEN PROBLEMS NOW
  O10 edge-tts is an unofficial client; it may stop working. Fallback SAPI has no word times.
  O11 MP3 path never run (no ffmpeg on this PC).
  O12 No edit loop yet: you cannot load an edited score.json into sing_world (roadmap 3).
- O13 Tamil script words = 1 syllable; Tanglish words read by an English voice.
+ O13 Tamil script words now split into aksharas (fixed 2026-12-06). STILL: Tanglish words read by
+     an English voice; Tamil word lists for auto rules missing; open questions in TODO_TAMIL.md.
  O14 Old git history still has wav/zip (P3).
  O15 .env.example contents not verified in this scan (read blocked) - UNKNOWN.
 
@@ -917,8 +994,8 @@ ADD A TEMPLATE   edit templates.json (no code). Copy one entry, give a new id:
 TUNE THE AUTO PICK   WEIGHTS fit_template.py:31; energy formula in song_features.
 ADD A NEW LANGUAGE
   1 voice: --voice ta-IN-PallaviNeural (or any edge locale).
-  2 syllables: make_song.syllables only knows Latin vowels -> add a script-aware splitter
-    (e.g. Tamil aksharas) and call it from syllables().
+  2 syllables: make_song.syllables knows Latin vowels + Tamil (text_frontend/tamil.py). For another
+    script add text_frontend/<lang>.py with split + tag and call it first in syllables().
   3 FUNC / EMOTION / SOUND word lists (make_song.py:24, delivery.py:25,28) are English.
   4 check the word count from edge matches (warning "marks for N words").
 TUNE REVERB / COMPRESSOR / EQ   sing_world.vocal_chain :753

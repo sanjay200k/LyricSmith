@@ -27,6 +27,7 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   that prints Tamil still needs `PYTHONIOENCODING=utf-8`.
 - sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
+- Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16).
 - PROJECT_SCAN.txt = full reference (pipeline, flags, numbers, file:line). Old scans in `docs\`.
 
 ## File map
@@ -36,10 +37,11 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 | delivery.py | markup language + auto rules -> score + report; 4 speed levels (LEVELS, BEAT_UNIT); melody squeezed to +-4 st | parse_line, auto_decide, speed_level, squeeze_notes, level_summary, show, build_score |
 | sing_voice.py | ONE voice per song: edge says each line once, cut by WordBoundary times (sapi/espeak per word); equal word RMS, 15 ms crossfades, one pitch centre; pitch-shift + time-stretch to score; caps: stretch 3x (then vowel loop), shift +-4 st; WORLD shifter if pyworld | pick_voice, edge_line, word_spans, split_by_silence, rms_norm, synth_all, est_f0, hold_vowel, shift_stretch, world_shift_stretch, render_sung |
 | fit_template.py | templates (from templates.json, built-in fallback); feature-based auto pick with reason; fit lyrics; markup -> plan | WEIGHTS, load_templates, song_features, score_template, reason, choose, fit_line, fit_song, markup_to_plan |
+| text_frontend/tamil.py | Tamil front-end v0: normalize, akshara split, kuril/nedil/coda/weight tags, ISO-15919-ish romanizer, hold rules (HEAVY_CODA_HOLD) | normalize, split_aksharas, tag, romanize, holdable, hold_index |
 | templates.json | editable templates + profiles + 8 mood word lists | |
 | sing.txt cat.txt hook.txt japan.txt lyrics.txt soft.txt angry.txt | sample lyrics (soft/angry have a UTF-8 BOM; lyrics.txt has Male/Males labels + Tanglish) | |
 
-Imports: delivery -> make_song; sing_voice -> make_song, delivery; fit_template -> all three.
+Imports: make_song -> text_frontend.tamil; delivery -> make_song, tamil; sing_voice -> make_song, delivery; fit_template -> all three.
 Outputs are written to the **current folder** as `score{tag}.json`, `preview{tag}.wav`,
 `delivery{tag}.txt/.json`, `sing{tag}.wav`, `plan{tag}.json`, `marked{tag}.txt`, `fit{tag}.txt`.
 Without `--tag` they overwrite `score.json` / `preview.wav`.
@@ -50,6 +52,8 @@ tonic D4=62), `start_s`, `dur_s`, `vol_db` (-30..-3), `style` (normal/hold/chant
 optional `gate`, `glide_from`, `bend_start_st`, `bend_end_st`, `vib_cents`, `vib_delay`,
 `shape` (swell/fade), `breath`, `detune_cents`, `tricks`, `speed` (level 1-4). delivery.py also adds
 `word, wid, sidx, nsy` (needed by sing_voice). `start_s` is absolute (not recomputed).
+Schema 2 (2026-12-06): line key `schema: 2`; Tamil notes also get `length` (kuril/nedil), `coda`,
+`coda_type` (sonorant/stop/null), `weight` (heavy/light), `rom` (romanized; used as MIDI lyric).
 
 ## Markup (delivery.py, sing_voice.py, marked_X.txt)
 `love~~` drag · `fa*4` fast repeat · `word^` loud · `word_` soft · `|` pause ·
@@ -65,6 +69,8 @@ py sing_voice.py --list-voices
 py sing_voice.py --lyrics sing.txt --bpm 80 --tag _v1 [--engine edge|sapi|espeak] [--voice NAME]
                  (default edge; voice = --voice > EDGE_VOICE in .env > en-US-JennyNeural)
                  [--shift N] [--depth 0.7] [--backing] [--auto off] [--shifter auto|vocoder|world]
+py delivery.py / sing_world.py ... [--dump-syllables] [--heavy-coda-hold | --no-heavy-coda-hold]
+py sing_world.py --lyrics tests\data\tamil_one.txt --voice ta-IN-PallaviNeural --octave 0 --tag _ta1
 py fit_template.py --list
 py fit_template.py --lyrics sing.txt [--template auto|ballad|...] [--sing] --tag _f1
 py fit_template.py --markup-to-plan marked_f1.txt      (writes plan_from_markup.json)
@@ -88,7 +94,7 @@ Still open:
 - sing_voice.py (old renderer): one voice + pitch pull + caps (2026-12-06). On 3.14 still a
   phase vocoder (pyworld has no 3.14 wheel); in .venv311 it uses WORLD per clip.
   ~20 syllables per song hit the +-4 st cap (melody + speech-pitch pull add up).
-- Tamil script words = one syllable each. No `--mood`. No plan -> markup converter.
+- Tamil: aksharas + hold rules done (v0); open grammar questions in TODO_TAMIL.md. No `--mood`. No plan -> markup converter.
 - Old git commits still contain .wav/.zip files (needs a history rewrite to remove).
 - sing_world "note life" (drift/shimmer) effect is not measurable yet; judged by ear.
 - parse() now returns (role, text, stanza, k_in_stanza); use make_song.line_info() to read it.
