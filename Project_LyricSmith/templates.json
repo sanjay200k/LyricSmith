@@ -1,0 +1,315 @@
+{
+  "_help": "Edit freely. profile.syl = syllables per line it suits, profile.mood = one of moods, energy 0..1. Missing/broken file -> built-in list in fit_template.py.",
+  "moods": {
+    "calm": "asleep baby blanket breeze calm cat cozy cradle dream dreaming dreams drift drifting dusk evening gentle gently hum hush lazy low lullaby mellow moon moonlight night nights peace peaceful pillow purr purrs quiet rest serene silence silent sleep sleeping sleepy slow soft softly star stars still sweet twinkle warm whisper",
+    "love": "adore arms beloved cherish darling dear embrace forever heart hearts hold honey kiss love loved lover loving mine miss missing romance sweetheart tender together touch treasure treasured yours",
+    "sad": "ache alone bleed broken cold cried cry crying dark darkness die dying empty fallen farewell gone goodbye gray grey hurt hurting lonely lost pain rain regret sad sadness sorrow tear tears weep weeping wound",
+    "happy": "beat bright celebrate come crowd dance dancing drum fa fun go groove happy hey joy jump kuthu la laugh laughing move oh party play playing shine shining smile smiling summer sun sunny tonight yeah",
+    "power": "angry brave burn burning burns champion fight fire fly flying free freedom high hope loud mountain never power rage rise rising roar roars run sky stand storm strength strong thunder wild win",
+    "prayer": "amen angel bless blessed divine faith god grace heaven holy light lord mercy peace praise pray prayer soul spirit temple temples",
+    "story": "ago ancient farm father field home journey king land mother old once remember river road seasons story tale town tradition traditions village years",
+    "street": "block boss cash city crew flex game gang grind hood hustle money neon real ride skyscrapers street streets"
+  },
+  "templates": [
+    {
+      "id": "lullaby",
+      "name": "Lullaby: soft, long held line ends",
+      "bpm": 66,
+      "scale": "pentatonic",
+      "patterns": [
+        "xxxxxxxxxX",
+        "xxxxx|xxxxXX",
+        "xxxxxxxxXX"
+      ],
+      "dynamics": [
+        "soft",
+        "soft",
+        "normal"
+      ],
+      "extra_pref": 3,
+      "end_drag": 2,
+      "allow_repeat": false,
+      "mood": "baby calm cat dream dreams gentle lullaby moon moonlight night quiet rest sleep soft stars sweet",
+      "speed": "slow",
+      "profile": {
+        "syl": [
+          6,
+          9
+        ],
+        "repeat": false,
+        "mood": "calm",
+        "energy": 0.1
+      }
+    },
+    {
+      "id": "ballad",
+      "name": "Ballad: love song, builds up",
+      "bpm": 76,
+      "scale": "minor",
+      "patterns": [
+        "xxxxxxxxX",
+        "xxxx|xxxxXX",
+        "xxxxxxX"
+      ],
+      "dynamics": [
+        "soft",
+        "normal",
+        "loud"
+      ],
+      "extra_pref": 2,
+      "end_drag": 2,
+      "allow_repeat": false,
+      "mood": "alone darling forever gone heart hold kiss love me miss tears you",
+      "speed": "normal",
+      "profile": {
+        "syl": [
+          5,
+          8
+        ],
+        "repeat": false,
+        "mood": "love",
+        "energy": 0.4
+      }
+    },
+    {
+      "id": "sad_slow",
+      "name": "Sad slow: heavy holds",
+      "bpm": 62,
+      "scale": "minor",
+      "patterns": [
+        "xxxxxxXX",
+        "xxxXxxxX",
+        "xxxx|xxxXX"
+      ],
+      "dynamics": [
+        "soft",
+        "soft",
+        "normal"
+      ],
+      "extra_pref": 3,
+      "end_drag": 3,
+      "allow_repeat": false,
+      "mood": "broken cry die goodbye lonely lost pain rain sad tears",
+      "speed": "slow",
+      "profile": {
+        "syl": [
+          4,
+          6
+        ],
+        "repeat": false,
+        "mood": "sad",
+        "energy": 0.2
+      }
+    },
+    {
+      "id": "pop_bounce",
+      "name": "Pop bounce: light, steady",
+      "bpm": 100,
+      "scale": "major",
+      "patterns": [
+        "xxxxxxxx",
+        "xxxx|xxxx",
+        "xxxxxxxX"
+      ],
+      "dynamics": [
+        "normal",
+        "normal",
+        "loud"
+      ],
+      "extra_pref": 0,
+      "end_drag": 1,
+      "allow_repeat": false,
+      "mood": "dance fun happy party play shine smile summer sun",
+      "speed": "normal",
+      "profile": {
+        "syl": [
+          7,
+          9
+        ],
+        "repeat": false,
+        "mood": "happy",
+        "energy": 0.6
+      }
+    },
+    {
+      "id": "power_chorus",
+      "name": "Power chorus: big, rising",
+      "bpm": 88,
+      "scale": "major",
+      "patterns": [
+        "xxxxXxxxxX",
+        "xxxx|xxxxXX",
+        "xxxxxxXX"
+      ],
+      "dynamics": [
+        "normal",
+        "loud",
+        "loud"
+      ],
+      "extra_pref": 2,
+      "end_drag": 2,
+      "allow_repeat": false,
+      "mood": "brave fight fly free high hope rise sky stand strong win",
+      "speed": "normal",
+      "profile": {
+        "syl": [
+          6,
+          9
+        ],
+        "repeat": false,
+        "mood": "power",
+        "energy": 0.8
+      }
+    },
+    {
+      "id": "hook_chant",
+      "name": "Hook chant: repeat words fast",
+      "bpm": 96,
+      "scale": "minor",
+      "patterns": [
+        "xxxxXXX",
+        "xxxx|xxxXXX",
+        "xxxxxxxXX"
+      ],
+      "dynamics": [
+        "normal",
+        "loud",
+        "loud"
+      ],
+      "extra_pref": 3,
+      "end_drag": 0,
+      "allow_repeat": true,
+      "mood": "come fa fire go hey la night oh run wild yeah",
+      "speed": "fast",
+      "profile": {
+        "syl": [
+          3,
+          7
+        ],
+        "repeat": true,
+        "mood": "happy",
+        "energy": 0.85
+      }
+    },
+    {
+      "id": "kuthu",
+      "name": "Kuthu dance: fast, repeats",
+      "bpm": 112,
+      "scale": "minor",
+      "patterns": [
+        "xxxx|xxxxXX",
+        "xxxxxxxxX",
+        "xxXXXX"
+      ],
+      "dynamics": [
+        "loud",
+        "loud",
+        "loud"
+      ],
+      "extra_pref": 2,
+      "end_drag": 0,
+      "allow_repeat": true,
+      "mood": "beat crowd dance drum jump kuthu party",
+      "speed": "fast",
+      "profile": {
+        "syl": [
+          3,
+          8
+        ],
+        "repeat": true,
+        "mood": "happy",
+        "energy": 1.0
+      }
+    },
+    {
+      "id": "rap_burst",
+      "name": "Rap burst: many fast words",
+      "bpm": 90,
+      "scale": "minor",
+      "patterns": [
+        "xxxxxxxxxxxx",
+        "xxxxxxxxxxx|xxx",
+        "xxxxxxxxxx"
+      ],
+      "dynamics": [
+        "normal",
+        "loud",
+        "loud"
+      ],
+      "extra_pref": -2,
+      "end_drag": 0,
+      "allow_repeat": false,
+      "mood": "city fight game hustle money real street",
+      "speed": "fast",
+      "profile": {
+        "syl": [
+          11,
+          16
+        ],
+        "repeat": false,
+        "mood": "street",
+        "energy": 0.8
+      }
+    },
+    {
+      "id": "folk_story",
+      "name": "Folk story: even, easy",
+      "bpm": 84,
+      "scale": "pentatonic",
+      "patterns": [
+        "xxxxxxx",
+        "xxxxxxxX",
+        "xxxx|xxxx"
+      ],
+      "dynamics": [
+        "normal",
+        "normal",
+        "normal"
+      ],
+      "extra_pref": 1,
+      "end_drag": 1,
+      "allow_repeat": false,
+      "mood": "farm father field home mother old river road story village",
+      "speed": "normal",
+      "profile": {
+        "syl": [
+          5,
+          8
+        ],
+        "repeat": false,
+        "mood": "story",
+        "energy": 0.4
+      }
+    },
+    {
+      "id": "prayer",
+      "name": "Prayer: slow, very long holds",
+      "bpm": 60,
+      "scale": "minor",
+      "patterns": [
+        "xxxxxXX",
+        "xxxxxxxXXX",
+        "xxxXX"
+      ],
+      "dynamics": [
+        "soft",
+        "normal",
+        "soft"
+      ],
+      "extra_pref": 4,
+      "end_drag": 3,
+      "allow_repeat": false,
+      "mood": "amen god grace holy light lord peace pray soul",
+      "speed": "slow",
+      "profile": {
+        "syl": [
+          3,
+          6
+        ],
+        "repeat": false,
+        "mood": "prayer",
+        "energy": 0.1
+      }
+    }
+  ]
+}

@@ -136,6 +136,92 @@ def test_markup_underscore_and_soft():
     assert w[1]["emph"] == "soft" and w[2]["emph"] == "loud"
 
 
+# ---------- one voice (sing_voice) ----------
+def test_rms_norm_equal_loudness():
+    import sing_voice as sv
+    t = np.arange(sv.SR // 2) / sv.SR
+    a, b = 0.9 * np.sin(2 * np.pi * 200 * t), 0.05 * np.sin(2 * np.pi * 200 * t)
+    ra, rb = (np.sqrt((sv.rms_norm(x) ** 2).mean()) for x in (a, b))
+    assert abs(20 * np.log10(ra / rb)) < 0.1
+
+
+def test_split_by_silence_three_words():
+    import sing_voice as sv
+    burst = np.sin(2 * np.pi * 200 * np.arange(int(0.3 * sv.SR)) / sv.SR)
+    gap = np.zeros(int(0.1 * sv.SR))
+    x = np.concatenate([gap, burst, gap, burst, gap, burst, gap])
+    sp = sv.split_by_silence(x, 3)
+    assert len(sp) == 3
+    for k, (s, e) in enumerate(sp):                   # each span holds one burst centre
+        mid = 0.1 + 0.15 + k * 0.4
+        assert s < mid < e, (k, s, e)
+
+
+def test_word_spans_from_marks():
+    import sing_voice as sv
+    marks = [["hi", 0.1, 0.3], ["there", 0.5, 0.9]]
+    assert sv.word_spans(marks, 3, 1.0) is None       # wrong count -> caller splits by silence
+    sp = sv.word_spans(marks, 2, 1.0)
+    assert np.allclose(sp[0], (0.1, 0.33)) and sp[1][0] == 0.5   # end runs 30 ms into gap
+
+
+def test_pick_voice_single():
+    import sing_voice as sv
+    assert sv.pick_voice("edge", "x-Voice") == "x-Voice"
+    old = os.environ.pop("EDGE_VOICE", None)
+    try:
+        os.environ["EDGE_VOICE"] = "en-GB-SoniaNeural"
+        assert sv.pick_voice("edge", "") == "en-GB-SoniaNeural"
+    finally:
+        os.environ.pop("EDGE_VOICE", None)
+        if old:
+            os.environ["EDGE_VOICE"] = old
+    assert sv.pick_voice("sapi", "") == "default"
+
+
+# ---------- template pick (fit_template) ----------
+def _read(name):
+    with open(os.path.join(ROOT, name), encoding="utf-8-sig") as f:
+        return f.read()
+
+
+def test_templates_json_same_as_builtin():
+    import fit_template as ft
+    tp, moods, src = ft.load_templates()
+    assert src == "templates.json" and moods == ft.BUILTIN_MOODS
+    assert [t for t in tp] == ft.BUILTIN
+
+
+def test_templates_json_fallback():
+    import fit_template as ft
+    assert ft.load_templates(os.path.join(ROOT, "no_such.json"))[0] is ft.BUILTIN
+    p = _tmp("{ broken json")
+    try:
+        tp, _, src = ft.load_templates(p)
+        assert tp is ft.BUILTIN and "broken" in src
+    finally:
+        os.remove(p)
+        ft.load_templates()                          # restore MOODS from the real file
+
+
+def test_song_features_hook():
+    import fit_template as ft
+    F = ft.song_features(_read("hook.txt"))
+    assert F["lines"] == 4 and F["syl_mean"] < 5
+    assert F["repeat"] > 0.5 and F["energy"] > 0.5
+    C = ft.song_features(_read("cat.txt"))
+    assert C["repeat"] < 0.3 and C["energy"] < 0.35 and C["moods"]["calm"] > 5
+
+
+def test_auto_pick_and_override():
+    import fit_template as ft
+    assert ft.choose(_read("cat.txt"), "auto")[0]["id"] == "lullaby"
+    assert ft.choose(_read("hook.txt"), "auto")[0]["id"] in ("hook_chant", "kuthu")
+    tpl, rows, F = ft.choose(_read("cat.txt"), "ballad")
+    assert tpl["id"] == "ballad" and len(rows) == len(ft.TEMPLATES)
+    assert ft.reason(rows[0], F).startswith(rows[0]["t"]["id"] + ":")
+
+
 # ---------- export ----------
 def test_midi_and_lrc():
     sc = _score("a little cat\nwith eyes so bright.")
@@ -147,6 +233,54 @@ def test_midi_and_lrc():
     with open(ex.write_lrc(os.path.join(d, "t.lrc"), sc), encoding="utf-8") as f:
         rows = f.read().splitlines()
     assert rows[1] == "[00:00.00]a little cat"
+
+
+# ---------- speed levels + caps (Part A) ----------
+def test_speed_levels():
+    sc = _score("love~~~~ is all we need\nfa*4 la la la")
+    beat = 60 / 80
+    ok = {v * dv.BEAT_UNIT for _, v in dv.LEVELS.values()}
+    for e in (e for l in sc for e in l["syllables"]):
+        assert 1 <= e["speed"] <= 4
+        assert min(abs(e["dur_s"] / beat - v) for v in ok) < 0.01, e
+    love = sc[0]["syllables"][0]
+    assert love["speed"] == 4 and abs(love["dur_s"] - 2.5 * dv.BEAT_UNIT * beat) < 0.01
+
+
+def test_pitch_window():
+    with open(os.path.join(ROOT, "sing.txt"), encoding="utf-8-sig") as f:
+        sc = _score(f.read())
+    notes = [e["note"] for l in sc for e in l["syllables"]]
+    c = int(np.median(notes))
+    assert max(abs(n - c) for n in notes) <= dv.PITCH_WINDOW + 1      # +1: median vs snapped centre
+    assert all((n - ms.TONIC) % 12 in ms.SCALES["minor"] for n in notes)
+
+
+def test_hold_vowel_len():
+    import sing_voice as sv
+    x = np.sin(2 * np.pi * 220 * np.arange(int(0.2 * ms.SR)) / ms.SR)
+    y = sv.hold_vowel(x, ms.SR)
+    assert len(y) >= ms.SR and np.isfinite(y).all()
+    assert np.abs(np.diff(y)).max() < 0.2                           # no clicks at the loop joins
+
+
+def test_stretch_cap():
+    import sing_voice as sv
+    x = np.sin(2 * np.pi * 220 * np.arange(int(0.1 * ms.SR)) / ms.SR)
+    y = sv.shift_stretch(x, 2 * ms.SR, 0.0)
+    assert len(y) == 2 * ms.SR and np.abs(y[: int(1.8 * ms.SR)]).max() > 0.3   # filled, not silence
+
+
+def test_world_shift():
+    import sing_voice as sv
+    if not sv.HAVE_WORLD:
+        return print("  SKIP (no pyworld)")
+    t = np.arange(int(0.4 * ms.SR)) / ms.SR
+    x = sum(np.sin(2 * np.pi * 150 * k * t) / k for k in range(1, 8)) * 0.3   # buzzy 150 Hz voice
+    y = sv.world_shift_stretch(x, int(0.8 * ms.SR), 3.0)
+    assert len(y) == int(0.8 * ms.SR)
+    f = sv.est_f0(y, default=None)
+    assert f and abs(12 * np.log2(f / 150) - 3.0) < 0.5, f
 
 
 # ---------- audio ----------

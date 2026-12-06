@@ -33,9 +33,10 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 | File | Purpose | Key functions |
 |---|---|---|
 | make_song.py | v2: lyrics -> 15 singer tricks -> score -> sine voice + backing | parse, syllables, build_line, annotate, voice_audio, pick_chords, backing_audio, write_wav |
-| delivery.py | markup language + auto rules -> score + report | parse_line, auto_decide, show, build_score |
-| sing_voice.py | TTS each word (sapi/edge/espeak), pitch-shift + time-stretch to score | synth_all, est_f0, stretch, shift_stretch, render_sung |
-| fit_template.py | 10 hand templates; fit lyrics to a template; markup -> plan | TEMPLATES, parse_pat, split_stanzas, tokens, fit_line, fit_song, choose, markup_to_plan |
+| delivery.py | markup language + auto rules -> score + report; 4 speed levels (LEVELS, BEAT_UNIT); melody squeezed to +-4 st | parse_line, auto_decide, speed_level, squeeze_notes, level_summary, show, build_score |
+| sing_voice.py | ONE voice per song: edge says each line once, cut by WordBoundary times (sapi/espeak per word); equal word RMS, 15 ms crossfades, one pitch centre; pitch-shift + time-stretch to score; caps: stretch 3x (then vowel loop), shift +-4 st; WORLD shifter if pyworld | pick_voice, edge_line, word_spans, split_by_silence, rms_norm, synth_all, est_f0, hold_vowel, shift_stretch, world_shift_stretch, render_sung |
+| fit_template.py | templates (from templates.json, built-in fallback); feature-based auto pick with reason; fit lyrics; markup -> plan | WEIGHTS, load_templates, song_features, score_template, reason, choose, fit_line, fit_song, markup_to_plan |
+| templates.json | editable templates + profiles + 8 mood word lists | |
 | sing.txt cat.txt hook.txt japan.txt lyrics.txt soft.txt angry.txt | sample lyrics (soft/angry have a UTF-8 BOM; lyrics.txt has Male/Males labels + Tanglish) | |
 
 Imports: delivery -> make_song; sing_voice -> make_song, delivery; fit_template -> all three.
@@ -47,7 +48,7 @@ Without `--tag` they overwrite `score.json` / `preview.wav`.
 Line: `id, role, text, syllables`. Syllable: `t` (text, "~" = melisma tail), `note` (MIDI,
 tonic D4=62), `start_s`, `dur_s`, `vol_db` (-30..-3), `style` (normal/hold/chant/shout),
 optional `gate`, `glide_from`, `bend_start_st`, `bend_end_st`, `vib_cents`, `vib_delay`,
-`shape` (swell/fade), `breath`, `detune_cents`, `tricks`. delivery.py also adds
+`shape` (swell/fade), `breath`, `detune_cents`, `tricks`, `speed` (level 1-4). delivery.py also adds
 `word, wid, sidx, nsy` (needed by sing_voice). `start_s` is absolute (not recomputed).
 
 ## Markup (delivery.py, sing_voice.py, marked_X.txt)
@@ -61,8 +62,9 @@ py make_song.py --lyrics japan.txt --bpm 90 [--scale minor|major|pentatonic] [--
                 [--beat pop|ballad|none] [--no-backing] [--stems] [--plain] [--off vibrato,scoop]
 py delivery.py  --lyrics sing.txt --bpm 80 --tag _s1 [--auto on|off] [--backing] [--beat ...]
 py sing_voice.py --list-voices
-py sing_voice.py --lyrics sing.txt --bpm 80 --tag _v1 [--engine sapi|edge|espeak] [--voice NAME]
-                 [--shift N] [--depth 0.7] [--backing] [--auto off]
+py sing_voice.py --lyrics sing.txt --bpm 80 --tag _v1 [--engine edge|sapi|espeak] [--voice NAME]
+                 (default edge; voice = --voice > EDGE_VOICE in .env > en-US-JennyNeural)
+                 [--shift N] [--depth 0.7] [--backing] [--auto off] [--shifter auto|vocoder|world]
 py fit_template.py --list
 py fit_template.py --lyrics sing.txt [--template auto|ballad|...] [--sing] --tag _f1
 py fit_template.py --markup-to-plan marked_f1.txt      (writes plan_from_markup.json)
@@ -83,7 +85,9 @@ Audit tip: run from a scratch folder with full script paths so committed outputs
 ## Known issues
 Audit 2026-12-04 issues 1-4 and 6-11 were fixed on 2026-12-05 (details: FIX_REPORT.txt).
 Still open:
-- sing_voice.py (old renderer) keeps speech intonation; superseded by sing_world.py.
+- sing_voice.py (old renderer): one voice + pitch pull + caps (2026-12-06). On 3.14 still a
+  phase vocoder (pyworld has no 3.14 wheel); in .venv311 it uses WORLD per clip.
+  ~20 syllables per song hit the +-4 st cap (melody + speech-pitch pull add up).
 - Tamil script words = one syllable each. No `--mood`. No plan -> markup converter.
 - Old git commits still contain .wav/.zip files (needs a history rewrite to remove).
 - sing_world "note life" (drift/shimmer) effect is not measurable yet; judged by ear.

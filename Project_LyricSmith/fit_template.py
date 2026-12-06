@@ -23,13 +23,63 @@ import make_song as ms
 import delivery as dv
 
 SPEEDS = ("slow", "normal", "fast")   # one speed per song, from the template
+HERE = os.path.dirname(os.path.abspath(__file__))
+TEMPLATES_JSON = os.path.join(HERE, "templates.json")
+
+# Auto pick: score = -syl*range_miss - pattern*fit_cost + mood*mood_match
+#                     + repeat*repeat_match + energy*energy_match   (higher = better)
+WEIGHTS = dict(syl=1.0, pattern=0.3, mood=2.0, repeat=1.0, energy=1.0)
+NOT_MOOD = {"you", "me", "i", "my", "your", "we", "us", "our", "it", "is", "so", "both"}
 
 
-def T(id, name, bpm, scale, pats, dyn, pref, end_drag, rep, mood, speed):
+def T(id, name, bpm, scale, pats, dyn, pref, end_drag, rep, mood, speed, profile=None):
     assert speed in SPEEDS, speed
+    p = dict(profile or PROFILES[id])
+    assert len(p["syl"]) == 2 and p["mood"] in MOODS and 0 <= p["energy"] <= 1, id
     return dict(id=id, name=name, bpm=bpm, scale=scale, patterns=pats, dynamics=dyn,
                 extra_pref=pref, end_drag=end_drag, allow_repeat=rep, mood=set(mood.split()),
-                speed=speed)
+                speed=speed, profile=p)
+
+# mood group -> words (bigger lists than the per-template mood words)
+MOODS = {
+    "calm": "calm sleep sleeping asleep sleepy night nights moon moonlight quiet gentle gently soft "
+            "softly rest lullaby baby sweet dream dreams dreaming drift drifting peaceful peace hush "
+            "still slow breeze star stars twinkle cradle hum whisper warm cozy pillow blanket serene "
+            "silent silence lazy mellow evening dusk cat purr purrs low",
+    "love": "love loving lover loved heart hearts kiss darling forever hold miss missing together "
+            "sweetheart romance embrace mine yours touch arms beloved honey dear tender cherish "
+            "treasure treasured adore",
+    "sad": "cry crying cried sad sadness lonely alone goodbye rain tears tear pain lost broken die "
+           "dying cold empty grey gray sorrow hurt hurting fallen dark darkness gone regret ache "
+           "weep weeping wound bleed farewell",
+    "happy": "happy dance dancing fun sun sunny party smile smiling summer play playing shine shining "
+             "bright laugh laughing joy jump beat groove move celebrate tonight kuthu drum crowd "
+             "go hey come yeah fa la oh",
+    "power": "rise rising fly flying strong strength hope free freedom fight win stand brave sky high "
+             "fire burn burning burns thunder roar roars power wild run never mountain champion storm "
+             "angry rage loud",
+    "prayer": "god light peace pray prayer lord grace holy amen soul heaven bless blessed faith spirit "
+              "divine temple temples angel mercy praise",
+    "story": "story road village river farm field home mother father old ancient tradition traditions "
+             "once remember journey town land seasons ago years tale king",
+    "street": "money city street streets game real hustle gang block hood cash grind boss crew flex "
+              "ride neon skyscrapers",
+}
+MOODS = {g: set(w.split()) for g, w in MOODS.items()}
+
+# per template: syllables per line it suits, repeat-friendly, mood group, energy 0..1
+PROFILES = {
+    "lullaby":      dict(syl=[6, 9],   repeat=False, mood="calm",   energy=0.1),
+    "ballad":       dict(syl=[5, 8],   repeat=False, mood="love",   energy=0.4),
+    "sad_slow":     dict(syl=[4, 6],   repeat=False, mood="sad",    energy=0.2),
+    "pop_bounce":   dict(syl=[7, 9],   repeat=False, mood="happy",  energy=0.6),
+    "power_chorus": dict(syl=[6, 9],   repeat=False, mood="power",  energy=0.8),
+    "hook_chant":   dict(syl=[3, 7],   repeat=True,  mood="happy",  energy=0.85),
+    "kuthu":        dict(syl=[3, 8],   repeat=True,  mood="happy",  energy=1.0),
+    "rap_burst":    dict(syl=[11, 16], repeat=False, mood="street", energy=0.8),
+    "folk_story":   dict(syl=[5, 8],   repeat=False, mood="story",  energy=0.4),
+    "prayer":       dict(syl=[3, 6],   repeat=False, mood="prayer", energy=0.1),
+}
 
 TEMPLATES = [
     T("lullaby", "Lullaby: soft, long held line ends", 66, "pentatonic",
@@ -63,7 +113,46 @@ TEMPLATES = [
       ["xxxxxXX", "xxxxxxxXXX", "xxxXX"], ["soft", "normal", "soft"], 4, 3, False,
       "god light peace pray lord grace holy amen soul", "slow"),
 ]
-BY_ID = {t["id"]: t for t in TEMPLATES}
+BUILTIN = TEMPLATES                   # fallback when templates.json is missing or broken
+BUILTIN_MOODS = MOODS
+
+
+def to_json(tpls, moods):
+    """Templates + mood lists -> the templates.json structure (sets -> sorted text)."""
+    keys = ("id", "name", "bpm", "scale", "patterns", "dynamics", "extra_pref", "end_drag",
+            "allow_repeat", "mood", "speed", "profile")
+    return dict(_help="Edit freely. profile.syl = syllables per line it suits, profile.mood = one of "
+                      "moods, energy 0..1. Missing/broken file -> built-in list in fit_template.py.",
+                moods={g: " ".join(sorted(w)) for g, w in moods.items()},
+                templates=[{k: (" ".join(sorted(t[k])) if k == "mood" else t[k]) for k in keys}
+                           for t in tpls])
+
+
+def load_templates(path=TEMPLATES_JSON):
+    """-> (templates, moods, source). Reads templates.json; falls back to the built-in list."""
+    global MOODS
+    if not os.path.isfile(path):
+        MOODS = BUILTIN_MOODS
+        return BUILTIN, BUILTIN_MOODS, "built-in (no templates.json)"
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            d = json.load(f)
+        MOODS = {g: set(str(w).lower().split()) for g, w in d["moods"].items()}
+        tpls = [T(t["id"], t["name"], int(t["bpm"]), t["scale"], list(t["patterns"]),
+                  list(t["dynamics"]), t["extra_pref"], t["end_drag"], bool(t["allow_repeat"]),
+                  t["mood"], t["speed"], t["profile"]) for t in d["templates"]]
+        assert tpls and all(t["scale"] in ms.SCALES for t in tpls)
+        for t in tpls:
+            for p in t["patterns"]:
+                assert parse_pat(p)["N"] > 0, p
+        return tpls, MOODS, os.path.basename(path)
+    except Exception as ex:
+        print(f"WARN: {os.path.basename(path)} not usable ({ex.__class__.__name__}: {ex}); "
+              f"using built-in templates")
+        MOODS = BUILTIN_MOODS
+        return BUILTIN, BUILTIN_MOODS, "built-in (templates.json broken)"
+
+
 VOL = {"soft": -4, "normal": 0, "loud": 4}
 
 
@@ -78,6 +167,10 @@ def parse_pat(p):
                 xs.append(k)
             k += 1
     return dict(src=p, N=N, pause=pause_slots, X=xs)
+
+
+TEMPLATES, MOODS, SOURCE = load_templates()
+BY_ID = {t["id"]: t for t in TEMPLATES}
 
 
 def split_stanzas(text):
@@ -222,17 +315,81 @@ def fit_song(text, tpl):
     return marked, plan_lines, report, len(stanzas)
 
 
-def choose(text, name):
+def _in(w, group):                       # "dreams" also matches "dream"
+    return w in group or (len(w) > 3 and w.endswith("s") and w[:-1] in group)
+
+
+def song_features(text):
+    """Numbers that describe the lyrics (no API, plain rules)."""
     stanzas = split_stanzas(text)
-    words = [w for s in stanzas for l in s for w in tokens(l)]
-    rows = []
-    for t in TEMPLATES:
-        costs = [line_cost(sum(w["n"] for w in tokens(l)), t, k) for s in stanzas for k, l in enumerate(s)]
-        hits = sum(1 for w in words if w["clean"] in t["mood"])
-        rows.append((sum(costs) / max(1, len(costs)) - 0.6 * min(hits, 5), sum(costs) / max(1, len(costs)), hits, t))
-    rows.sort(key=lambda r: r[0])
-    pick = BY_ID[name] if name != "auto" else rows[0][3]
-    return pick, rows
+    lines = [l for s in stanzas for l in s]
+    toks = [tokens(l) for l in lines]
+    syl = [sum(w["n"] for w in t) for t in toks]
+    allw = [w["clean"] for t in toks for w in t]
+    content = [[w["clean"] for w in t if w["clean"] not in ms.FUNC and w["clean"] not in NOT_MOOD]
+               for t in toks]
+    norm = [" ".join(w["clean"] for w in t) for t in toks]
+    rep_lines = sum(1 for n in norm if n and norm.count(n) > 1)
+    flat = [w for c in content for w in c]
+    rep_words = sum(1 for c in content for w in c if c.count(w) > 1)       # go wild, go free
+    rep_words += sum(1 for w in set(flat) if flat.count(w) >= 3)           # hook word in song
+    sound = sum(1 for w in allw if w in dv.SOUND)
+    ends = [t[-1]["punct"] if t else "" for t in toks]
+    excl = sum(l.count("!") for l in lines)
+    ques = sum(l.count("?") for l in lines)
+    moods = {g: sum(1 for w in flat if _in(w, ws)) for g, ws in MOODS.items()}
+    n, nw = max(1, len(lines)), max(1, len(allw))
+    repeat = min(1.0, 1.5 * rep_lines / n + 3 * rep_words / max(1, len(flat)) + 5 * sound / nw)
+    hi, lo = moods.get("happy", 0) + moods.get("power", 0), moods.get("calm", 0) + moods.get("sad", 0) + moods.get("prayer", 0)
+    mean = float(sum(syl) / n)
+    mood_e = ((hi - lo) / (hi + lo) + 1) / 2 if hi + lo else 0.5      # 0 calm .. 1 hype words
+    energy = (0.25 * min(1.0, 2 * excl / n) + 0.2 * min(1.0, 8 * sound / nw)     # ! and la/hey
+              + 0.2 * min(1.0, max(0.0, (9 - mean) / 5)) + 0.35 * mood_e)        # short lines, words
+    return dict(lines=len(lines), stanzas=len(stanzas),
+                lines_per_stanza=round(len(lines) / max(1, len(stanzas)), 1),
+                syl=syl, syl_mean=round(mean, 1),
+                syl_spread=round(float((sum((s - mean) ** 2 for s in syl) / n) ** 0.5), 1),
+                repeated_lines=rep_lines, repeated_words=rep_words, sound_words=sound,
+                excl=excl, ques=ques, comma_end=sum(1 for e in ends if e[:1] in ",;:"),
+                period_end=sum(1 for e in ends if e[:1] in ".!?"),
+                moods=moods, repeat=round(repeat, 2), energy=round(min(1.0, energy), 2))
+
+
+def score_template(t, F, stanzas):
+    """-> dict of weighted terms + total for one template."""
+    p, W = t["profile"], WEIGHTS
+    lo, hi = p["syl"]
+    miss = sum(max(0, lo - m, m - hi) for m in F["syl"]) / max(1, len(F["syl"]))
+    costs = [line_cost(sum(w["n"] for w in tokens(l)), t, k) for s in stanzas for k, l in enumerate(s)]
+    fit = sum(costs) / max(1, len(costs))
+    hits, tot = F["moods"][p["mood"]], sum(F["moods"].values())
+    mood = hits / tot * min(1.0, tot / 3) if tot else 0.0
+    rep = 1 - abs(F["repeat"] - (1.0 if p["repeat"] else 0.0))
+    en = 1 - abs(F["energy"] - p["energy"])
+    terms = dict(syl=-W["syl"] * miss, pattern=-W["pattern"] * fit, mood=W["mood"] * mood,
+                 repeat=W["repeat"] * rep, energy=W["energy"] * en)
+    return dict(t=t, total=sum(terms.values()), terms=terms, miss=miss, hits=hits)
+
+
+def reason(r, F):
+    """One plain line: why this template fits (or does not)."""
+    t, p = r["t"], r["t"]["profile"]
+    lo, hi = p["syl"]
+    fits = "fits" if r["miss"] < 0.5 else "misses"
+    rp = (f"repeats ({F['repeated_lines']} lines, {F['repeated_words']} words, {F['sound_words']} sound words)"
+          if F["repeat"] >= 0.3 else "no repeats")
+    lvl = "low" if F["energy"] < 0.35 else "high" if F["energy"] > 0.65 else "mid"
+    return (f"{t['id']}: {F['syl_mean']:g} syl/line {fits} {lo}-{hi} range, {r['hits']} {p['mood']} words, "
+            f"{rp}, {lvl} energy ({F['energy']:.2f} vs {p['energy']:g})")
+
+
+def choose(text, name):
+    """-> (template, ranked rows, song features). name='auto' = best score, else forced."""
+    stanzas = split_stanzas(text)
+    F = song_features(text)
+    rows = sorted((score_template(t, F, stanzas) for t in TEMPLATES), key=lambda r: -r["total"])
+    pick = BY_ID[name] if name != "auto" else rows[0]["t"]
+    return pick, rows, F
 
 
 def pitch_hint(punct, last, closed):
@@ -279,12 +436,14 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--tag", default="")
     ap.add_argument("--sing", action="store_true", help="also render wav with voice")
-    ap.add_argument("--engine", default="sapi" if os.name == "nt" else "espeak", choices=["sapi", "edge", "espeak"])
+    ap.add_argument("--engine", default="edge", choices=["sapi", "edge", "espeak"])
     ap.add_argument("--voice", default="")
     ap.add_argument("--shift", type=float, default=0.0)
     ap.add_argument("--depth", type=float, default=1.0)
     ap.add_argument("--backing", action="store_true", help="with --sing: add chords/bass/drums")
     ap.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
+    ap.add_argument("--shifter", default="auto", choices=["auto", "vocoder", "world"],
+                    help="with --sing: world keeps formants (needs pyworld); auto = world if installed")
     a = ap.parse_args()
     ms.utf8_console()
     if a.list:
@@ -300,21 +459,35 @@ if __name__ == "__main__":
     ms.read_lyrics(a.lyrics)                     # clean exit on missing / empty file
     with open(a.lyrics, encoding="utf-8-sig") as f:
         text = f.read()
-    tpl, rows = choose(text, a.template)
+    tpl, rows, F = choose(text, a.template)
     bpm, scale = a.bpm or tpl["bpm"], a.scale or tpl["scale"]
+    why_pick = reason(next(r for r in rows if r["t"] is tpl), F)
+    if a.template != "auto":
+        why_pick += " (chosen by --template)"
+    print(f"templates from: {SOURCE}")
+    print(f"song: {F['lines']} lines, {F['stanzas']} stanzas, {F['syl_mean']:g}+-{F['syl_spread']:g} syl/line, "
+          f"repeat {F['repeat']:.2f}, energy {F['energy']:.2f}, ! {F['excl']}, ? {F['ques']}, "
+          f"ends comma {F['comma_end']} / period {F['period_end']}")
+    print("mood words: " + (", ".join(f"{g} {n}" for g, n in sorted(F["moods"].items(), key=lambda x: -x[1]) if n)
+                            or "none"))
+    print("top 3 (higher score = better fit):")
+    for i, r in enumerate(rows[:3], 1):
+        print(f"  {i}. {r['t']['id']:13} score {r['total']:5.2f} = "
+              + " ".join(f"{k} {v:+.2f}" for k, v in r["terms"].items()))
+        print(f"     {reason(r, F)}")
     print(f"template: {tpl['id']}, speed: {tpl['speed']}")
-    print("template ranking (lower score = better fit):")
-    for sc, cost, hits, t in rows[:4]:
-        print(f"  {t['id']:13} score {sc:5.2f}  fit-cost {cost:4.2f}  mood-words {hits}")
+    print(f"reason: {why_pick}")
     print(f"using: {tpl['id']}  speed {tpl['speed']}  bpm {bpm}  scale {scale}\n")
     marked, plan_lines, report, ns = fit_song(text, tpl)
-    plan = dict(song=dict(template=tpl["id"], speed=tpl["speed"], bpm=bpm, scale=scale, lang="en", stanzas=ns), lines=plan_lines)
+    plan = dict(song=dict(template=tpl["id"], speed=tpl["speed"], bpm=bpm, scale=scale, lang="en", stanzas=ns,
+                          reason=why_pick), lines=plan_lines)
     with open(f"plan{a.tag}.json", "w", encoding="utf-8") as f:
         json.dump(plan, f, ensure_ascii=False, indent=2)
     with open(f"marked{a.tag}.txt", "w", encoding="utf-8") as f:     # blank line between stanzas
         f.write("".join(("\n" if k == 0 and si else "") + mk + "\n" for mk, si, k in marked))
     with open(f"fit{a.tag}.txt", "w", encoding="utf-8") as f:
-        f.write(f"template: {tpl['id']}, speed: {tpl['speed']}\nbpm {bpm} scale {scale}\n\n" + "\n".join(report))
+        f.write(f"template: {tpl['id']}, speed: {tpl['speed']}\nreason: {why_pick}\nbpm {bpm} scale {scale}\n\n"
+                + "\n".join(report))
     print("\n".join(report))
     print(f"wrote plan{a.tag}.json marked{a.tag}.txt fit{a.tag}.txt")
     print(f"sing it:  py sing_voice.py --lyrics marked{a.tag}.txt --auto off --bpm {bpm} --scale {scale} --tag {a.tag or '_x'}")
@@ -324,8 +497,9 @@ if __name__ == "__main__":
                                False, song_speed=tpl["speed"])[0]
         with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
             json.dump(score, f, ensure_ascii=False, indent=2)
+        print(dv.level_summary(score))
         print("making voice, wait...")
-        mix = sv.render_sung(score, a.engine, a.voice, a.shift, a.depth)
+        mix = sv.render_sung(score, a.engine, a.voice, a.shift, a.depth, a.shifter)
         if a.backing:
             back, names = ms.backing_audio(score, bpm, scale, len(mix), a.beat)
             mix = mix * 0.9 + back

@@ -26,8 +26,73 @@ EMOTION = set("""love heart dream dreams forever fire cry fly gone home alone te
 light night sky rain star stars sun moon free hope miss kiss die live tonight
 together goodbye darling baby""".split())
 SOUND = set("la na oh ooh hey yeah ya yo fa da ah uh mm hmm woah whoa ay aye ha ho oo".split())
-SPEED = {"slow": 1.5, "fast": 0.7}          # per-line tags (manual markup only)
+SPEED = {"slow": 1.5, "fast": 0.7}          # old per-line factors (kept for reference; tags now move 1 level)
 SONG_SPEED = {"slow": 1.15, "normal": 1.0, "fast": 0.87}  # whole song (template); bpm already sets tempo
+
+# ---- speed levels: EVERY syllable gets one of these 4 lengths (in beats x BEAT_UNIT) ----
+BEAT_UNIT = 0.5                    # 0.5 = today's tempo; 1.0 = "exact" grid (songs 2x slower)
+LEVELS = {1: ("fast", 0.5), 2: ("normal", 1.0), 3: ("slow", 1.5), 4: ("hold", 2.5)}
+PITCH_WINDOW = 4                   # melody squeezed into centre +- this many semitones
+
+
+def speed_level(w, is_func, final_syl, tags):
+    """-> 1..4. repeat / small word = 1, normal = 2, slow word = 3, drag: x1 -> 3, x2+ -> 4.
+    [slow] / [fast] at line start move one level. Never beyond 4."""
+    if w["rep"] > 1 or is_func:
+        lvl = 1
+    elif final_syl and w["drag"]:
+        lvl = 3 if w["drag"] == 1 else 4
+    elif w["slow"]:
+        lvl = 3
+    else:
+        lvl = 2
+    lvl += ("slow" in tags) - ("fast" in tags)
+    return max(1, min(4, lvl))
+
+
+def squeeze_notes(score, scale):
+    """Fit the melody into centre +- PITCH_WINDOW semitones, keep contour + key.
+    centre = median note (snapped to the scale). Notes move to the nearest scale note."""
+    evs = [e for l in score for e in l["syllables"]]
+    if not evs:
+        return None
+    iv = ms.SCALES[scale]
+    ok = lambda m: (m - ms.TONIC) % 12 in iv
+    med = float(np.median([e["note"] for e in evs]))
+    c = min((m for m in range(int(med) - 2, int(med) + 3) if ok(m)), key=lambda m: abs(m - med))
+    inside = [m for m in range(c - PITCH_WINDOW, c + PITCH_WINDOW + 1) if ok(m)]
+    dev = max(abs(e["note"] - c) for e in evs)
+    k = min(1.0, PITCH_WINDOW / dev) if dev else 1.0
+    fit = lambda n: min(inside, key=lambda m: (abs(m - (c + (n - c) * k)), m))
+    for e in evs:
+        e["note"] = fit(e["note"])
+        if e.get("glide_from") is not None:
+            e["glide_from"] = fit(e["glide_from"])
+            if e["glide_from"] == e["note"]:
+                del e["glide_from"]
+                e["tricks"] = [t for t in e["tricks"] if t != "portamento"]
+    return c
+
+
+NOTE_NAMES = "C C# D D# E F F# G G# A A# B".split()
+
+
+def note_name(m):
+    """MIDI 62 -> 'D4'."""
+    return f"{NOTE_NAMES[int(m) % 12]}{int(m) // 12 - 1}"
+
+
+def level_summary(score):
+    """Plain text: syllables per speed level + pitch range around the centre."""
+    evs = [e for l in score for e in l["syllables"]]
+    if not evs:
+        return "speed levels: (no syllables)"
+    cnt = {k: sum(1 for e in evs if e.get("speed") == k) for k in LEVELS}
+    c = int(np.median([e["note"] for e in evs]))
+    lo, hi = min(e["note"] for e in evs) - c, max(e["note"] for e in evs) - c
+    return ("speed levels: " + " | ".join(f"{k} {LEVELS[k][0]} {cnt[k]}" for k in LEVELS)
+            + f"\npitch: centre {note_name(c)}, "
+              f"range {lo:+d}..{hi:+d} st (window +-{PITCH_WINDOW})")
 
 
 # ---------- read one line with markup ----------
@@ -161,12 +226,10 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
         if auto:
             auto_decide(words, closed, final)
         wl = [w for w in words if w["kind"] == "word"]
-        if song_speed:
-            speed = SONG_SPEED[song_speed]   # same for every line
-        else:
-            speed = 1.0
-            for tg in tags:
-                speed *= SPEED.get(tg, 1.0)
+        # one beat grid for the whole song; [slow]/[fast] move a syllable one LEVEL instead
+        speed = SONG_SPEED[song_speed] if song_speed else 1.0
+        lvl_tags = [] if song_speed else tags          # template songs ignore line tags (as before)
+        unit = BEAT_UNIT * beat * speed
         f = lid / max(1, N - 1)
         base = -14 + 5 * f + (5 if "loud" in tags else 0) - (5 if "soft" in tags else 0) \
                - (8 if "whisper" in tags else 0)
@@ -224,12 +287,13 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
                         note = note_of(d)
                         tricks = []
                         lastsyl = (si == len(sy) - 1)
+                        final_syl = lastsyl and (r == w["rep"] - 1)
+                        lvl = speed_level(w, is_func, final_syl, lvl_tags)
+                        dur = LEVELS[lvl][1] * unit
                         if w["rep"] > 1:
-                            dur = 0.22 * beat * speed
                             vol = base - 4 + 5 * (r / max(1, w["rep"] - 1))
                             if r == 0: tricks.append(f"repeat x{w['rep']}")
                         else:
-                            dur = 0.5 * beat * speed * (0.7 if is_func else 1.0) * (1.35 if w["slow"] else 1.0)
                             vol = base + (3 if si == 0 and not is_func else 0) - (3 if is_func else 0)
                             if w["slow"] and si == 0: tricks.append("slow")
                         if w["emph"] == "loud": vol += 4
@@ -242,10 +306,9 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
                             e["style"] = "chant"; e["gate"] = 0.8
                         elif is_func:
                             e["gate"] = 0.75
-                        final_syl = lastsyl and (r == w["rep"] - 1)
+                        e["speed"] = lvl
                         if final_syl and w["drag"]:
-                            dur *= 1 + w["drag"]
-                            e["style"] = "hold"; tricks.append(f"drag x{w['drag']}")
+                            e["style"] = "hold"; tricks.append(f"drag x{w['drag']} -> level {lvl}")
                             if dur >= 0.55:
                                 e["vib_cents"] = 45 if (final and last_phrase and w is ph["ws"][-1]) else 35
                                 e["vib_delay"] = 0.35
@@ -277,6 +340,7 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
                            why=[f"{w['disp']}: " + "; ".join(w["reasons"]) for w in wl if w["reasons"]],
                            words=[{k2: w[k2] for k2 in ("clean", "drag", "rep", "slow", "emph", "key", "rise", "reasons")}
                                   for w in wl]))
+    squeeze_notes(score, scale)
     return score, report
 
 
@@ -309,6 +373,7 @@ if __name__ == "__main__":
     with open(f"delivery{a.tag}.txt", "w", encoding="utf-8") as f:
         f.write("\n".join(txt))
     print("\n".join(txt))
+    print(level_summary(score))
     voice = ms.voice_audio(score)
     mix = voice
     if a.backing:

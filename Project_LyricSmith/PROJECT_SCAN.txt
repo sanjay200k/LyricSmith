@@ -88,6 +88,49 @@ date        commit   item                                                     fi
                      CLAUDE.md rewrite
 2026-12-05  (uncommitted) THIS rewrite of PROJECT_SCAN.txt, old copy in docs\,  PROJECT_SCAN.txt docs\
                      CLAUDE.md rule "update PROJECT_SCAN after code change"   CLAUDE.md
+2026-12-06  (uncommitted) ONE VOICE (sing_voice): one engine + one voice per song, sing_voice.py
+                     printed "engine: X, voice: Y (single voice)". Default     fit_template.py
+                     --engine is now edge (voice: --voice > EDGE_VOICE in      tests\test_basic.py
+                     .env > en-US-JennyNeural). edge says each LINE once
+                     (WordBoundary times, cache\ shared with sing_world),
+                     cut into words; no/wrong times -> split_by_silence +
+                     WARN. rms_norm: every word clip -20 dBFS RMS before
+                     vol_db. 15 ms raised-cosine crossfade between joined
+                     syllables (XF). One pitch centre per song; each word
+                     pulled to it (PITCH_FIX, max +-4 st). edge failure ->
+                     whole song falls back to sapi per-word (never mixed).
+                     sapi/espeak keep the per-word synth.
+                     Measured on sing.txt (Jenny): note error median
+                     1.76 -> 0.38 st (PITCH_FIX 0 vs 4), >1 st off 76 -> 23 %;
+                     word loudness spread 1.65 dB (old per-word, peak norm)
+                     -> 1.45 dB (line-cut + rms_norm), range 7.3 -> 6.1 dB.
+2026-12-06  (uncommitted) TEMPLATE PICK (fit_template): NEW templates.json       fit_template.py
+                     (moods + 10 templates + profile), loaded at import,      templates.json
+                     built-in list = fallback (missing/broken -> WARN).       tests\test_basic.py
+                     song_features(): syl/line mean+spread, stanzas, repeated
+                     lines/words, sound words, ! ?, comma/period ends, mood
+                     hits for 8 groups, repeat 0..1, energy 0..1.
+                     score_template(): WEIGHTS dict, higher = better.
+                     Prints top 3 + breakdown + one-line reason; reason in
+                     plan song.reason and fit{tag}.txt line 2. --template
+                     still overrides ("chosen by --template"). Tests 17 -> 25.
+2026-12-06  (uncommitted) PART A "many voices" fix:                            delivery.py sing_voice.py
+                     - 4 SPEED LEVELS (delivery LEVELS/BEAT_UNIT): every       fit_template.py
+                       syllable is 0.25/0.5/0.75/1.25 beat (fast/normal/slow/ tests\test_basic.py
+                       hold). drag x1 -> 3, x2+ -> 4. [slow]/[fast] = +-1 level.
+                       e["speed"] = level in score json.
+                     - PITCH WINDOW: squeeze_notes() fits the melody into
+                       median +-4 st (linear squeeze + snap to scale).
+                     - sing_voice: stretch cap 3.0x (MAX_STRETCH); longer =
+                       hold_vowel() loops the 30-70 % middle with 30 ms fades.
+                       Pitch shift per clip capped +-4 st (MAX_SHIFT), --shift
+                       outside the cap. Old +-10 clip removed.
+                     - NEW --shifter auto|vocoder|world (sing_voice + fit_template):
+                       world = WORLD per clip (keeps formants), auto = world if
+                       pyworld imports. pyworld on 3.14 win: no wheel (pip download
+                       check 2026-12-06: "No matching distribution").
+                     - summary printed: levels count, pitch range, max stretch,
+                       vowel-hold count, max shift, clipped count. Tests 25 -> 30.
 
 
 ======================================================================
@@ -100,12 +143,15 @@ CODE (all TRK)
   make_song.py        23899  564 lines  parser, syllables, sine "robot" voice, backing, shared helpers
   delivery.py         15208  319 lines  markup language + auto rules -> score + report (main score builder)
   sing_world.py       38337  922 lines  BEST renderer: edge-tts line -> WORLD -> re-sung -> chain -> master
-  sing_voice.py       11491  268 lines  OLD renderer: TTS per word + phase vocoder (talk-singing)
-  fit_template.py     16174  334 lines  10 delivery templates, fit lyrics, markup <-> plan
+  sing_voice.py       20047  460 lines  OLD renderer: one voice, edge line TTS cut to words (sapi/espeak
+                                        per word) + phase vocoder (talk-singing)
+  fit_template.py     25823  505 lines  10 delivery templates, feature-based auto pick, fit lyrics,
+                                        markup <-> plan
+  templates.json       8297  315 lines  editable templates + mood word lists (DATA, TRK)
   export.py            4306  121 lines  score -> .mid (with lyrics) + .lrc
   eval_voice.py        4115   85 lines  measure a wav vs its score (pitch, voiced, peaks, LUFS, frames)
-  config.py            1432   43 lines  tiny .env loader. NOT imported by any script (P2)
-  tests\test_basic.py  7116  197 lines  17 plain-assert tests
+  config.py            1432   43 lines  tiny .env loader. Used by sing_voice.pick_voice (EDGE_VOICE)
+  tests\test_basic.py 10262  283 lines  25 plain-assert tests
 
 DATA (sample lyrics, TRK)
   sing.txt   424  cat poem, 12 lines, 3 stanzas (main test file)
@@ -183,13 +229,13 @@ WHO USES WHAT
   scipy      : sing_world.py (signal, ndimage.minimum_filter1d), eval_voice.py (signal)
   pyworld    : sing_world.py:19 (harvest, stonemask, cheaptrick, d4c, synthesize), eval_voice.py:13
   edge-tts   : sing_world.py:49 _edge (line + WordBoundary), :108 list_voices;
-               sing_voice.py:171 (--engine edge, per word)
-  soundfile  : sing_world.py:81 tts_line (read mp3), sing_voice.py:171 (edge engine)
+               sing_voice.py:211 _edge (line + WordBoundary, default engine)
+  soundfile  : sing_world.py:81 tts_line (read mp3), sing_voice.py:227 edge_line (read mp3)
   stdlib     : wave (all wav writing/reading), json, argparse, asyncio, hashlib, subprocess, struct
 
 EXTERNAL TOOLS
   edge-tts service : online Microsoft neural TTS, unofficial client, needs internet. Cached.
-  Windows SAPI     : System.Speech via powershell. sing_voice --engine sapi (default on Windows);
+  Windows SAPI     : System.Speech via powershell. sing_voice --engine sapi (and edge fallback);
                      sing_world fallback when edge-tts fails (sing_world.py:62 _sapi).
   ffmpeg           : NOT on PATH (checked). Needed only for MP3 (sing_world.py:856 write_mp3).
   espeak-ng        : NOT on PATH. Only for sing_voice --engine espeak.
@@ -260,28 +306,40 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --wiggle FLOAT    default 0.2
   writes: score{tag}.json, delivery{tag}.json, delivery{tag}.txt, preview{tag}.wav (sine voice)
 
---- sing_voice.py  (OLD TTS renderer)  main at sing_voice.py:230
+--- sing_voice.py  (OLD TTS renderer)  main at sing_voice.py:422
   --lyrics sing.txt  --bpm 80  --scale minor  --seed 1  --tag ""  --auto on|off
-  --engine          sapi (default on Windows) | edge | espeak
-  --voice NAME      default "" (engine default; edge = en-US-GuyNeural)
+  --engine          edge (default) | sapi | espeak. ONE voice per song, printed at start.
+  --voice NAME      default "" -> edge: EDGE_VOICE from .env, else en-US-JennyNeural;
+                    sapi: system default voice
+  constants (sing_voice.py top): TARGET_RMS -20 dBFS, XF 0.015 s crossfade,
+                    PITCH_FIX 4.0 st (0 = off), DEFAULT_EDGE
   --shift FLOAT     default 0.0 semitones (all notes)
   --depth FLOAT     default 1.0 (how much melody bends the speech pitch)
+  --shifter         auto (default) | vocoder | world. world = WORLD resynthesis per clip,
+                    formants kept (needs pyworld = .venv311). auto = world if installed.
+                    caps: MAX_STRETCH 3.0 (more = hold_vowel loop), MAX_SHIFT +-4 st
+                    (melody + speech fix + detune; --shift is added after the cap).
+                    Prints: shifter, max stretch, vowel-hold count, max shift, clipped.
   --backing  --beat ballad|pop|none
   --list-voices     flag: list SAPI voices, exit
   --wiggle FLOAT    default 0.2
   writes: sing{tag}.wav (16-bit mono 22050), score{tag}.json, delivery{tag}.txt
 
---- fit_template.py  main at fit_template.py:271
+--- fit_template.py  main at fit_template.py:428
   --lyrics PATH     default sing.txt
   --template        auto (default) | lullaby ballad sad_slow pop_bounce power_chorus hook_chant
-                    kuthu rap_burst folk_story prayer
+                    kuthu rap_burst folk_story prayer   (ids come from templates.json)
+                    auto prints: templates source, song features, mood words, top 3 with
+                    score = syl + pattern + mood + repeat + energy terms, reason line.
+                    WEIGHTS at fit_template.py:31.
   --list            flag: print templates, exit
   --markup-to-plan FILE   edited markup -> plan_from_markup{tag}.json, exit
   --bpm INT         default = template bpm
   --scale           default = template scale
   --seed 1  --tag ""
   --sing            flag: also render with sing_voice (old renderer)
-  --engine sapi|edge|espeak  --voice ""  --shift 0.0  --depth 1.0   (for --sing)
+  --engine edge|sapi|espeak (default edge)  --voice ""  --shift 0.0  --depth 1.0   (for --sing)
+  --shifter auto|vocoder|world  (for --sing, same as sing_voice)
   --backing         flag (with --sing)
   --beat            ballad (default) | pop | none
   writes: plan{tag}.json, marked{tag}.txt, fit{tag}.txt; with --sing also score{tag}.json, sing{tag}.wav
@@ -400,15 +458,21 @@ S8. MELODY (note choice)  delivery.py:192-214
     key word 1st syllable +1; wiggle: chance --wiggle (0.2) of +-1 step (never the last syllable)
     deg >= 0; last syllable of phrase = target exactly.
   Example (sing.txt line 1, open because it ends with ","): "bright" = degree 4 = A4 = 69.
-  Range in sing.txt: notes 62-70 (D4-A#4). sing_world --octave -1 sings 50-58 (D3-A#3).
+  Range in sing.txt before squeeze: notes 62-70 (D4-A#4).
+  PITCH WINDOW (delivery.squeeze_notes, end of build_score): centre = median note snapped to
+  the scale; notes scaled toward it by 4/max_dev and snapped to the nearest scale note in
+  centre +-4 st. glide_from remapped (dropped if equal). sing.txt now: centre G4, -3..+2.
   Portamento: note jump >= 3 semitones from the previous note (not in repeats) -> glide_from.
 
-S9. TIMING (how long)  delivery.py:226-248, 268-274
-  normal syllable : 0.5 beat x speed x 0.7 (function word) x 1.35 (slow word)
-  repeat (fa*4)   : 0.22 beat x speed each, gate 0.8, style chant
-  drag            : last syllable of the word x (1 + drag)  -> style hold
-  speed           : [slow] x1.5, [fast] x0.7 (multiply); templates use one song speed
-                    SONG_SPEED slow 1.15 / normal 1.0 / fast 0.87 and ignore line tags.
+S9. TIMING (how long)  delivery.speed_level + LEVELS/BEAT_UNIT (top of delivery.py)
+  EVERY syllable = one of 4 levels x BEAT_UNIT (0.5) x beat x song speed:
+    1 fast   0.25 beat : repeats (fa*4, style chant), function words
+    2 normal 0.5  beat : default
+    3 slow   0.75 beat : key / long word, drag x1 on the last syllable
+    4 hold   1.25 beat : drag x2 or more (never longer)
+  [slow] / [fast] line tags move one level (+1 / -1), clamped 1..4.
+  Templates: one song speed SONG_SPEED slow 1.15 / normal 1.0 / fast 0.87, line tags ignored.
+  BEAT_UNIT = 1.0 gives the "exact" grid 0.5/1/1.5/2.5 beats (songs 2x slower).
   gate            : function words 0.75 (sound for 75 % of the slot), chant 0.8.
   start_s = running time; phrase pauses added; line gap added (S6). start_s is absolute.
 
@@ -544,15 +608,16 @@ PLAIN WORDS: HOW IT DECIDES
   Pause   : at , ; : (short), at "|" (short), at ... (long), after every line (longer if the
             line "sounds finished"), extra beat between stanzas.
   Slow    : the key word (longest important word, 5+ letters) and words with 3+ syllables get
-            35 % longer; [slow] makes a whole line 1.5x longer.
-  Fast    : repeated words (fa fa fa fa, fa*4) are very short (0.22 beat); [fast] = 0.7x.
+            level 3 (0.75 beat); [slow] moves a whole line one level longer.
+  Fast    : repeated words (fa fa fa fa, fa*4) and small words get level 1 (0.25 beat);
+            [fast] moves a line one level shorter.
   Drag    : the last word of each line (1 open, 2 closed, 4 at song end), emotion words, ~.
   Loud    : later lines (+5 dB over the song), first syllable of important words (+3),
             words with ! or ^ (+4), [loud] (+5).
   Soft    : small words like "the", "a" (-3 and shorter), _ (-4), [soft] (-5), [whisper] (-8, airy).
   Note    : each phrase is an arch that rises then lands: on the home note (D) if the line
             sounds finished, on the 5th (A) if not, higher if it is a question.
-  Length  : 0.5 beat per syllable, then the rules above multiply it.
+  Length  : only 4 lengths: 0.25 / 0.5 / 0.75 / 1.25 beat (speed levels 1-4).
   Breath  : before every line that follows a pause of 0.3 s or more.
 
 
@@ -560,10 +625,11 @@ PLAIN WORDS: HOW IT DECIDES
 6. MARKUP CHEATSHEET  (delivery.parse_line delivery.py:34; numbers at bpm 80, beat 0.75 s)
 ======================================================================
  write              example                      effect in the score
- word~  word~~      Hold me~~ tonight            last syllable of "me" dur x(1+2) = 0.375 -> 1.125 s,
-                                                 style hold, vib 35 c if >= 0.55 s, swell if >= 2 ~
+ word~  word~~      Hold me~~ tonight            last syllable of "me": ~ = level 3 (0.56 s),
+                                                 ~~ or more = level 4 (0.94 s), style hold,
+                                                 vib 35 c if >= 0.55 s, swell if >= 2 ~
  looove / heyyy     I looove you                 = drag (extra letters, max 4); word sung "love"
- word*N             fa*4                         N copies, each 0.22 beat (0.165 s), gate 0.8,
+ word*N             fa*4                         N copies, each 0.25 beat (0.19 s), gate 0.8,
                                                  style chant, vol base-4 rising to base+1 (N 1..12)
  word^              I said no^                   +4 dB on that word
  word_              whisper this quiet_          -4 dB. An inner "_" (rock_n_roll) is kept as text
@@ -627,7 +693,7 @@ SCORE JSON  score{tag}.json = list of lines
   sing.txt totals: 12 lines, 99 syllables, last note ends 53.70 s.
 
 PLAN JSON  plan{tag}.json (fit_template)
-  {"song": {template, speed, bpm, scale, lang:"en", stanzas},
+  {"song": {template, speed, bpm, scale, lang:"en", stanzas, reason "lullaby: 8.7 syl/line fits ..."},
    "lines": [{pattern "xxxxxxxxxX", slots, syllables, extras, surplus, tags ["soft"], id, stanza,
               text, words: [{w, punct, dur (1+drag), repeat, vol (-4/0/+4), pitch up|fall|mid,
                              pause_after 0/0.35/0.4}]}]}
@@ -635,7 +701,11 @@ PLAN JSON  plan{tag}.json (fit_template)
   song = {template "custom", speed "normal", lang "en", stanzas}. No renderer reads plans (O6).
 
 MARKED TXT  marked{tag}.txt: one markup line per lyric line, blank line between stanzas.
-FIT TXT     fit{tag}.txt: template, bpm, scale, then per line "L1 stanza1 [soft] syl=8 pattern ...
+TEMPLATES JSON  templates.json: {"_help", "moods": {group: "space separated words"},
+            "templates": [{id, name, bpm, scale, patterns, dynamics, extra_pref, end_drag,
+            allow_repeat, mood "words", speed, profile {syl [lo, hi], repeat bool,
+            mood group, energy 0..1}}]}. Bad file -> WARN + built-in list.
+FIT TXT     fit{tag}.txt: template, reason, bpm, scale, then per line "L1 stanza1 [soft] syl=8 pattern ...
             slots=10 spare=2 / in / out / - reasons".
 
 DELIVERY TXT
@@ -750,6 +820,8 @@ eval_voice.py (sing.txt, bpm 80, seed 1, en-US-GuyNeural, BS.1770 meter, 99 note
  Pitch error = median |sung - target| in the middle 30-85 % of each note.
  Held-note steadiness (scratch, FIX_REPORT): envelope change base 4.56 -> fix 3.68 dB/20 ms.
 
+TESTS (2026-12-06)
+ .venv    : 25/25 passed (one-voice helpers, templates.json, features, auto pick added)
 TESTS (2026-12-05, this scan)
  .venv311 : 17/17 passed (incl. test_render_short_line_world, LUFS, true-peak tests)
  .venv    : 17/17 passed (the WORLD parts print SKIP and count as pass: no pyworld there)
@@ -766,9 +838,10 @@ OLD ISSUES (from the 2026-12-04 scan)
                                             (make_song.py:131). Fix idea: Tamil G2P / akshara split.
  K3  BOM ........................... FIXED  utf-8-sig in read_lyrics + markup_to_plan.
  K4  LABEL regex ................... FIXED  needs ":" or "Part" (make_song.py:29).
- K5  sing_voice quality ............ OPEN (superseded) f0 dict computed and unused
-                                            (sing_voice.py:194), letter-count cuts (:203), plain
-                                            phase vocoder. Use sing_world instead.
+ K5  sing_voice quality ............ PARTIAL (2026-12-06) one voice per song, edge line TTS
+                                            cut by word times, equal word RMS, crossfades, one
+                                            pitch centre. STILL: syllables inside a word cut by
+                                            letter count, plain phase vocoder. sing_world is better.
  K6  fit_template plan/markup ...... PARTIAL --tag, pitch hints, inner "_", --backing, stanza
                                             gaps FIXED. STILL: plan json is never rendered (O6).
  K7  closed-line rule .............. FIXED  one make_song.is_closed used by all three.
@@ -835,10 +908,13 @@ ADD A MARKUP TAG
   2 use it in build_score (e.g. like "whisper" at delivery.py:171-173): change base dB, speed,
     or a syllable key. 3 add it to section 6 + README + test in tests\test_basic.py.
   Also teach export.clean_text / fit_template.markup_to_plan regex if it is a new SYMBOL.
-ADD A TEMPLATE   fit_template.py:34 TEMPLATES
-  T(id, name, bpm, scale, [3 patterns: x = slot, X = favourite hold, | = pause],
-    [dynamics per stanza soft|normal|loud], extra_pref, end_drag, allow_repeat, "mood words",
-    speed slow|normal|fast). Check: fit_template.py --list, then --template <id>.
+ADD A TEMPLATE   edit templates.json (no code). Copy one entry, give a new id:
+  patterns (3: x = slot, X = favourite hold, | = pause), dynamics per stanza soft|normal|loud,
+  extra_pref, end_drag, allow_repeat, "mood words", speed slow|normal|fast, profile {syl [lo, hi],
+  repeat, mood (a key of "moods"), energy 0..1}. Mood word lists: "moods" in the same file.
+  Check: fit_template.py --list, then --template <id>. Built-in fallback: fit_template.py:84
+  TEMPLATES + PROFILES :71 + MOODS :44 (regenerate the file with ft.to_json).
+TUNE THE AUTO PICK   WEIGHTS fit_template.py:31; energy formula in song_features.
 ADD A NEW LANGUAGE
   1 voice: --voice ta-IN-PallaviNeural (or any edge locale).
   2 syllables: make_song.syllables only knows Latin vowels -> add a script-aware splitter
