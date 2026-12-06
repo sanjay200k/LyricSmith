@@ -22,6 +22,7 @@ from scipy.ndimage import minimum_filter1d
 import make_song as ms
 import delivery as dv
 import export as ex
+from text_frontend import tamil
 
 SR = 44100
 FP = 5.0                       # WORLD frame period, ms
@@ -523,7 +524,8 @@ def plan_line(line, voice, octave, rng):
     for (w, sy), (ws, we) in zip(words, spans):
         a = int(ws * FPS)
         b = min(len(f0s), max(int(np.ceil(we * FPS)), a + 3 * len(sy)))
-        for e, seg in zip(sy, split_syllables(a, b, [s["t"] for s in sy], F)):
+        # Tamil syllables carry "rom": its Latin vowels guide the cut (alignment hint only)
+        for e, seg in zip(sy, split_syllables(a, b, [s.get("rom", s["t"]) for s in sy], F)):
             o = int(round((e["start_s"] - t0) * FPS))
             T = min(max(2, int(round(e["dur_s"] * e.get("gate", 1.0) * FPS))), N - o)
             m, (o_on, o_v, o_co) = map_syllable(seg, T, rng)
@@ -642,7 +644,7 @@ def split_test(words, voice):
         (ws, we), = snap_spans(align_words(marks, [w], len(x) / SR), F["en"])
         a, b = int(ws * FPS), min(len(f0), int(np.ceil(we * FPS)))
         texts = ms.syllables(w)
-        segs = split_syllables(a, b, texts, F)
+        segs = split_syllables(a, b, [tamil.romanize(t) for t in texts], F)   # no-op for English
         print(f"{w:10} " + " | ".join(
             f"{t} {(s0 - a) * FP:.0f}-{(s1 - a) * FP:.0f} ms (core {(v0 - a) * FP:.0f}-{(v1 - a) * FP:.0f})"
             for t, (s0, v0, v1, s1) in zip(texts, segs)))

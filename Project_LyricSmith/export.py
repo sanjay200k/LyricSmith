@@ -36,7 +36,7 @@ def midi_events(score, bpm, octave):
             on, off = tick(e["start_s"]), tick(e["start_s"] + e["dur_s"] * e.get("gate", 1.0))
             off = max(off, on + 1)
             if e["t"] != "~":
-                ev.append((on, 1, _meta(0x05, e["t"].encode("utf-8"))))          # lyric
+                ev.append((on, 1, _meta(0x05, e.get("rom", e["t"]).encode("utf-8"))))  # lyric (Tamil: romanized)
             ev.append((on, 2, bytes([0x90, note, velocity(e["vol_db"])])))
             ev.append((off, 0, bytes([0x80, note, 0])))
     return sorted(ev, key=lambda x: (x[0], x[1]))

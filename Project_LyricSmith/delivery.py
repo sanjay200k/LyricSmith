@@ -21,6 +21,7 @@ words, repeat written runs (fa fa fa fa = fa*4), repeat lone sound words
 import re, json, math, random, argparse
 import numpy as np
 import make_song as ms
+from text_frontend import tamil
 
 EMOTION = set("""love heart dream dreams forever fire cry fly gone home alone tears soul
 light night sky rain star stars sun moon free hope miss kiss die live tonight
@@ -33,6 +34,7 @@ SONG_SPEED = {"slow": 1.15, "normal": 1.0, "fast": 0.87}  # whole song (template
 BEAT_UNIT = 0.5                    # 0.5 = today's tempo; 1.0 = "exact" grid (songs 2x slower)
 LEVELS = {1: ("fast", 0.5), 2: ("normal", 1.0), 3: ("slow", 1.5), 4: ("hold", 2.5)}
 PITCH_WINDOW = 4                   # melody squeezed into centre +- this many semitones
+SCHEMA = 2                         # score.json line key "schema"; 2 = Tamil tags (length, coda, ...)
 
 
 def speed_level(w, is_func, final_syl, tags):
@@ -201,11 +203,13 @@ def show(words, tags):
 
 
 # ---------- words -> notes ----------
-def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
+def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2, heavy_coda_hold=None):
     """song_speed: None = manual markup, [slow]/[fast] line tags work.
     "slow"/"normal"/"fast" (from fit_template) = one speed for the whole
     song, and [slow]/[fast] line tags are ignored.
-    wiggle: chance (0..1) that a melody note moves one scale step (0 = off)."""
+    wiggle: chance (0..1) that a melody note moves one scale step (0 = off).
+    heavy_coda_hold: Tamil kuril + sonorant coda may hold (None = tamil.HEAVY_CODA_HOLD)."""
+    hch = tamil.HEAVY_CODA_HOLD if heavy_coda_hold is None else heavy_coda_hold
     rnd = random.Random(seed)
     iv = ms.SCALES[scale]; n = len(iv)
     dom = iv.index(7) if 7 in iv else n - 1
@@ -257,6 +261,16 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
             slots = []                                   # one slot per syllable
             for w in ph["ws"]:
                 w["_sy"] = ms.syllables(w["clean"])
+                w["_tg"] = [tamil.tag(s) for s in w["_sy"]] if tamil.has_tamil(w["clean"]) else None
+                w["_hold"] = len(w["_sy"]) - 1               # syllable that takes the word's drag
+                if w["_tg"]:
+                    w["_hold"] = tamil.hold_index(w["_tg"], hch)
+                    if w["drag"] and w["_hold"] != len(w["_sy"]) - 1:
+                        w["reasons"].append(
+                            f"Tamil: {w['_sy'][-1]} is {w['_tg'][-1]['length']} -> hold moved to "
+                            f"{w['_sy'][w['_hold']]} ({w['_tg'][w['_hold']]['length']})"
+                            if w["_hold"] is not None else
+                            f"Tamil: {w['_sy'][-1]} is {w['_tg'][-1]['length']}, no holdable syllable -> kept short")
                 for si in range(len(w["_sy"])):
                     slots.append((w, si))
             m = len(slots)
@@ -278,7 +292,7 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
             k = 0
             pn = None
             for w in ph["ws"]:
-                sy = w["_sy"]
+                sy, tg = w["_sy"], w["_tg"]
                 is_func = w["clean"].lower() in ms.FUNC and w["drag"] == 0 and w["rep"] == 1
                 for r in range(w["rep"]):
                     wid += 1
@@ -287,8 +301,10 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
                         note = note_of(d)
                         tricks = []
                         lastsyl = (si == len(sy) - 1)
-                        final_syl = lastsyl and (r == w["rep"] - 1)
+                        final_syl = si == w["_hold"] and (r == w["rep"] - 1)   # = last syllable (English)
                         lvl = speed_level(w, is_func, final_syl, lvl_tags)
+                        if tg and not tamil.holdable(tg[si], hch):
+                            lvl = min(lvl, 2)                 # kuril (not held): never stretched
                         dur = LEVELS[lvl][1] * unit
                         if w["rep"] > 1:
                             vol = base - 4 + 5 * (r / max(1, w["rep"] - 1))
@@ -302,6 +318,10 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
                                  wid=wid, sidx=si, nsy=len(sy))
                         if wig[k + si]:
                             e["wiggled"] = True
+                        if tg:
+                            e.update(length=tg[si]["length"], coda=tg[si]["coda"],
+                                     coda_type=tg[si]["coda_type"], weight=tg[si]["weight"],
+                                     rom=tg[si]["romanized"])
                         if w["rep"] > 1:
                             e["style"] = "chant"; e["gate"] = 0.8
                         elif is_func:
@@ -335,7 +355,7 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2):
             e["start_s"] = round(tt, 3); e["dur_s"] = round(e["dur_s"], 3)
             tt += e["dur_s"]; fin.append(e)
         t = tt + ms.line_gap(closed, st_end and not final, beat)
-        score.append(dict(id=lid, role=role, text=raw, syllables=fin))
+        score.append(dict(id=lid, role=role, text=raw, syllables=fin, schema=SCHEMA))
         report.append(dict(line=lid + 1, closed=closed, input=raw, output=show(words, tags),
                            why=[f"{w['disp']}: " + "; ".join(w["reasons"]) for w in wl if w["reasons"]],
                            words=[{k2: w[k2] for k2 in ("clean", "drag", "rep", "slow", "emph", "key", "rise", "reasons")}
