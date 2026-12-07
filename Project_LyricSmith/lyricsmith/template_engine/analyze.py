@@ -245,15 +245,27 @@ def seg_similarity(S, a, b, shift=2):
     return (best + 1) / 2
 
 
-def group_segments(S, segs, thr):
-    """Average-linkage clustering: merge the two most similar groups while their mean
-    pairwise similarity >= thr (no chaining A~B~C when A and C differ)."""
+def sim_matrix(S, segs):
+    """-> (raw similarity n x n (0..1), allowed n x n bool: length ratio inside 0.6..1.67)."""
     n = len(segs)
-    sim = np.zeros((n, n))
+    raw = np.zeros((n, n))
+    ok = np.zeros((n, n), dtype=bool)
     for i in range(n):
         for j in range(n):
             la, lb = segs[i][1] - segs[i][0], segs[j][1] - segs[j][0]
-            sim[i, j] = seg_similarity(S, segs[i], segs[j]) if 0.6 <= la / lb <= 1.67 else 0.0
+            raw[i, j] = max(seg_similarity(S, segs[i], segs[j]),     # symmetric: best alignment
+                            seg_similarity(S, segs[j], segs[i]))     # whichever side is shifted
+            ok[i, j] = 0.6 <= la / lb <= 1.67
+    return raw, ok
+
+
+def group_segments(S, segs, thr):
+    """Average-linkage clustering: merge the two most similar groups while their mean
+    pairwise similarity >= thr (no chaining A~B~C when A and C differ). Pairs with very
+    different lengths count as 0."""
+    n = len(segs)
+    raw, ok = sim_matrix(S, segs)
+    sim = np.where(ok, raw, 0.0)
     cl = [[i] for i in range(n)]
     while True:
         best = None
@@ -384,6 +396,90 @@ def split_lines(items, cpb, sub, max_slots=16, min_slots=4):
     return lines
 
 
+def canonical_pattern(members, cpb, sub, max_slots=16, min_slots=3):
+    """ONE slot pattern for a repeat group (pure function, no audio).
+    members: [dict(bars, notes=[dict(bar, pos, len, stress)] in time order, ends=set of note
+    indices that end a line)], bars relative to each section start.
+    Repeats are aligned by bar (bar k of every repeat); B = shortest repeat.
+    Per bar: slot count = median count; positions = most voted cells (votes on the
+    neighbour cells break ties, then the earlier cell); len = median (cut at the next slot); stress = majority of the repeats
+    that have the slot. Line breaks: strict majority of repeats (a single repeat: its own breaks).
+    Lines longer than max_slots are cut at their best-voted break; lines shorter than
+    min_slots join the line before.
+    -> dict(bars=B, notes=[dict(bar, pos, len, type, stress)], lines=[[note index, ...]])."""
+    n_m = len(members)
+    B = min(m["bars"] for m in members)
+    notes, src = [], []                                      # src: [(member, note index)] per slot
+    for k in range(B):
+        per = [[(i, x) for i, x in enumerate(m["notes"]) if x["bar"] == k] for m in members]
+        cnt = int(np.floor(np.median([len(q) for q in per]) + 0.5))
+        if cnt == 0:
+            continue
+        votes = {}
+        for mi, q in enumerate(per):
+            for i, x in q:
+                votes.setdefault(x["pos"], []).append((mi, i, x))
+        own = lambda q: len(votes.get(q, []))
+        near = lambda q: own(q - 1) + own(q + 1)             # neighbour votes only break ties
+        for q in sorted(sorted(votes, key=lambda q: (-own(q), -near(q), q))[:cnt]):
+            xs = votes[q]
+            notes.append(dict(bar=k, pos=q, len=int(np.median([x["len"] for _, _, x in xs])),
+                              stress=bool(2 * sum(x["stress"] for _, _, x in xs) >= len(xs))))
+            src.append([(mi, i) for mi, i, _ in xs])
+    if not notes:
+        return dict(bars=B, notes=[], lines=[])
+    at = lambda x: x["bar"] * cpb + x["pos"]
+    for j, x in enumerate(notes):                            # no overlap with the next slot
+        nxt = at(notes[j + 1]) if j + 1 < len(notes) else at(x) + x["len"]
+        x["len"] = int(max(1, min(x["len"], nxt - at(x))))
+        x["type"] = "long" if x["len"] >= sub else "short"
+    # line-break votes: each repeat's line-end notes, mapped to the nearest canonical slot
+    brk = [0] * len(notes)
+    for mi, m in enumerate(members):
+        hit = set()
+        for i in m["ends"]:
+            x = m["notes"][i]
+            if x["bar"] >= B:
+                continue
+            j = min(range(len(notes)), key=lambda jj: abs(at(notes[jj]) - at(x)))
+            if abs(at(notes[j]) - at(x)) <= 2:
+                hit.add(j)
+        for j in hit:
+            brk[j] += 1
+    ends = {j for j in range(len(notes)) if 2 * brk[j] > n_m} | {len(notes) - 1}
+    lines, cur = [], []
+    for j in range(len(notes)):
+        cur.append(j)
+        if j in ends:
+            lines.append(cur); cur = []
+    out = []
+    while lines:                                             # cut over-long lines
+        ln = lines.pop(0)
+        if len(ln) <= max_slots:
+            out.append(ln); continue
+        mid = range(3, len(ln) - 3)
+        c = max(mid, key=lambda k: (brk[ln[k]], notes[ln[k]]["type"] == "long", -abs(k - len(ln) // 2)))
+        lines[0:0] = [ln[:c + 1], ln[c + 1:]]
+    merged = []
+    for ln in out:                                           # no 1-2 slot scraps
+        if merged and len(ln) < min_slots and len(merged[-1]) + len(ln) <= max_slots:
+            merged[-1] = merged[-1] + ln
+        else:
+            merged.append(ln)
+    return dict(bars=B, notes=notes, lines=merged)
+
+
+def bar_rests(slots, cpb, sub):
+    """Add rest slots (>= one beat of silence) between the notes of one bar."""
+    if not slots:
+        return slots
+    ends = [0] + [x["pos"] + x["len"] for x in slots]
+    starts = [x["pos"] for x in slots] + [cpb]
+    out = list(slots) + [dict(pos=e0, len=s1 - e0, type="rest", stress=False)
+                         for e0, s1 in zip(ends, starts) if s1 - e0 >= sub]
+    return sorted(out, key=lambda x: x["pos"])
+
+
 # ---------- 5. pitch -> contour shape ----------
 def pitch_track(voc, method="crepe"):
     """-> (times, f0 Hz with nan = unvoiced, confidence 0..1, method). Never stored in the template.
@@ -504,7 +600,7 @@ def contour(times, f0, t0, t1, n_notes, long_frac):
 
 # ---------- 6+7. build the template ----------
 def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdiv="auto", report=None,
-            override=None):
+            override=None, repeat_threshold=None):
     NOTES.clear()
     T0 = time.time()
     name = os.path.splitext(os.path.basename(path))[0]
@@ -542,8 +638,9 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
     else:
         bounds = segment(S, voiced)
     segs = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
-    sims = [seg_similarity(S, a, b) for i, a in enumerate(segs) for b in segs[i + 1:]]
-    thr = max(0.85, float(np.percentile(sims, 85))) if sims else 1.0
+    sim_raw, sim_ok = sim_matrix(S, segs)
+    sims = [sim_raw[i, j] for i in range(len(segs)) for j in range(i + 1, len(segs))]
+    thr = repeat_threshold or (max(0.85, float(np.percentile(sims, 85))) if sims else 1.0)
     gid = group_segments(S, segs, thr)
     vfrac = [float(voiced[a:b].mean()) for a, b in segs]
     if ov:
@@ -565,8 +662,9 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
     def pos_in_bar(c, b):
         return int(round((cells[c] - bars[b]) / (bar_len / cpb)))
 
-    e_lo, e_hi = float(np.percentile(mdb, 10)), float(np.percentile(mdb, 95))
-    sections = []
+    vb = mdb[voiced] if voiced.sum() >= 4 else mdb             # energy scale from voiced bars only
+    e_lo, e_hi = float(np.percentile(vb, 5)), float(np.percentile(vb, 95))
+    sections, members = [], {}
     for si, ((a, b), lab) in enumerate(zip(segs, labels)):
         sn = [(c, L, s) for c, L, s in notes if a <= bar_of_cell(c) < b and voiced[bar_of_cell(c)]]
         sung = lab not in ("intro", "outro", "interlude")
@@ -583,7 +681,16 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
             slots_per_bar[bi - a].append(slot)
             gap = (sn[k + 1][0] - (c + L)) if k + 1 < len(sn) else 99
             items.append((bi - a, slot, c, L, gap))
-        lines = [([x[:4] for x in grp], grp[-1][4]) for grp in split_lines(items, cpb, sub)]
+        groups_ = split_lines(items, cpb, sub)
+        lines = [([x[:4] for x in grp], grp[-1][4]) for grp in groups_]
+        if sung and items:
+            ends, k_ = set(), -1
+            for grp in groups_:
+                k_ += len(grp); ends.add(k_)
+            members.setdefault(int(gid[si]), []).append(dict(
+                sid=si, start_bar=a, bars=b - a, ends=ends,
+                notes=[dict(bar=x[0], pos=x[1]["pos"], len=x[1]["len"], stress=x[1]["stress"])
+                       for x in items]))
         # rests inside sung bars: gaps >= one beat between notes of the same bar
         for bi, sl in enumerate(slots_per_bar):
             if sung and not voiced[a + bi]:
@@ -591,12 +698,7 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
                 continue
             if not sung or not sl:
                 continue
-            ends = [0] + [x["pos"] + x["len"] for x in sl]
-            starts = [x["pos"] for x in sl] + [cpb]
-            for e0, s1 in zip(ends, starts):
-                if s1 - e0 >= sub:
-                    sl.append(dict(pos=e0, len=s1 - e0, type="rest", stress=False))
-            sl.sort(key=lambda x: x["pos"])
+            sl[:] = bar_rests(sl, cpb, sub)
         L_out = []
         for cur_, gap in lines:
             if not sung:
@@ -615,10 +717,15 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
                 rhyme=bool(gap >= 1 or cur_[-1][1]["type"] == "long")))
         nsyl = len(sn) if sung else 0
         sec_s = bars[b] - bars[a]
+        vmask = voiced[a:b]
+        rms_db = float(np.mean(mdb[a:b][vmask])) if vmask.any() else float(np.mean(mdb[a:b]))
+        energy = float(np.clip((rms_db - e_lo) / (e_hi - e_lo + 1e-9), 0, 1))
+        if sung:
+            energy = max(0.1, energy)                        # a sung section is never "silent"
         sections.append(dict(
             id=si, label=lab, group=int(gid[si]), start_bar=int(a), bars=int(b - a),
             start_s=round(max(0.0, float(bars[a])), 2), dur_s=round(float(bars[b] - max(0.0, bars[a])), 2),
-            energy=round(float(np.clip((np.mean(mdb[a:b]) - e_lo) / (e_hi - e_lo + 1e-9), 0, 1)), 2),
+            energy=round(energy, 2), rms_db=round(rms_db, 1),
             vocal=sung, vocal_frac=round(vfrac[si], 2),
             syl_per_bar=round(nsyl / max(1, b - a), 2),
             density=round(nsyl / max(1e-6, sec_s), 2),
@@ -626,16 +733,55 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
                     for i, sl in enumerate(slots_per_bar)],
             lines=L_out,
             rhyme_slots=[dict(bar=l["end"]["bar"], pos=l["end"]["pos"]) for l in L_out if l["rhyme"]]))
+    # ONE canonical slot pattern per repeat group: every repeat sings the same rhythm
+    from collections import Counter
+    groups = []
+    for g in sorted(members):
+        mem = members[g]
+        cp = canonical_pattern(mem, cpb, sub)
+        if not cp["notes"]:
+            continue
+        rhythm = [dict(bar=k, slots=bar_rests([dict(pos=x["pos"], len=x["len"], type=x["type"],
+                                                     stress=x["stress"]) for x in cp["notes"] if x["bar"] == k],
+                                              cpb, sub)) for k in range(cp["bars"])]
+        glines = []
+        for li, idx in enumerate(cp["lines"]):
+            xs = [cp["notes"][j] for j in idx]
+            shapes, rngs = [], []
+            long_frac = sum(x["type"] == "long" for x in xs) / len(xs)
+            for m_ in mem:                                   # contour of this line in every repeat
+                t0 = bars[m_["start_bar"] + xs[0]["bar"]] + xs[0]["pos"] * bar_len / cpb
+                t1 = bars[m_["start_bar"] + xs[-1]["bar"]] + (xs[-1]["pos"] + xs[-1]["len"]) * bar_len / cpb
+                sh, rg = contour(pt, f0, t0, t1, len(xs), long_frac)
+                shapes.append(sh); rngs.append(rg)
+            shape = Counter(shapes).most_common(1)[0][0]
+            nxt = idx[-1] + 1
+            gap = ((cp["notes"][nxt]["bar"] * cpb + cp["notes"][nxt]["pos"]) -
+                   (xs[-1]["bar"] * cpb + xs[-1]["pos"] + xs[-1]["len"])) if nxt < len(cp["notes"]) else 99
+            glines.append(dict(
+                start=dict(bar=xs[0]["bar"], pos=xs[0]["pos"]),
+                end=dict(bar=xs[-1]["bar"], pos=xs[-1]["pos"] + xs[-1]["len"]),
+                slots=[dict(bar=x["bar"], pos=x["pos"], len=x["len"], type=x["type"], stress=x["stress"])
+                       for x in xs],
+                contour=shape, range_st=float(np.median(rngs)),
+                rhyme=bool(gap >= 1 or xs[-1]["type"] == "long")))
+        groups.append(dict(group=g, sections=[m_["sid"] for m_ in mem], bars=cp["bars"],
+                           rhythm=rhythm, lines=glines))
+        for m_ in mem:
+            sections[m_["sid"]]["uses_group"] = g
     tpl = dict(
         schema=SCHEMA_NAME, version=SCHEMA_VERSION,
         source=dict(name=name, sha1_16=sha16(path), duration_s=round(dur, 2),
                     comment="abstract skeleton only: no notes, no lyrics, no audio"),
         tempo_bpm=round(bb["tempo"], 1), beats_per_bar=m, time_signature=ts,
         grid=dict(subdiv=sub, cells_per_bar=cpb), bars_total=nb,
-        sections=sections,
+        sections=sections, groups=groups,
         analysis=dict(vocal_split=split_method, beats="librosa beat_track", pitch=pitch_method,
                       downbeat_phase=bb["phase"], meter_scores=bb["meter_scores"],
                       subdiv_error=sub_err, repeat_threshold=round(thr, 3),
+                      similarity=[[round(float(v), 3) for v in row] for row in sim_raw],
+                      similarity_len_ok=[[bool(v) for v in row] for row in sim_ok],
+                      energy_scale_db=[round(e_lo, 1), round(e_hi, 1)],
                       voiced_bars="".join("v" if x else "." for x in voiced),
                       sections_from="override: " + os.path.basename(override) if override else "auto",
                       warnings=list(NOTES)))
@@ -672,14 +818,45 @@ def make_report(t, secs=0.0):
             f"avg syllables per bar (sung sections): {tot_syl / max(1, tot_bars):.2f}", "",
             "SECTION MAP",
             f"  {'#':>2} {'label':<10} {'grp':>3} {'start':>7} {'end':>7} {'bar':>4} {'bars':>4} "
-            f"{'energy':>6} {'syl/bar':>7} {'syl/s':>5} {'lines':>5}  contours"]
+            f"{'energy':>6} {'rms dB':>6} {'syl/bar':>7} {'syl/s':>5}  pattern"]
     for s in t["sections"]:
-        cont = " ".join(f"{l['contour']}({l['range_st']:g})" for l in s["lines"])
+        pat = f"uses group {s['uses_group']} canonical" if s.get("uses_group") is not None else "-"
         rows.append(f"  {s['id']:>2} {s['label']:<10} {s['group']:>3} {mmss(s['start_s']):>7} "
                     f"{mmss(s['start_s'] + s['dur_s']):>7} {s['start_bar']:>4} {s['bars']:>4} "
-                    f"{s['energy']:>6.2f} {s['syl_per_bar']:>7.2f} {s['density']:>5.2f} "
-                    f"{len(s['lines']):>5}  {cont}")
-    rows += ["", "LINE SLOTS (syllable slots per detected line; S = short, L = long, * = stress)"]
+                    f"{s['energy']:>6.2f} {s.get('rms_db', 0):>6.1f} {s['syl_per_bar']:>7.2f} "
+                    f"{s['density']:>5.2f}  {pat}")
+    if a.get("energy_scale_db"):
+        rows.append(f"  energy: mean mix dB over voiced bars, scaled {a['energy_scale_db'][0]} dB (5th pct) "
+                    f"-> 0 .. {a['energy_scale_db'][1]} dB (95th pct) -> 1; sung sections >= 0.1")
+    rows += ["", "GROUP PATTERNS (canonical, used by fit for every repeat; slots per line: "
+                 "S = short, L = long, * = stress)"]
+    for g in t.get("groups", []):
+        rows.append(f"  group {g['group']}: sections {','.join(map(str, g['sections']))} | {g['bars']} bars | "
+                    f"{len(g['lines'])} lines | slots per line "
+                    + "/".join(str(len(l["slots"])) for l in g["lines"]))
+        for k, l in enumerate(g["lines"]):
+            pat = "".join(("L" if x["type"] == "long" else "S") + ("*" if x["stress"] else "")
+                          for x in l["slots"])
+            rows.append(f"    line {k + 1:>2}: {len(l['slots']):>2} slots bars {l['start']['bar']}-"
+                        f"{l['end']['bar']}  {l['contour']}({l['range_st']:g})  {pat}")
+    if a.get("similarity"):
+        n = len(a["similarity"])
+        rows += ["", f"SECTION SIMILARITY (0..1, mean bar similarity at the best +-2 bar shift; "
+                     f"x = lengths too different to group; groups merge when the MEAN over all "
+                     f"members >= {a['repeat_threshold']}"
+                     + ("; override groups win over this" if a.get("sections_from", "").startswith("override")
+                        else "") + ")",
+                 "      " + "".join(f"{j:>6}" for j in range(n))]
+        for i in range(n):
+            cells_ = []
+            for j in range(n):
+                if i == j:
+                    cells_.append("    - ")
+                else:
+                    mark = " " if a["similarity_len_ok"][i][j] else "x"
+                    cells_.append(f"{a['similarity'][i][j]:.2f}{mark}".rjust(6))
+            rows.append(f"  {i:>3} " + "".join(cells_))
+    rows += ["", "MEASURED LINE SLOTS per section (before the canonical pattern; info only)"]
     for s in sung:
         for k, l in enumerate(s["lines"]):
             pat = "".join(("L" if x["type"] == "long" else "S") + ("*" if x["stress"] else "")
@@ -711,6 +888,8 @@ def main():
     ap.add_argument("--no-demucs", action="store_true", help="skip vocal split (analyse the mix)")
     ap.add_argument("--pitch", default="crepe", choices=["crepe", "pyin"])
     ap.add_argument("--subdiv", default="auto", choices=["auto", "2", "3", "4"])
+    ap.add_argument("--repeat-threshold", type=float,
+                    help="similarity (0..1) a group needs to merge; default auto = max(0.85, 85th pct of pairs)")
     ap.add_argument("--sections-override", help="json with section labels + start bars/times by ear "
                                                 "(see docs/template_schema.md)")
     a = ap.parse_args()
@@ -718,7 +897,8 @@ def main():
         sys.exit(f"sections override not found: {a.sections_override}")
     if not os.path.isfile(a.wav):
         sys.exit(f"reference not found: {a.wav}")
-    analyze(a.wav, a.out, a.bpm_hint, not a.no_demucs, a.pitch, a.subdiv, a.report, a.sections_override)
+    analyze(a.wav, a.out, a.bpm_hint, not a.no_demucs, a.pitch, a.subdiv, a.report, a.sections_override,
+            a.repeat_threshold)
 
 
 if __name__ == "__main__":

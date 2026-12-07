@@ -248,6 +248,58 @@ def test_bar_voicing_marks_silent_bars_rest():
     assert list(v) == [True, True, True, False, False, True], (v, share)
 
 
+def grouped_template():
+    """tiny_template, but the 2nd pallavi has DIFFERENT measured lines; both point to the same
+    canonical group pattern (groups[0])."""
+    t = tiny_template()
+    canon = copy.deepcopy(t["sections"][1]["lines"])
+    t["sections"][3]["lines"] = [_line(0, "SSSSSSSSSS", contour="up"), _line(2, "LLLL")]
+    for i in (1, 3):
+        t["sections"][i]["uses_group"] = 1
+    t["sections"][2]["uses_group"] = 2
+    t["groups"] = [dict(group=1, sections=[1, 3], bars=4, lines=canon),
+                   dict(group=2, sections=[2], bars=4, lines=copy.deepcopy(t["sections"][2]["lines"]))]
+    return t
+
+
+def test_two_repeats_of_a_group_sing_identical_slots():
+    t = grouped_template()
+    assert schema.validate(t) == []
+    score, rep = tf.fit(t, _lyrics(TAMIL), seed=1, layout="full")
+    secs = [l["section"] for l in score]
+    assert secs == ["pallavi"] * 2 + ["charanam"] * 2 + ["pallavi"] * 2
+    first, again = score[0:2], score[4:6]
+    t0a, t0b = first[0]["syllables"][0]["start_s"], again[0]["syllables"][0]["start_s"]
+    rel = lambda ls, t0: [(round(e["start_s"] - t0, 3), e["dur_s"], e["note"], e["slot"])
+                          for l in ls for e in l["syllables"]]
+    assert rel(first, t0a) == rel(again, t0b), "repeat must sing the same slots + notes"
+    assert any("uses group 1 canonical" in r for r in rep["map"])
+
+
+def test_schema_uses_group_must_exist():
+    t = grouped_template()
+    t["sections"][1]["uses_group"] = 9
+    assert any("uses_group" in e for e in schema.validate(t))
+
+
+def test_canonical_pattern_median_and_majority():
+    from lyricsmith.template_engine import analyze as an
+    n = lambda bar, pos, ln=1, st=False: dict(bar=bar, pos=pos, len=ln, stress=st)
+    # 3 repeats of a 2-bar phrase (8 cells per bar). Repeat B is one cell late on one note and
+    # has an extra note; repeat C misses a note. Line break after the bar-0 notes in A and B.
+    A = dict(bars=2, notes=[n(0, 0, 1, True), n(0, 2), n(0, 4, 2), n(1, 0, 1, True), n(1, 4, 3)], ends={2, 4})
+    B = dict(bars=2, notes=[n(0, 0, 1, True), n(0, 3), n(0, 4, 2), n(0, 6), n(1, 0, 1, True), n(1, 4, 3)],
+             ends={3, 5})
+    C = dict(bars=3, notes=[n(0, 0, 1, False), n(0, 2), n(1, 0, 1, True), n(1, 4, 3)], ends={3})
+    cp = an.canonical_pattern([A, B, C], cpb=8, sub=2, min_slots=1)
+    got = [(x["bar"], x["pos"], x["len"], x["type"], x["stress"]) for x in cp["notes"]]
+    assert cp["bars"] == 2
+    assert got == [(0, 0, 1, "short", True), (0, 2, 1, "short", False), (0, 4, 2, "long", False),
+                   (1, 0, 1, "short", True), (1, 4, 3, "long", False)], got
+    assert cp["lines"] == [[0, 1, 2], [3, 4]], cp["lines"]
+    assert an.canonical_pattern([A, B, C], 8, 2, min_slots=1) == cp      # deterministic
+
+
 def test_main_cli_template_flag_dump():
     """sing_world.py --template ... --dump-syllables: fit path through main(), no TTS/network."""
     import subprocess

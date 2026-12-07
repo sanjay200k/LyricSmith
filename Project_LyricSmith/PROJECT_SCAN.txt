@@ -254,6 +254,22 @@ date        commit   item                                                     fi
                        by ear, optional groups).
                      - main: --backing warning for any non-4/4 template.
                        check_golden SAME; tests 18/30/16/18.
+2026-12-07  (this)      TEMPLATE ENGINE v0 fixes 2:                                   analyze.py fit.py schema.py
+                     - canonical_pattern(): ONE slot pattern per repeat group        tests\test_template.py (21)
+                       (repeats aligned by bar; per bar median slot count, most      docs\template_schema.md
+                       voted cells, median len, majority stress; line breaks by
+                       strict majority). template.groups[] + sections[].uses_group;
+                       fit sings the group lines, so every repeat is the same
+                       (fa_fa_fa, override: pallavi x4 identical slots + notes).
+                       Report: GROUP PATTERNS block, "uses group N canonical".
+                     - energy: mean mix dB over voiced bars, scaled 5th..95th pct
+                       of voiced bars, sung sections >= 0.1; rms_db in the report.
+                     - similarity: symmetric (best of both shift directions; the
+                       old one-sided score put section 8 at 0.88 vs 2, below the
+                       0.884 threshold). Full matrix printed + stored
+                       (analysis.similarity). --repeat-threshold flag. Override
+                       groups win.
+                     - fit warnings de-duplicated (a repeated block warns once).
 
 
 ======================================================================
@@ -291,9 +307,10 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   tests\test_tamil.py        16 tests: Tamil splits/tags, hold rules, schema, MIDI/LRC, WORLD borders
   tests\test_expression.py   18 tests: expression limits per rule, determinism, --expression off = old
   tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
-  tests\test_template.py     18 tests: schema valid/invalid/forbidden keys, fit on a tiny SYNTHETIC
+  tests\test_template.py     21 tests: schema valid/invalid/forbidden keys, fit on a tiny SYNTHETIC
                              template (no real song), warnings, repeat reuse, DP, CLI --template,
-                             nedil >= 0.25 s merge, 12/8 schema, override loader, bar voicing
+                             nedil >= 0.25 s merge, 12/8 schema, override loader, bar voicing,
+                             canonical pattern (median/majority), repeats sing identical slots
   text_frontend\tamil.py     shim: re-exports lyricsmith\tamil_prosody.py (the Tamil front-end v0)
   text_frontend\__init__.py  package marker
 
@@ -310,18 +327,18 @@ MODULE MAP (refactor day 1; name:line in the new file; old modules re-export the
     consts: STANZA_GAP
     is_closed:13 line_gap:25 line_info:30 split_stanzas:40
   lyricsmith\template_engine\  (package, template engine v0, 2026-12-07; replaces the stub)
-    schema.py (106 lines)  consts: SCHEMA_NAME SCHEMA_VERSION LABELS SUNG SHAPES SLOT_TYPES TIME_SIGS
-      FORBIDDEN    _walk_keys:18 validate:28
-    analyze.py (725 lines)  consts: ROOT STEMS SR HOP NOTES CONF_ON LEVEL_DB BAR_REL BAR_DB
+    schema.py (128 lines)  consts: SCHEMA_NAME SCHEMA_VERSION LABELS SUNG SHAPES SLOT_TYPES TIME_SIGS
+      FORBIDDEN    _walk_keys:18 check_lines:28 validate:57
+    analyze.py (905 lines)  consts: ROOT STEMS SR HOP NOTES CONF_ON LEVEL_DB BAR_REL BAR_DB
       note:33 sha16:38 load:46 split_vocals:57 beats_and_bars:105 pick_subdiv:146
-      bar_features:169 ssm:190 novelty:195 segment:204 seg_similarity:235 group_segments:248
-      label_segments:277 vocal_events:309 cell_grid:324 notes_on_grid:335 split_lines:364
-      pitch_track:388 bar_voicing:418 parse_time:436 load_override:444 contour:480
-      analyze:506 mmss:658 make_report:662 main:705
-    fit.py (398 lines)  consts: ROOT TAG ALIAS TOL MAX_GROUP MIN_LONG_S MAX_REST_SLOTS SHAPE_F
+      bar_features:169 ssm:190 novelty:195 segment:204 seg_similarity:235 sim_matrix:248
+      group_segments:262 label_segments:289 vocal_events:321 cell_grid:336 notes_on_grid:347
+      split_lines:376 canonical_pattern:399 bar_rests:472 pitch_track:484 bar_voicing:514
+      parse_time:532 load_override:540 contour:576 analyze:602 mmss:804 make_report:808 main:882
+    fit.py (404 lines)  consts: ROOT TAG ALIAS TOL MAX_GROUP MIN_LONG_S MAX_REST_SLOTS SHAPE_F
       read_blocks:44 block_score:73 wants_long:89 rest_slots:99 align:106 uniform:152
-      timings:160 chord_tones:190 line_degrees:194 snap:212 fit:220 report_text:355
-      load_template:364 main:371
+      timings:160 chord_tones:190 line_degrees:194 snap:212 fit:220 report_text:361
+      load_template:370 main:377
     imports: fit -> delivery (build_score), lyricsmith.tamil_prosody/lyrics_parser/melody_generator;
       analyze -> numpy scipy soundfile + (inside functions) librosa torch demucs torchcrepe.
   lyricsmith\melody_generator.py  (87 lines; from make_song + delivery)
@@ -513,6 +530,7 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --no-demucs       analyse the full mix (onsets/pitch worse)
   --pitch           crepe (default) | pyin
   --subdiv          auto (default) | 2 | 3 | 4  (grid cells per beat)
+  --repeat-threshold F  similarity a group needs to merge (default auto = max(0.85, 85th pct))
   --sections-override FILE  json section map by ear (labels, start bar or m:ss, optional group);
                     see docs\template_schema.md + docs\sections_override.example.json
   writes: template.json + report.txt; stems in cache\stems\<sha16>\{vocals,no_vocals}.wav
@@ -535,7 +553,7 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
 --- tests\test_expression.py   .venv311\Scripts\python.exe tests\test_expression.py
   no flags. 18 tests ("N/18 passed"). Render tests SKIP if tamil_one is not in cache\.
 --- tests\test_template.py   .venv311\Scripts\python.exe tests\test_template.py
-  no flags. 18 tests ("N/18 passed"). No audio, no network, no real song.
+  no flags. 21 tests ("N/21 passed"). No audio, no network, no real song.
 --- tests\test_tamil.py   .venv311\Scripts\python.exe tests\test_tamil.py
   no flags. 16 tests ("N/16 passed"). test_world_borders_match_aksharas SKIPs until
   tests\data\tamil_one.txt was rendered once with ta-IN-PallaviNeural (cache\).

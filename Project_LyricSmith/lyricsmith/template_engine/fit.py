@@ -232,7 +232,10 @@ def fit(template, lyrics_path, seed=1, scale="minor", layout="compact", auto=Tru
     bar_s, cell_s = bpb * beat, bpb * beat / cpb
     iv = SCALES[scale]; nsc = len(iv)
     blocks, warns = read_blocks(lyrics_path)
-    tpl_labels = {s["label"] for s in template["sections"] if s["vocal"] and s["lines"]}
+    canon = {g["group"]: g for g in template.get("groups", [])}
+    sec_lines = lambda sec: (canon[sec["uses_group"]]["lines"] if sec.get("uses_group") in canon
+                             else sec["lines"])           # canonical group pattern wins
+    tpl_labels = {s["label"] for s in template["sections"] if s["vocal"] and sec_lines(s)}
     for k, b in enumerate(blocks):
         if b["label"] not in tpl_labels:
             warns.append(f"{b['name']}: template has no {b['label']} section -> sung on charanam/pallavi sections")
@@ -242,7 +245,7 @@ def fit(template, lyrics_path, seed=1, scale="minor", layout="compact", auto=Tru
     rows, score, out_bar, group_block, last_of_label = [], [], 0, {}, {}
     lid = 0
     for sec in template["sections"]:
-        sung = sec["vocal"] and sec["lines"] and sec["label"] in SUNG
+        sung = sec["vocal"] and sec_lines(sec) and sec["label"] in SUNG
         if layout == "compact" and all(b["used"] for b in blocks):
             break
         if not sung:
@@ -263,7 +266,7 @@ def fit(template, lyrics_path, seed=1, scale="minor", layout="compact", auto=Tru
         blk["used"] = True
         group_block.setdefault(sec["group"], blk)
         last_of_label[sec["label"]] = blk
-        tl = sec["lines"]
+        tl = sec_lines(sec)
         nloops = math.ceil(len(blk["score"]) / len(tl))
         if nloops > 1:
             warns.append(f"{blk['name']}: {len(blk['score'])} lines, template {sec['label']} has "
@@ -332,14 +335,17 @@ def fit(template, lyrics_path, seed=1, scale="minor", layout="compact", auto=Tru
                               section=sec["label"], section_id=sec["id"], tpl_line=k % len(tl)))
             lid += 1
         span = max(sec["bars"] * nloops, used_end) if layout == "full" else used_end
+        how = (f"uses group {sec['uses_group']} canonical" if sec.get("uses_group") in canon
+               else "own measured lines")
         rows.append(f"bar {out_bar:>3}  {sec['label']:<10} {span:>3} bars  <- {blk['name']} "
-                    f"({len(blk['score'])} lines, template group {sec['group']})")
+                    f"({len(blk['score'])} lines, template group {sec['group']}, {how})")
         out_bar += span
     if not score:
         sys.exit("nothing fitted: no sung template section matched the lyric blocks")
     for b in blocks:
         if not b["used"]:
             warns.append(f"{b['name']}: not sung (no matching template section left)")
+    warns = list(dict.fromkeys(warns))                       # a repeated block warns once
     last = score[-1]["syllables"][-1]
     last["shape"] = "fade"; last["tricks"].append("fade_out")
     if last.get("style") == "hold":
