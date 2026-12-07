@@ -27,7 +27,7 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   that prints Tamil still needs `PYTHONIOENCODING=utf-8`.
 - sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
-- Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16).
+- Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16) + `tests\test_expression.py` (18).
 - PROJECT_SCAN.txt = full reference (pipeline, flags, numbers, file:line). Old scans in `docs\`.
 
 ## File map
@@ -38,6 +38,7 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 | sing_voice.py | ONE voice per song: edge says each line once, cut by WordBoundary times (sapi/espeak per word); equal word RMS, 15 ms crossfades, one pitch centre; pitch-shift + time-stretch to score; caps: stretch 3x (then vowel loop), shift +-4 st; WORLD shifter if pyworld | pick_voice, edge_line, word_spans, split_by_silence, rms_norm, synth_all, est_f0, hold_vowel, shift_stretch, world_shift_stretch, render_sung |
 | fit_template.py | templates (from templates.json, built-in fallback); feature-based auto pick with reason; fit lyrics; markup -> plan | WEIGHTS, load_templates, song_features, score_template, reason, choose, fit_line, fit_song, markup_to_plan |
 | text_frontend/tamil.py | Tamil front-end v0: normalize, akshara split, kuril/nedil/coda/weight tags, ISO-15919-ish romanizer, hold rules (HEAVY_CODA_HOLD) | normalize, split_aksharas, tag, romanize, holdable, hold_index |
+| expression.py + expression.json | phase A expression for sing_world (--expression on): scoop, drift, jitter, late vibrato, glide inside a word, release, phrase breaths, dynamics, humanize, gamaka v0; numbers in the json, clamped to LIMITS; own rng [seed, 0xE5] | load_config, Expr, phrases, humanize, pitch_parts, glide_span, gain_db_parts, breath_marks, breath_clip |
 | templates.json | editable templates + profiles + 8 mood word lists | |
 | sing.txt cat.txt hook.txt japan.txt lyrics.txt soft.txt angry.txt | sample lyrics (soft/angry have a UTF-8 BOM; lyrics.txt has Male/Males labels + Tanglish) | |
 
@@ -71,6 +72,8 @@ py sing_voice.py --lyrics sing.txt --bpm 80 --tag _v1 [--engine edge|sapi|espeak
                  [--shift N] [--depth 0.7] [--backing] [--auto off] [--shifter auto|vocoder|world]
 py delivery.py / sing_world.py ... [--dump-syllables] [--heavy-coda-hold | --no-heavy-coda-hold]
 py sing_world.py --lyrics tests\data\tamil_one.txt --voice ta-IN-PallaviNeural --octave 0 --tag _ta1
+py sing_world.py ... [--expression on|off] [--gamaka] [--expr-config expression.json]
+                 (off = byte-identical old output; golden in tests\data\expr_off_golden.json)
 py fit_template.py --list
 py fit_template.py --lyrics sing.txt [--template auto|ballad|...] [--sing] --tag _f1
 py fit_template.py --markup-to-plan marked_f1.txt      (writes plan_from_markup.json)
