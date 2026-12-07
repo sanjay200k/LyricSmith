@@ -28,7 +28,7 @@ from lyricsmith.vocal_renderer import VOICE, list_voices, split_test, check_rang
 def main():
     ap_ = argparse.ArgumentParser()
     ap_.add_argument("--lyrics", default="sing.txt")
-    ap_.add_argument("--bpm", type=int, default=80)
+    ap_.add_argument("--bpm", type=int, default=None, help="tempo (default 80; with --template: the template's)")
     ap_.add_argument("--scale", default="minor", choices=list(ms.SCALES))
     ap_.add_argument("--seed", type=int, default=1)
     ap_.add_argument("--tag", default="")
@@ -47,6 +47,11 @@ def main():
     ap_.add_argument("--gamaka", action="store_true",
                      help="gamaka v0: held nedil notes get one step up-and-back mid-note (needs --expression on)")
     ap_.add_argument("--expr-config", default=xp.CONFIG, help="expression settings (default expression.json)")
+    ap_.add_argument("--template", help="template.json (template engine v0): fit the lyrics into its "
+                                        "skeleton ([pallavi]/[charanam] tags) instead of the normal score")
+    ap_.add_argument("--layout", default="compact", choices=["compact", "full"],
+                     help="with --template: compact = sung sections until every lyric block is used; "
+                          "full = whole template timeline")
     dv.add_tamil_flags(ap_)
     a = ap_.parse_args()
     ms.utf8_console()
@@ -58,9 +63,24 @@ def main():
         a.formant = float(np.clip(a.formant, -0.15, 0.15)); warn(f"--formant clipped to {a.formant}")
     a.wiggle = float(np.clip(a.wiggle, 0.0, 1.0))
     T0 = time.time()
-    lines = ms.read_lyrics(a.lyrics)
-    score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
-                                   heavy_coda_hold=a.heavy_coda_hold)
+    fit_text = None
+    if a.template:
+        from lyricsmith.template_engine import fit as tf
+        tpl = tf.load_template(a.template)
+        score, frep = tf.fit(tpl, a.lyrics, a.seed, a.scale, a.layout, a.auto == "on", a.heavy_coda_hold,
+                             bpm=a.bpm)                  # --bpm given = override the template tempo
+        a.bpm = frep["bpm"]
+        if frep["beats_per_bar"] != 4 and a.backing:
+            warn(f"template is {frep['time_signature']}; --backing plays 4/4 bars")
+        fit_text = tf.report_text(frep, a.template, a.lyrics)
+        print(fit_text)
+        report = []
+    else:
+        if a.bpm is None:
+            a.bpm = 80
+        lines = ms.read_lyrics(a.lyrics)
+        score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
+                                       heavy_coda_hold=a.heavy_coda_hold)
     ms.require_notes(score, a.lyrics)
     if a.dump_syllables:
         print(dv.dump_syllables(score)); sys.exit()

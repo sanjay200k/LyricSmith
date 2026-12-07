@@ -27,7 +27,10 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   that prints Tamil still needs `PYTHONIOENCODING=utf-8`.
 - sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
-- Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16) + `tests\test_expression.py` (18).
+- Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16) + `tests\test_expression.py` (18)
+  + `tests\test_template.py` (12, synthetic template only).
+- Template analyze extras (torch CPU, demucs, librosa, torchcrepe): `requirements-template.txt`,
+  .venv311 only. Reference songs `refs\` and stems `cache\stems\` are git-ignored: never commit.
   Golden: `tools\check_golden.py` must print SAME. Tag `v1-working` = pipeline before refactor day 1.
 - PROJECT_SCAN.txt = full reference (pipeline, flags, numbers, file:line). Old scans in `docs\`.
 
@@ -38,7 +41,7 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 | lyricsmith/lyrics_parser.py | read lyrics, labels, markup, words, syllables | read_lyrics, parse, syllables, build_line, parse_line, show, FUNC, EMOTION, SOUND |
 | lyricsmith/tamil_prosody.py | Tamil front-end v0 (was text_frontend/tamil.py, now a shim) | normalize, split_aksharas, tag, romanize, holdable, hold_index |
 | lyricsmith/song_structure.py | stanzas, open/closed line ends, rests | is_closed, line_gap, line_info, split_stanzas, STANZA_GAP |
-| lyricsmith/template_engine.py | stub (Day 2) | |
+| lyricsmith/template_engine/ | template engine v0: analyze.py (ref WAV -> template.json: Demucs, librosa beats/sections, onset slots, crepe contour SHAPE; never notes/lyrics), fit.py (template + [pallavi]/[charanam] lyrics -> normal score.json, DP syllables->slots, new seeded melody), schema.py (validate, forbids note/lyrics keys). Schema: docs/template_schema.md | analyze, fit, validate, align, timings, line_degrees |
 | lyricsmith/melody_generator.py | scales, note helpers, speed levels, squeeze to +-4 st | TONIC, SCALES, midi_hz, LEVELS, BEAT_UNIT, speed_level, squeeze_notes, level_summary |
 | lyricsmith/vocal_renderer.py | WORLD renderer (all of old sing_world except CLI); CACHE = one folder up = Project_LyricSmith/cache | tts_line, analyse, split_syllables, pitch_curve(_expr), plan_line, synth_line, render_world |
 | lyricsmith/audio_mixer.py | backing, vocal chain, LUFS/true peak/limiter, master, wav/mp3 writers; SR 44100 + PREVIEW_SR 22050 (= make_song.SR); warn/WARN | backing_audio, vocal_chain, lufs, limit, master, write_wav24, write_wav |
@@ -93,6 +96,10 @@ py fit_template.py --lyrics sing.txt [--template auto|ballad|...] [--sing] --tag
 py fit_template.py --markup-to-plan marked_f1.txt      (writes plan_from_markup.json)
 .venv311\Scripts\python.exe -m lyricsmith.main ...      (same flags as sing_world.py)
 .venv311\Scripts\python.exe tools\check_golden.py      (SAME / DIFFERENT; run after every refactor step)
+.venv311\Scripts\python.exe -m lyricsmith.template_engine.analyze refs\X.wav -o templates\X.template.json
+.venv311\Scripts\python.exe -m lyricsmith.template_engine.fit --template templates\X.template.json --lyrics songs\my.txt -o score.json
+.venv311\Scripts\python.exe sing_world.py --lyrics my.txt --template templates\X.template.json [--layout compact|full]
+                 (-m needs the project folder as cwd or on PYTHONPATH)
 ```
 Audit tip: run from a scratch folder with full script paths so committed outputs are not overwritten.
 

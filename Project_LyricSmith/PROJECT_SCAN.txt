@@ -1,7 +1,8 @@
 LYRICSMITH - PROJECT SCAN (single source of truth)
 ==================================================
 Date      : 2026-12-05 (scan); updated 2026-12-07 (expression phase A; refactor day 1 =
-            lyricsmith\ package, see CHANGELOG + MODULE MAP in section 2)
+            lyricsmith\ package; template engine v0 = lyricsmith\template_engine\, see
+            CHANGELOG + MODULE MAP in section 2)
 Describes : git commit 4a4a2a1 (branch main) + this doc. Code was NOT changed by this scan.
 Folder    : F:\AI automation\LyricSmith\LyricSmith\MainFIle\LyricSmith\Project_LyricSmith
 Git root  : the PARENT folder (...\MainFIle\LyricSmith). Paths in git look like Project_LyricSmith/x.py
@@ -204,6 +205,37 @@ date        commit   item                                                     fi
                        delivery, fit_template, sing_world) gave 35 byte-identical files
                        vs the v1-working tag (shared TTS cache needed: edge-tts audio for
                        a NEW line can differ between downloads).
+2026-12-07  (this)      TEMPLATE ENGINE v0 (reference WAV -> abstract skeleton ->    NEW lyricsmith\template_engine\
+                       my lyrics). Stub lyricsmith\template_engine.py REMOVED      (__init__ analyze fit schema)
+                       (nothing imported it); now a package:                      NEW docs\template_schema.md
+                     - analyze.py: Demucs htdemucs vocal split (CPU, stems in     NEW tests\test_template.py (12)
+                       cache\stems\<sha16>\), librosa beats, own meter/downbeat  NEW tests\data\tamil_template.txt
+                       rule (accent of low-band onset + chord change per beat,    NEW requirements-template.txt
+                       4 vs 3 beats x phase), grid 2/3/4 cells per beat (error    lyricsmith\main.py (--template,
+                       vs chance), sections (bar chroma+MFCC self-similarity,       --layout, --bpm default None)
+                       novelty + vocal on/off, split > 16 bars, average-linkage   templates\fa_fa_fa.template.json
+                       repeat groups, labels by rule), vocal onsets -> slots       (output, NOT committed: see O16)
+                       short/long/rest + stress, lines (rest or ~2 bars / 16
+                       slots), torchcrepe tiny (fallback pyin) -> contour SHAPE
+                       up/down/flat/hold/arch/dip + range in st, energy 0..1,
+                       rhyme slots. Writes template.json (schema v1) + report.
+                       NEVER stores note values, absolute pitch, lyrics, audio;
+                       schema.validate() refuses such keys anywhere.
+                     - fit.py: [pallavi]/[charanam]/[hook]/[bridge] blocks ->
+                       template sections (repeat group reuses its block), syllables
+                       from delivery.build_score (markup, auto rules, Tamil tags),
+                       DP syllables->slots (holdable = long), +-20 % else warning
+                       "line N: 14 syllables, slot fits 10-12", NEW melody from
+                       contour + range + SCALES + seed (same group+line = same tune),
+                       squeeze_notes, normal schema-2 score.json.
+                     - sing_world/main: --template PATH, --layout compact|full.
+                       Without --template: unchanged (golden SAME, tests 30/16/18).
+                     - Measured: analyze refs\fa_fa_fa.wav = 60 s with cached stems
+                       (Demucs CPU first run ~5 min); tempo 129.2, 4 beats/bar,
+                       triplet grid (reported 6/8), 95 bars, 11 sections, 6.16 syl/bar.
+                       Fit + render tests\data\tamil_template.txt (2 sections,
+                       expression on): 23 syllables, render 2.7 s, eval_voice pitch
+                       err median 4.2 c, voiced 100 % (voice-only render).
 
 
 ======================================================================
@@ -220,6 +252,11 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   sing_world.py               41 lines  thin wrapper: imports + re-exports lyricsmith.vocal_renderer /
                                         audio_mixer, then lyricsmith.main.main() (old commands unchanged)
   lyricsmith\                           the pipeline split into modules (MODULE MAP below)
+  lyricsmith\template_engine\           template engine v0: analyze.py (WAV -> template.json),
+                                        fit.py (template + lyrics -> score.json), schema.py
+  templates\                 NAME.template.json (abstract skeleton) + NAME.report.txt (IGN)
+  docs\template_schema.md    template.json schema v1 (every key, units, how fit uses it)
+  requirements-template.txt  analyze-only extras for .venv311 (torch CPU, demucs, librosa, torchcrepe)
   tools\check_golden.py      golden check: SAME / DIFFERENT (--make rewrites golden\)
   golden\                    score.json + hashes.json + README.md (reference run, TRK; no audio)
   expression.py       13713  303 lines  phase A expression rules (pitch parts, timing, gain, breaths)
@@ -236,6 +273,8 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   tests\test_tamil.py        16 tests: Tamil splits/tags, hold rules, schema, MIDI/LRC, WORLD borders
   tests\test_expression.py   18 tests: expression limits per rule, determinism, --expression off = old
   tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
+  tests\test_template.py     12 tests: schema valid/invalid/forbidden keys, fit on a tiny SYNTHETIC
+                             template (no real song), warnings, repeat reuse, DP, CLI --template
   text_frontend\tamil.py     shim: re-exports lyricsmith\tamil_prosody.py (the Tamil front-end v0)
   text_frontend\__init__.py  package marker
 
@@ -251,7 +290,19 @@ MODULE MAP (refactor day 1; name:line in the new file; old modules re-export the
   lyricsmith\song_structure.py  (56 lines; from make_song + fit_template)
     consts: STANZA_GAP
     is_closed:13 line_gap:25 line_info:30 split_stanzas:40
-  lyricsmith\template_engine.py  (7 lines; from stub (Day 2))
+  lyricsmith\template_engine\  (package, template engine v0, 2026-12-07; replaces the stub)
+    schema.py (103 lines)  consts: SCHEMA_NAME SCHEMA_VERSION LABELS SUNG SHAPES SLOT_TYPES FORBIDDEN
+      _walk_keys:17 validate:27
+    analyze.py (629 lines)  consts: ROOT STEMS SR HOP NOTES
+      note:33 sha16:38 load:46 split_vocals:57 beats_and_bars:105 pick_subdiv:146
+      bar_features:169 ssm:190 novelty:195 segment:204 seg_similarity:235 group_segments:248
+      label_segments:277 vocal_events:309 cell_grid:324 notes_on_grid:335 split_lines:364
+      pitch_track:388 contour:410 analyze:436 mmss:570 make_report:574 main:613
+    fit.py (370 lines)  consts: ROOT TAG ALIAS TOL MAX_GROUP SHAPE_F
+      read_blocks:41 block_score:70 wants_long:86 align:96 uniform:133 timings:141
+      chord_tones:169 line_degrees:173 snap:191 fit:199 report_text:327 load_template:336 main:343
+    imports: fit -> delivery (build_score), lyricsmith.tamil_prosody/lyrics_parser/melody_generator;
+      analyze -> numpy scipy soundfile + (inside functions) librosa torch demucs torchcrepe.
   lyricsmith\melody_generator.py  (87 lines; from make_song + delivery)
     consts: TONIC SCALES BEAT_UNIT LEVELS PITCH_WINDOW NOTE_NAMES
     midi_hz:18 speed_level:30 squeeze_notes:45 note_name:72 level_summary:77
@@ -274,9 +325,9 @@ MODULE MAP (refactor day 1; name:line in the new file; old modules re-export the
     true_peak_db:177 limit:181 master:197 write_wav24:214 write_mp3:223 pick_chords:239
     _add:277 _pad:284 _bass:292 _kick:299 _snare:305 _hat:311 backing_audio:316
     write_wav:350 smooth:358
-  lyricsmith\main.py  (107 lines; from sing_world __main__)
+  lyricsmith\main.py  (127 lines; from sing_world __main__; + --template 2026-12-07)
     consts: ROOT
-    main:28
+    main:28  (--template: lazy import lyricsmith.template_engine.fit)
   Import direction: old scripts -> lyricsmith.*; inside the package only lyricsmith.* plus
   expression.py (vocal_renderer) and, in main.py, make_song/delivery/export/expression
   (build_score etc. still live there). audio_mixer has no pyworld, so make_song still
@@ -353,6 +404,11 @@ VENVS (pip list, 2026-12-05)
   cffi 2.1.1, frozenlist 1.8.0, idna 3.21, multidict 7.2.1, propcache 0.5.4, pycparser 3.12,
   typing_extensions 4.16.0, yarl 1.25.1  (same in both; pulled in by edge-tts / soundfile)
   .venv311 also: setuptools 65.5.0. pytest: NOT installed (tests have their own runner).
+  .venv311 since 2026-12-07 (requirements-template.txt, analyze only): torch 2.15.0+cpu,
+  torchaudio 2.11.1+cpu, demucs 4.1.0, librosa 0.11.0, torchcrepe 0.0.24, numba 0.68.1,
+  scikit-learn 1.9.1 (+ deps). Installed with numpy/scipy pinned (unchanged). madmom NOT
+  installed (no 3.11 wheel, needs a C build). These need no 3.14 support: analyze runs in
+  .venv311 only.
   py launcher also has Python 3.9 (unused).
 
 IMPORT CHECK
@@ -377,7 +433,7 @@ EXTERNAL TOOLS
                      sing_world fallback when edge-tts fails (sing_world.py:62 _sapi).
   ffmpeg           : NOT on PATH (checked). Needed only for MP3 (sing_world.py:856 write_mp3).
   espeak-ng        : NOT on PATH. Only for sing_voice --engine espeak.
-  nvidia GPU       : not used by any code.
+  nvidia GPU       : not used by any code (torch is the CPU build; Demucs runs on CPU).
 
 HARDWARE (checked)
   CPU  AMD Ryzen 5 3400G with Radeon Vega Graphics
@@ -415,11 +471,34 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --expression      on (default) | off. on = expression.json rules (S19b). off = old output, exact.
   --gamaka          flag: held nedil notes get one step (2 st) up-and-back mid-note. Needs on.
   --expr-config PATH  default expression.json next to sing_world.py (missing = built-in defaults)
+  --template PATH   template.json (template engine v0): fit the lyrics ([pallavi]/[charanam]/
+                    [hook]/[bridge] blocks) into the skeleton instead of build_score. Tempo =
+                    template tempo rounded (or --bpm). Without it: old behaviour, exact.
+  --layout          compact (default) | full. With --template: compact = sung sections until
+                    every lyric block is used (instrumental -> 1 bar rest); full = whole timeline.
+  --bpm INT         (since 2026-12-07 default None = 80, or the template tempo with --template)
   Tamil: use --voice ta-IN-PallaviNeural --octave 0 (range check warns, O4).
   writes: sing_world{tag}.wav (24-bit stereo 44.1k), sing_world{tag}.mp3 (if ffmpeg),
           sing_world{tag}.mid, sing_world{tag}.lrc, score{tag}.json, delivery{tag}.txt
   prints: sung range, line progress, expression counts (on), render time, sample/true peak,
           LUFS, warnings.
+
+--- python -m lyricsmith.template_engine.analyze  (.venv311 + requirements-template.txt)
+    run from the project folder (or set PYTHONPATH to it)
+  wav (positional)  reference song (keep it in refs\, git-ignored)
+  -o / --out PATH   required, e.g. templates\fa_fa_fa.template.json
+  --report PATH     default: next to --out, NAME.report.txt
+  --bpm-hint FLOAT  start tempo for the beat tracker
+  --no-demucs       analyse the full mix (onsets/pitch worse)
+  --pitch           crepe (default) | pyin
+  --subdiv          auto (default) | 2 | 3 | 4  (grid cells per beat)
+  writes: template.json + report.txt; stems in cache\stems\<sha16>\{vocals,no_vocals}.wav
+
+--- python -m lyricsmith.template_engine.fit  (.venv311 or .venv: numpy only)
+  --template PATH   required    --lyrics PATH  required    -o/--out  default score.json
+  --seed 1  --scale minor|major|pentatonic  --layout compact|full  --auto on|off  --bpm INT
+  --report PATH     default <out>.fit.txt (section map + warnings)
+  writes: score.json (normal schema 2 + section keys) + fit report
 
 --- eval_voice.py  (.venv311 only)  main at eval_voice.py:67
   wav (positional), score (positional)
@@ -432,6 +511,8 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   no flags. 30 tests, prints PASS/FAIL + "N/30 passed", exit 1 on any fail.
 --- tests\test_expression.py   .venv311\Scripts\python.exe tests\test_expression.py
   no flags. 18 tests ("N/18 passed"). Render tests SKIP if tamil_one is not in cache\.
+--- tests\test_template.py   .venv311\Scripts\python.exe tests\test_template.py
+  no flags. 12 tests ("N/12 passed"). No audio, no network, no real song.
 --- tests\test_tamil.py   .venv311\Scripts\python.exe tests\test_tamil.py
   no flags. 16 tests ("N/16 passed"). test_world_borders_match_aksharas SKIPs until
   tests\data\tamil_one.txt was rendered once with ta-IN-PallaviNeural (cache\).
@@ -862,6 +943,9 @@ PLAIN WORDS: HOW IT DECIDES
 ======================================================================
 7. FILE FORMATS
 ======================================================================
+TEMPLATE JSON  templates\NAME.template.json = schema "lyricsmith.template" v1. Full key list:
+  docs\template_schema.md. Validator: lyricsmith\template_engine\schema.py validate().
+
 SCORE JSON  score{tag}.json = list of lines
  line keys
   id        int    line index in the parsed lyrics (0-based)       writer: delivery/make_song
@@ -898,6 +982,10 @@ SCORE JSON  score{tag}.json = list of lines
   weight       str    heavy | light                                             delivery -> info
   rom          str    romanized syllable, e.g. "ṇam"                           -> export MIDI lyric,
                                                                                   sing_world alignment
+  section, section_id, tpl_line  LINE keys, --template scores only: template section label/id and
+               the template line used (info).
+  slot         str    --template only: long | short (what the syllable wanted)      -> info, tests
+  stress       bool   --template only: sits on a stressed template slot (+2 dB)      -> info
   real (out\score_ta1.json, last note): {"t": "ணம்", "word": "பயணம்", "style": "hold", "speed": 4,
    "length": "kuril", "coda": "ம்", "coda_type": "sonorant", "weight": "heavy", "rom": "ṇam", ...}
  real example (out\score_scan.json, line 0, last syllable):
@@ -1123,6 +1211,12 @@ OPEN PROBLEMS NOW
      an English voice; Tamil word lists for auto rules missing; open questions in TODO_TAMIL.md.
  O14 Old git history still has wav/zip (P3).
  O15 .env.example contents not verified in this scan (read blocked) - UNKNOWN.
+ O16 Template engine v0 heuristics (check by ear): section labels (pallavi = most repeated
+     group, singletons <= 8 bars = bridge), downbeat phase, 4/4 vs 6/8 (triplet grid is
+     reported as 6/8), legato/melisma = one slot, voiced-bar gate (Demucs bleed). Fit keeps
+     the template rhythm: when syllables = slots, a nedil can land on a short slot.
+     templates\*.template.json is NOT committed yet (abstract, no notes/lyrics; owner decides).
+     htdemucs weights licence not verified (see requirements-template.txt).
 
 
 ======================================================================
