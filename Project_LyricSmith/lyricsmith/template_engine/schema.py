@@ -11,6 +11,7 @@ LABELS = ("intro", "pallavi", "charanam", "bridge", "interlude", "outro")
 SUNG = ("pallavi", "charanam", "bridge")
 SHAPES = ("up", "down", "flat", "hold", "arch", "dip")
 SLOT_TYPES = ("short", "long", "rest")
+TIME_SIGS = ("4/4", "6/8", "3/4", "12/8")     # 12/8 = 4 beats per bar, triplet grid
 FORBIDDEN = ("note", "notes", "midi", "pitch_hz", "f0", "lyrics", "text", "words", "audio")
 
 
@@ -41,8 +42,8 @@ def validate(t):
         e.append(".tempo_bpm: outside 30..300")
     if need(t, "beats_per_bar", int, "") and t["beats_per_bar"] not in (2, 3, 4, 6):
         e.append(".beats_per_bar: expected 2, 3, 4 or 6")
-    if need(t, "time_signature", str, "") and t["time_signature"] not in ("4/4", "6/8", "3/4"):
-        e.append(".time_signature: expected 4/4, 6/8 or 3/4")
+    if need(t, "time_signature", str, "") and t["time_signature"] not in TIME_SIGS:
+        e.append(f".time_signature: expected one of {TIME_SIGS}")
     if need(t, "grid", dict, ""):
         g = t["grid"]
         if need(g, "subdiv", int, ".grid") and g["subdiv"] not in (1, 2, 3, 4):
@@ -50,6 +51,8 @@ def validate(t):
         if need(g, "cells_per_bar", int, ".grid") and isinstance(t.get("beats_per_bar"), int) \
                 and isinstance(g.get("subdiv"), int) and g["cells_per_bar"] != t["beats_per_bar"] * g["subdiv"]:
             e.append(".grid.cells_per_bar: must be beats_per_bar * subdiv")
+    if t.get("time_signature") == "12/8" and (t.get("beats_per_bar") != 4 or t.get("grid", {}).get("subdiv") != 3):
+        e.append(".time_signature: 12/8 needs beats_per_bar 4 and grid.subdiv 3")
     if not need(t, "sections", list, "") or not t["sections"]:
         if isinstance(t.get("sections"), list):
             e.append(".sections: empty")

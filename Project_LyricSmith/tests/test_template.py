@@ -149,6 +149,105 @@ def test_dp_merges_and_splits():
     assert tim[0][1] >= 2                                    # the long syllable spans 2+ cells
 
 
+def fast_template(gap):
+    """120 bpm, 4 cells per beat (cell 0.125 s), one pallavi with line 1 = 6 one-cell short slots,
+    then `gap` empty cells before line 2."""
+    def ln(start, k):
+        sl = [dict(bar=0, pos=start + i, len=1, type="short", stress=i == 0) for i in range(k)]
+        return dict(start=dict(bar=0, pos=start), end=dict(bar=0, pos=start + k), slots=sl,
+                    contour="flat", range_st=2.0, rhyme=True)
+    t = tiny_template()
+    t["grid"] = dict(subdiv=4, cells_per_bar=16)
+    t["sections"] = [dict(id=0, label="pallavi", group=0, start_bar=0, bars=2, start_s=0.0, dur_s=4.0,
+                          energy=0.5, vocal=True, vocal_frac=1.0, syl_per_bar=6.0, density=3.0,
+                          rhythm=[], lines=[ln(0, 6), ln(6 + gap, 6)], rhyme_slots=[])]
+    return t
+
+
+NEDIL_LINE = "[pallavi]\nகதை அது ஒரு\n"        # க தை அ து ஒ ரு: 6 syllables, one nedil
+
+
+def _nedil_kuril(score):
+    evs = score[0]["syllables"]
+    return [e for e in evs if e.get("length") == "nedil"], [e for e in evs if e.get("length") == "kuril"]
+
+
+def test_nedil_merges_slot_and_kuril_moves_into_rest():
+    t = fast_template(gap=4)
+    assert schema.validate(t) == []
+    score, _ = tf.fit(t, _lyrics(NEDIL_LINE), seed=1)
+    ned, kur = _nedil_kuril(score)
+    assert len(ned) == 1 and len(ned) + len(kur) == 6
+    assert ned[0]["dur_s"] >= 0.249, ned[0]["dur_s"]          # 2 cells, not 1 (0.125 s)
+    assert all(e["dur_s"] <= 0.126 for e in kur)              # kuril keep the template's short cells
+    last_end = max(e["start_s"] + e["dur_s"] for e in score[0]["syllables"])
+    assert last_end > 6 * 0.125 + 0.01                         # the last kuril sits in the rest
+
+
+def test_nedil_merges_even_without_rest():
+    score, _ = tf.fit(fast_template(gap=0), _lyrics(NEDIL_LINE), seed=1)
+    ned, _ = _nedil_kuril(score)
+    assert ned[0]["dur_s"] >= 0.249, ned[0]["dur_s"]
+
+
+def test_rhythm_kept_when_nothing_to_fix():
+    """All open kuril, counts equal (6 = 6): one syllable per template slot, no rest borrowed."""
+    score, _ = tf.fit(fast_template(gap=4), _lyrics("[pallavi]\nஅது ஒரு கட\n"), seed=1)
+    st = [round(e["start_s"] / 0.125) for e in score[0]["syllables"]]
+    assert st == [0, 1, 2, 3, 4, 5], st
+
+
+def test_schema_12_8():
+    t = tiny_template()
+    t["time_signature"], t["grid"] = "12/8", dict(subdiv=3, cells_per_bar=12)
+    for s_ in t["sections"]:
+        s_["lines"] = []
+    assert schema.validate(t) == []
+    t["grid"] = dict(subdiv=2, cells_per_bar=8)
+    assert any("12/8" in e for e in schema.validate(t))
+    t2 = tiny_template(); t2["time_signature"] = "6/8"
+    assert schema.validate(t2) == []                           # 4/4 and 6/8 still accepted
+
+
+def test_sections_override_loader():
+    import numpy as np
+    from lyricsmith.template_engine import analyze as an
+    bars = np.arange(0, 21) * 2.0                              # 20 bars of 2 s
+    p = os.path.join(tempfile.mkdtemp(), "ov.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({"sections": [{"start": "0:10", "label": "charanam", "group": 2},
+                                {"start_bar": 2, "label": "pallavi", "group": 1},
+                                {"start": 30.4, "label": "outro"}]}, f)
+    ov = an.load_override(p, bars)
+    assert ov == [(0, "intro", None), (2, "pallavi", 1), (5, "charanam", 2), (15, "outro", None)], ov
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({"sections": [{"start_bar": 0, "label": "chorus"}]}, f)
+    try:
+        an.load_override(p, bars)
+        raise AssertionError("bad label accepted")
+    except SystemExit as e:
+        assert "chorus" in str(e)
+
+
+def test_bar_voicing_marks_silent_bars_rest():
+    try:
+        import librosa  # noqa: F401
+    except ImportError:
+        return print("  SKIP (no librosa)")
+    import numpy as np
+    from lyricsmith.template_engine import analyze as an
+    sr = an.SR
+    bars = np.arange(0, 7) * 1.0                               # 6 bars of 1 s
+    t = np.arange(6 * sr) / sr
+    voc = 0.3 * np.sin(2 * np.pi * 220 * t)
+    voc[3 * sr:5 * sr] = 0.02 * np.random.default_rng(0).standard_normal(2 * sr)   # bleed, no pitch
+    pt = np.arange(600) * 0.01
+    conf = np.where((pt >= 3) & (pt < 5), 0.1, 0.9)
+    vdb = np.array([-10, -10, -10, -40, -40, -10.0])
+    v, share = an.bar_voicing(voc.astype(np.float32), pt, conf, bars, vdb)
+    assert list(v) == [True, True, True, False, False, True], (v, share)
+
+
 def test_main_cli_template_flag_dump():
     """sing_world.py --template ... --dump-syllables: fit path through main(), no TTS/network."""
     import subprocess

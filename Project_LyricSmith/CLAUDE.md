@@ -28,7 +28,8 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 - sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
 - Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16) + `tests\test_expression.py` (18)
-  + `tests\test_template.py` (12, synthetic template only).
+  + `tests\test_template.py` (18, synthetic template only).
+- Template section map by ear: `analyze --sections-override FILE` (docs/sections_override.example.json).
 - Template analyze extras (torch CPU, demucs, librosa, torchcrepe): `requirements-template.txt`,
   .venv311 only. Reference songs `refs\` and stems `cache\stems\` are git-ignored: never commit.
   Golden: `tools\check_golden.py` must print SAME. Tag `v1-working` = pipeline before refactor day 1.

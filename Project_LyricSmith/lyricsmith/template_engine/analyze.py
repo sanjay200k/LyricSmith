@@ -386,7 +386,8 @@ def split_lines(items, cpb, sub, max_slots=16, min_slots=4):
 
 # ---------- 5. pitch -> contour shape ----------
 def pitch_track(voc, method="crepe"):
-    """-> (times, f0 Hz with nan = unvoiced, method used). Never stored in the template."""
+    """-> (times, f0 Hz with nan = unvoiced, confidence 0..1, method). Never stored in the template.
+    confidence = crepe periodicity (pyin: voiced probability)."""
     if method == "crepe":
         try:
             import torch, torchcrepe
@@ -398,13 +399,82 @@ def pitch_track(voc, method="crepe"):
             f0, per = f0[0].numpy(), per[0].numpy()
             per = median_filter(per, size=3)
             f0 = np.where(per > 0.45, f0, np.nan)
-            return np.arange(len(f0)) * 0.01, f0, "torchcrepe (tiny, viterbi)"
+            return np.arange(len(f0)) * 0.01, f0, per, "torchcrepe (tiny, viterbi)"
         except Exception as e:                                   # noqa: BLE001
             note(f"torchcrepe failed ({type(e).__name__}: {e}); using librosa pyin")
     import librosa
-    f0, vflag, _ = librosa.pyin(voc, fmin=70, fmax=1000, sr=SR, frame_length=2048, hop_length=HOP)
+    f0, vflag, vprob = librosa.pyin(voc, fmin=70, fmax=1000, sr=SR, frame_length=2048, hop_length=HOP)
     f0 = np.where(vflag, f0, np.nan)
-    return librosa.frames_to_time(np.arange(len(f0)), sr=SR, hop_length=HOP), f0, "librosa pyin"
+    return (librosa.frames_to_time(np.arange(len(f0)), sr=SR, hop_length=HOP), f0,
+            np.nan_to_num(vprob), "librosa pyin")
+
+
+CONF_ON = 0.6                  # frame is "sung" when pitch confidence > this ...
+LEVEL_DB = 30                  # ... and the vocal stem is within this many dB of its loud level
+BAR_REL = 0.5                  # bar voiced when its sung share >= BAR_REL x the median bar share
+BAR_DB = 12                    # ... and the bar's vocal stem level >= loud level - BAR_DB
+
+
+def bar_voicing(voc, pt, conf, bars, vdb):
+    """-> (voiced bool per bar, sung share per bar). Uses the vocal stem energy AND the pitch
+    confidence, so Demucs bleed (energy without a confident pitch) is not counted as voice."""
+    import librosa
+    rms = librosa.feature.rms(y=voc, hop_length=HOP)[0]
+    rdb = 20 * np.log10(rms + 1e-9)
+    r_at = np.interp(pt, librosa.frames_to_time(np.arange(len(rms)), sr=SR, hop_length=HOP), rdb)
+    sung = (conf > CONF_ON) & (r_at > np.percentile(rdb, 95) - LEVEL_DB)
+    share = np.array([sung[(pt >= bars[k]) & (pt < bars[k + 1])].mean()
+                      if ((pt >= bars[k]) & (pt < bars[k + 1])).any() else 0.0
+                      for k in range(len(bars) - 1)])
+    v = (share >= BAR_REL * np.median(share)) & (vdb >= np.percentile(vdb, 90) - BAR_DB)
+    if len(v) >= 3:                                          # no single-bar flips
+        v = np.r_[v[0], median_filter(v.astype(int), size=3)[1:-1].astype(bool), v[-1]]
+    return v, share
+
+
+# ---------- sections override (from the owner's ears) ----------
+def parse_time(x):
+    """12.5 or "1:09.0" -> seconds."""
+    if isinstance(x, (int, float)):
+        return float(x)
+    mm, _, ss = str(x).strip().rpartition(":")
+    return float(mm or 0) * 60 + float(ss)
+
+
+def load_override(path, bars):
+    """Override json -> [(start_bar, label, group or None)] sorted, first start = 0.
+      {"sections": [{"start": "0:00", "label": "intro"},
+                    {"start_bar": 5, "label": "pallavi", "group": 1}, ...]}
+    start_bar wins over start (seconds or "m:ss", snapped to the nearest bar start)."""
+    from lyricsmith.template_engine.schema import LABELS
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    items = data.get("sections") if isinstance(data, dict) else data
+    if not isinstance(items, list) or not items:
+        sys.exit(f"{path}: needs a non-empty 'sections' list")
+    nb = len(bars) - 1
+    out = []
+    for k, it in enumerate(items):
+        lab = str(it.get("label", "")).lower()
+        if lab not in LABELS:
+            sys.exit(f"{path}: sections[{k}].label {lab!r} not in {LABELS}")
+        if "start_bar" in it:
+            b = int(it["start_bar"])
+        elif "start" in it:
+            b = int(np.argmin(np.abs(np.maximum(bars[:-1], 0) - parse_time(it["start"]))))
+        else:
+            sys.exit(f"{path}: sections[{k}] needs start_bar or start")
+        if not 0 <= b < nb:
+            sys.exit(f"{path}: sections[{k}] starts at bar {b}, song has bars 0..{nb - 1}")
+        g = it.get("group")
+        out.append((b, lab, int(g) if g is not None else None))
+    out.sort()
+    if len({b for b, _, _ in out}) != len(out):
+        sys.exit(f"{path}: two sections start on the same bar")
+    if out[0][0] != 0:
+        note(f"override starts at bar {out[0][0]}: bars 0..{out[0][0] - 1} added as intro")
+        out.insert(0, (0, "intro", None))
+    return out
 
 
 def contour(times, f0, t0, t1, n_notes, long_frac):
@@ -433,7 +503,8 @@ def contour(times, f0, t0, t1, n_notes, long_frac):
 
 
 # ---------- 6+7. build the template ----------
-def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdiv="auto", report=None):
+def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdiv="auto", report=None,
+            override=None):
     NOTES.clear()
     T0 = time.time()
     name = os.path.splitext(os.path.basename(path))[0]
@@ -457,21 +528,33 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
     vref = np.percentile(20 * np.log10(np.abs(voc) + 1e-9), 99)
     on_t, on_s, tt, gate, rdb = vocal_events(voc, gate_db=vref - 38)
     sub, sub_err = pick_subdiv(on_t, beats, None if subdiv == "auto" else subdiv)
-    ts = "6/8" if (m == 3 or sub == 3) else "4/4"
-    if m == 4 and sub == 3:
-        note("4 beats per bar on a triplet grid = 12/8 feel (reported as 6/8)")
+    ts = "12/8" if (m == 4 and sub == 3) else "6/8" if m == 3 else "4/4"
     print(f"grid: {sub} cells per beat, time signature guess {ts}")
+    print("pitch + voicing ...")
+    pt, f0, conf, pitch_method = pitch_track(voc, pitch)
     print("sections ...")
     F, vdb, mdb = bar_features(mix, voc, bars)
-    voiced = vdb > (np.percentile(vdb, 90) - 12)
+    voiced, share = bar_voicing(voc, pt, conf, bars, vdb)
     S = ssm(F)
-    bounds = segment(S, voiced)
+    ov = load_override(override, bars) if override else None
+    if ov:
+        bounds = [b for b, _, _ in ov] + [nb]
+    else:
+        bounds = segment(S, voiced)
     segs = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
     sims = [seg_similarity(S, a, b) for i, a in enumerate(segs) for b in segs[i + 1:]]
     thr = max(0.85, float(np.percentile(sims, 85))) if sims else 1.0
     gid = group_segments(S, segs, thr)
     vfrac = [float(voiced[a:b].mean()) for a, b in segs]
-    labels = label_segments(segs, gid, vfrac)
+    if ov:
+        labels = [lab for _, lab, _ in ov]
+        raw = [1000 + g if g is not None else gid[i] for i, (_, _, g) in enumerate(ov)]
+        order = {}
+        gid = [order.setdefault(r, len(order)) for r in raw]       # renumber by first appearance
+        note(f"sections from override {os.path.basename(override)} ({len(ov)} sections; "
+             f"groups {'given' if all(g is not None for _, _, g in ov) else 'auto where missing'})")
+    else:
+        labels = label_segments(segs, gid, vfrac)
     # notes on the grid
     cells = cell_grid(beats, sub, dur)
     cpb = m * sub                                                # cells per bar
@@ -482,12 +565,10 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
     def pos_in_bar(c, b):
         return int(round((cells[c] - bars[b]) / (bar_len / cpb)))
 
-    print("pitch contour ...")
-    pt, f0, pitch_method = pitch_track(voc, pitch)
     e_lo, e_hi = float(np.percentile(mdb, 10)), float(np.percentile(mdb, 95))
     sections = []
     for si, ((a, b), lab) in enumerate(zip(segs, labels)):
-        sn = [(c, L, s) for c, L, s in notes if a <= bar_of_cell(c) < b]
+        sn = [(c, L, s) for c, L, s in notes if a <= bar_of_cell(c) < b and voiced[bar_of_cell(c)]]
         sung = lab not in ("intro", "outro", "interlude")
         strengths = np.array([s for _, _, s in sn]) if sn else np.array([0.0])
         st_thr = float(np.percentile(strengths, 65))
@@ -505,6 +586,9 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
         lines = [([x[:4] for x in grp], grp[-1][4]) for grp in split_lines(items, cpb, sub)]
         # rests inside sung bars: gaps >= one beat between notes of the same bar
         for bi, sl in enumerate(slots_per_bar):
+            if sung and not voiced[a + bi]:
+                sl.append(dict(pos=0, len=cpb, type="rest", stress=False))   # no voice: whole bar rest
+                continue
             if not sung or not sl:
                 continue
             ends = [0] + [x["pos"] + x["len"] for x in sl]
@@ -538,7 +622,8 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
             vocal=sung, vocal_frac=round(vfrac[si], 2),
             syl_per_bar=round(nsyl / max(1, b - a), 2),
             density=round(nsyl / max(1e-6, sec_s), 2),
-            rhythm=[dict(bar=i, slots=sl if sung else []) for i, sl in enumerate(slots_per_bar)],
+            rhythm=[dict(bar=i, voiced=bool(voiced[a + i]), slots=sl if sung else [])
+                    for i, sl in enumerate(slots_per_bar)],
             lines=L_out,
             rhyme_slots=[dict(bar=l["end"]["bar"], pos=l["end"]["pos"]) for l in L_out if l["rhyme"]]))
     tpl = dict(
@@ -550,7 +635,10 @@ def analyze(path, out_path, bpm_hint=None, use_demucs=True, pitch="crepe", subdi
         sections=sections,
         analysis=dict(vocal_split=split_method, beats="librosa beat_track", pitch=pitch_method,
                       downbeat_phase=bb["phase"], meter_scores=bb["meter_scores"],
-                      subdiv_error=sub_err, repeat_threshold=round(thr, 3), warnings=list(NOTES)))
+                      subdiv_error=sub_err, repeat_threshold=round(thr, 3),
+                      voiced_bars="".join("v" if x else "." for x in voiced),
+                      sections_from="override: " + os.path.basename(override) if override else "auto",
+                      warnings=list(NOTES)))
     errs = validate(tpl)
     if errs:
         sys.exit("template failed its own schema check:\n  " + "\n  ".join(errs))
@@ -601,10 +689,14 @@ def make_report(t, secs=0.0):
     rows += ["", "meter scores (beats/bar/phase -> accent contrast): " + json.dumps(a["meter_scores"]),
              "grid error per cells/beat (1.0 = chance): " + json.dumps(a["subdiv_error"]),
              f"repeat-group similarity threshold: {a['repeat_threshold']}",
+             f"sections: {a.get('sections_from', 'auto')}",
+             "voiced bars (v = voice, . = rest; stem energy + pitch confidence):",
+             *["  " + f"{k:>3} " + a.get("voiced_bars", "")[k:k + 40]
+               for k in range(0, len(a.get("voiced_bars", "")), 40)],
              "line rule: a line ends at a gap >= 2 cells, or >= 1 cell after 2 bars, or after 4 bars"]
     if a["warnings"]:
         rows += ["", "NOTES / FALLBACKS"] + [f"  - {x}" for x in a["warnings"]]
-    rows += ["", "UNSURE (heuristics, check by ear): section labels, downbeat phase, 4/4 vs 6/8,",
+    rows += ["", "UNSURE (heuristics, check by ear): section labels, downbeat phase, 4/4 vs 12/8 vs 6/8,",
              "  syllable onsets in legato / melisma passages (one long vowel = one slot).",
              f"analysis time {secs:.0f} s"]
     return "\n".join(rows) + "\n"
@@ -619,10 +711,14 @@ def main():
     ap.add_argument("--no-demucs", action="store_true", help="skip vocal split (analyse the mix)")
     ap.add_argument("--pitch", default="crepe", choices=["crepe", "pyin"])
     ap.add_argument("--subdiv", default="auto", choices=["auto", "2", "3", "4"])
+    ap.add_argument("--sections-override", help="json with section labels + start bars/times by ear "
+                                                "(see docs/template_schema.md)")
     a = ap.parse_args()
+    if a.sections_override and not os.path.isfile(a.sections_override):
+        sys.exit(f"sections override not found: {a.sections_override}")
     if not os.path.isfile(a.wav):
         sys.exit(f"reference not found: {a.wav}")
-    analyze(a.wav, a.out, a.bpm_hint, not a.no_demucs, a.pitch, a.subdiv, a.report)
+    analyze(a.wav, a.out, a.bpm_hint, not a.no_demucs, a.pitch, a.subdiv, a.report, a.sections_override)
 
 
 if __name__ == "__main__":

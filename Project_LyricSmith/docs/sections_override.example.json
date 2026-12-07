@@ -1,0 +1,16 @@
+{
+  "comment": "Section map by ear for analyze --sections-override. start = seconds or \"m:ss\" (snapped to the nearest bar) or start_bar. label: intro pallavi charanam bridge interlude outro. group optional (same number = same music); missing = auto.",
+  "sections": [
+    {"start": "0:00", "label": "intro"},
+    {"start": "0:08.5", "label": "pallavi", "group": 1},
+    {"start": "0:23.6", "label": "charanam", "group": 2},
+    {"start": "0:52.0", "label": "pallavi", "group": 1},
+    {"start": "1:09.0", "label": "charanam", "group": 3},
+    {"start_bar": 45, "label": "charanam", "group": 3},
+    {"start": "1:52.0", "label": "pallavi", "group": 1},
+    {"start": "2:07.2", "label": "charanam", "group": 2},
+    {"start": "2:24.2", "label": "pallavi", "group": 1},
+    {"start": "2:39.2", "label": "bridge"},
+    {"start": "2:46.8", "label": "outro"}
+  ]
+}

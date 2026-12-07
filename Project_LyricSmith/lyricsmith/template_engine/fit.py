@@ -35,6 +35,9 @@ TAG = re.compile(r"^\[\s*(pallavi|charanam|hook|chorus|bridge|verse)\s*(\d*)\s*\
 ALIAS = {"hook": "pallavi", "chorus": "pallavi", "verse": "charanam"}
 TOL = 0.20                                  # +-20 % syllables vs slots before a warning
 MAX_GROUP = 4                               # DP: at most 4 syllables in a slot / 4 slots per syllable
+MIN_LONG_S = 0.25                           # a long-wanting syllable (nedil, heavy coda) on a slot
+                                            # shorter than this is very costly -> it merges slots
+MAX_REST_SLOTS = 2                          # cells of the following rest a line may borrow
 
 
 # ---------- lyrics ----------
@@ -93,9 +96,22 @@ def wants_long(e, hch):
 
 
 # ---------- syllables -> slots ----------
-def align(want, slots, sub):
+def rest_slots(slots, cpb, n_rest):
+    """Up to n_rest 1-cell 'virtual' slots in the rest right after the line."""
+    end = slots[-1]["bar"] * cpb + slots[-1]["pos"] + slots[-1]["len"]
+    return [dict(bar=(end + k) // cpb, pos=(end + k) % cpb, len=1, type="short", stress=False,
+                 virtual=True) for k in range(n_rest)]
+
+
+def align(want, slots, sub, cell_s=None, n_rest=0, cpb=None):
     """DP. want[i] bool (long), slots[j] dicts. -> list of (i0, a, j0, b): a syllables on
-    b slots (a == 1 or b == 1)."""
+    b slots (a == 1 or b == 1), over slots + up to n_rest virtual slots in the following rest.
+    Costs: long syllable on a short slot 1.0 (3.0 when the slot is < MIN_LONG_S seconds), so
+    when counts are equal a nedil takes the next slot too and a kuril moves into the rest.
+    Each borrowed rest cell costs 0.6, so the template rhythm wins whenever it fits."""
+    s_real = len(slots)
+    if n_rest and cpb:
+        slots = slots + rest_slots(slots, cpb, n_rest)
     n, s = len(want), len(slots)
     INF = 1e9
     D = [[INF] * (s + 1) for _ in range(n + 1)]
@@ -112,17 +128,20 @@ def align(want, slots, sub):
                 sl = slots[j]
                 if a == 1 and b == 1:
                     lw, ls = want[i], sl["type"] == "long"
-                    c = 0.0 if lw == ls else (1.0 if lw else 0.4)
+                    tiny = cell_s is not None and sl["len"] * cell_s < MIN_LONG_S
+                    c = 0.0 if lw == ls else ((3.0 if tiny else 1.0) if lw else 0.4)
                 elif a == 1:
                     c = 0.9 * (b - 1) + (0.0 if want[i] else 0.3 * (b - 1))
                 else:
                     c = 0.9 * (a - 1) + 0.6 * sum(want[i:i + a]) + (0.3 * (a - 1) if sl["len"] < 2 else 0)
+                c += 0.6 * sum(1 for x in slots[j:j + b] if x.get("virtual"))
                 if D[i][j] + c < D[i + a][j + b]:
                     D[i + a][j + b] = D[i][j] + c
                     P[i + a][j + b] = (i, a, j, b)
-    if D[n][s] >= INF:
+    j = min(range(s_real, s + 1), key=lambda jj: (D[n][jj], jj))   # all real slots, some rest
+    if D[n][j] >= INF:
         return None
-    out, i, j = [], n, s
+    out, i = [], n
     while i or j:
         i0, a, j0, b = P[i][j]
         out.append((i0, a, j0, b))
@@ -138,11 +157,13 @@ def uniform(n, slots, cpb):
     return [(c0 + k * step, step) for k in range(n)]
 
 
-def timings(want, slots, sub, cpb):
+def timings(want, slots, sub, cpb, cell_s=None, n_rest=0):
     """-> [(start_cell, len_cells)] per syllable (cells from the section start)."""
-    plan = align(want, slots, sub)
+    plan = align(want, slots, sub, cell_s, n_rest, cpb)
     if plan is None:
         return uniform(len(want), slots, cpb)
+    if n_rest:
+        slots = slots + rest_slots(slots, cpb, n_rest)
     at = lambda x: x["bar"] * cpb + x["pos"]
     out = [None] * len(want)
     for i0, a, j0, b in plan:
@@ -257,7 +278,14 @@ def fit(template, lyrics_path, seed=1, scale="minor", layout="compact", auto=Tru
             if not lo <= n <= hi:
                 warns.append(f"line {ln['_no']}: {n} syllables, slot fits {lo}-{hi}")
             want = [wants_long(e, hch) for e in evs]
-            tim = timings(want, t["slots"], sub, cpb)
+            kk = k % len(tl)
+            nxt = (tl[kk + 1]["start"]["bar"] * cpb + tl[kk + 1]["start"]["pos"]) if kk + 1 < len(tl)                 else sec["bars"] * cpb
+            gap = nxt - (t["end"]["bar"] * cpb + t["end"]["pos"])
+            tim = timings(want, t["slots"], sub, cpb, cell_s, max(0, min(MAX_REST_SLOTS, gap)))
+            stuck = [evs[i]["t"] for i, w in enumerate(want) if w and tim[i][1] * cell_s < MIN_LONG_S]
+            if stuck:
+                warns.append(f"line {ln['_no']}: {len(stuck)} long syllable(s) still on short slots "
+                             f"({' '.join(stuck)}): no room to merge")
             rnd = random.Random(f"{seed}-{sec['group']}-{k % len(tl)}")
             last_line = k == len(blk["score"]) - 1
             degs = line_degrees(n, t["contour"], t["range_st"], sec["energy"], sec["label"], rnd)

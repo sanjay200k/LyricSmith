@@ -70,8 +70,8 @@ def main():
         score, frep = tf.fit(tpl, a.lyrics, a.seed, a.scale, a.layout, a.auto == "on", a.heavy_coda_hold,
                              bpm=a.bpm)                  # --bpm given = override the template tempo
         a.bpm = frep["bpm"]
-        if frep["beats_per_bar"] != 4 and a.backing:
-            warn(f"template is {frep['time_signature']}; --backing plays 4/4 bars")
+        if frep["time_signature"] != "4/4" and a.backing:
+            warn(f"template is {frep['time_signature']}; --backing plays straight 4/4 bars")
         fit_text = tf.report_text(frep, a.template, a.lyrics)
         print(fit_text)
         report = []

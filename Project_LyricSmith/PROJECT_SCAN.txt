@@ -236,6 +236,24 @@ date        commit   item                                                     fi
                        Fit + render tests\data\tamil_template.txt (2 sections,
                        expression on): 23 syllables, render 2.7 s, eval_voice pitch
                        err median 4.2 c, voiced 100 % (voice-only render).
+2026-12-07  (this)      TEMPLATE ENGINE v0 fixes:                                     lyricsmith\template_engine\
+                     - voice gate: bar_voicing() = crepe periodicity > 0.6 AND      analyze.py fit.py schema.py
+                       vocal stem within 30 dB of loud level; bar voiced when its   lyricsmith\main.py
+                       share >= 0.5 x median and stem >= p90 - 12 dB; 3-bar median. tests\test_template.py (18)
+                       Unvoiced bars in sung sections = full-bar rest, onsets       docs\template_schema.md
+                       dropped; rhythm[].voiced; analysis.voiced_bars. Pitch now    NEW docs\sections_override.
+                       runs before sections. fa_fa_fa: bars 0, 39, 89-94 rest ->       example.json
+                       12 sections, new 6-bar outro.
+                     - 12/8: schema TIME_SIGS adds "12/8" (needs 4 beats + subdiv 3);
+                       analyze reports 12/8 for 4 beats on a triplet grid (fa_fa_fa).
+                     - fit: long syllable on a slot < 0.25 s costs 3.0 (was 1.0) ->
+                       merges the next slot; up to 2 cells of the following rest
+                       may be borrowed (0.6 each) for the pushed kuril; warning
+                       "N long syllable(s) still on short slots" when no room.
+                     - analyze --sections-override FILE (labels + start bars/times
+                       by ear, optional groups).
+                     - main: --backing warning for any non-4/4 template.
+                       check_golden SAME; tests 18/30/16/18.
 
 
 ======================================================================
@@ -273,8 +291,9 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   tests\test_tamil.py        16 tests: Tamil splits/tags, hold rules, schema, MIDI/LRC, WORLD borders
   tests\test_expression.py   18 tests: expression limits per rule, determinism, --expression off = old
   tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
-  tests\test_template.py     12 tests: schema valid/invalid/forbidden keys, fit on a tiny SYNTHETIC
-                             template (no real song), warnings, repeat reuse, DP, CLI --template
+  tests\test_template.py     18 tests: schema valid/invalid/forbidden keys, fit on a tiny SYNTHETIC
+                             template (no real song), warnings, repeat reuse, DP, CLI --template,
+                             nedil >= 0.25 s merge, 12/8 schema, override loader, bar voicing
   text_frontend\tamil.py     shim: re-exports lyricsmith\tamil_prosody.py (the Tamil front-end v0)
   text_frontend\__init__.py  package marker
 
@@ -291,16 +310,18 @@ MODULE MAP (refactor day 1; name:line in the new file; old modules re-export the
     consts: STANZA_GAP
     is_closed:13 line_gap:25 line_info:30 split_stanzas:40
   lyricsmith\template_engine\  (package, template engine v0, 2026-12-07; replaces the stub)
-    schema.py (103 lines)  consts: SCHEMA_NAME SCHEMA_VERSION LABELS SUNG SHAPES SLOT_TYPES FORBIDDEN
-      _walk_keys:17 validate:27
-    analyze.py (629 lines)  consts: ROOT STEMS SR HOP NOTES
+    schema.py (106 lines)  consts: SCHEMA_NAME SCHEMA_VERSION LABELS SUNG SHAPES SLOT_TYPES TIME_SIGS
+      FORBIDDEN    _walk_keys:18 validate:28
+    analyze.py (725 lines)  consts: ROOT STEMS SR HOP NOTES CONF_ON LEVEL_DB BAR_REL BAR_DB
       note:33 sha16:38 load:46 split_vocals:57 beats_and_bars:105 pick_subdiv:146
       bar_features:169 ssm:190 novelty:195 segment:204 seg_similarity:235 group_segments:248
       label_segments:277 vocal_events:309 cell_grid:324 notes_on_grid:335 split_lines:364
-      pitch_track:388 contour:410 analyze:436 mmss:570 make_report:574 main:613
-    fit.py (370 lines)  consts: ROOT TAG ALIAS TOL MAX_GROUP SHAPE_F
-      read_blocks:41 block_score:70 wants_long:86 align:96 uniform:133 timings:141
-      chord_tones:169 line_degrees:173 snap:191 fit:199 report_text:327 load_template:336 main:343
+      pitch_track:388 bar_voicing:418 parse_time:436 load_override:444 contour:480
+      analyze:506 mmss:658 make_report:662 main:705
+    fit.py (398 lines)  consts: ROOT TAG ALIAS TOL MAX_GROUP MIN_LONG_S MAX_REST_SLOTS SHAPE_F
+      read_blocks:44 block_score:73 wants_long:89 rest_slots:99 align:106 uniform:152
+      timings:160 chord_tones:190 line_degrees:194 snap:212 fit:220 report_text:355
+      load_template:364 main:371
     imports: fit -> delivery (build_score), lyricsmith.tamil_prosody/lyrics_parser/melody_generator;
       analyze -> numpy scipy soundfile + (inside functions) librosa torch demucs torchcrepe.
   lyricsmith\melody_generator.py  (87 lines; from make_song + delivery)
@@ -492,6 +513,8 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --no-demucs       analyse the full mix (onsets/pitch worse)
   --pitch           crepe (default) | pyin
   --subdiv          auto (default) | 2 | 3 | 4  (grid cells per beat)
+  --sections-override FILE  json section map by ear (labels, start bar or m:ss, optional group);
+                    see docs\template_schema.md + docs\sections_override.example.json
   writes: template.json + report.txt; stems in cache\stems\<sha16>\{vocals,no_vocals}.wav
 
 --- python -m lyricsmith.template_engine.fit  (.venv311 or .venv: numpy only)
@@ -512,7 +535,7 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
 --- tests\test_expression.py   .venv311\Scripts\python.exe tests\test_expression.py
   no flags. 18 tests ("N/18 passed"). Render tests SKIP if tamil_one is not in cache\.
 --- tests\test_template.py   .venv311\Scripts\python.exe tests\test_template.py
-  no flags. 12 tests ("N/12 passed"). No audio, no network, no real song.
+  no flags. 18 tests ("N/18 passed"). No audio, no network, no real song.
 --- tests\test_tamil.py   .venv311\Scripts\python.exe tests\test_tamil.py
   no flags. 16 tests ("N/16 passed"). test_world_borders_match_aksharas SKIPs until
   tests\data\tamil_one.txt was rendered once with ta-IN-PallaviNeural (cache\).
@@ -1212,9 +1235,9 @@ OPEN PROBLEMS NOW
  O14 Old git history still has wav/zip (P3).
  O15 .env.example contents not verified in this scan (read blocked) - UNKNOWN.
  O16 Template engine v0 heuristics (check by ear): section labels (pallavi = most repeated
-     group, singletons <= 8 bars = bridge), downbeat phase, 4/4 vs 6/8 (triplet grid is
-     reported as 6/8), legato/melisma = one slot, voiced-bar gate (Demucs bleed). Fit keeps
-     the template rhythm: when syllables = slots, a nedil can land on a short slot.
+     group, singletons <= 8 bars = bridge; fix with --sections-override), downbeat phase,
+     4/4 vs 12/8 vs 6/8, legato/melisma = one slot, voiced-bar thresholds (tuned on one song).
+     A nedil stays on a short slot only when the line has no room to merge (warning).
      templates\*.template.json is NOT committed yet (abstract, no notes/lyrics; owner decides).
      htdemucs weights licence not verified (see requirements-template.txt).
 
