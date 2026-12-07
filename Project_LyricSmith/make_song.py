@@ -19,12 +19,9 @@ from text_frontend import tamil
 from lyricsmith.lyrics_parser import (FUNC, LABEL, ROLE, read_lyrics, require_notes,  # noqa: F401
                                       end_punct, parse, ONSETS, _onset_ok, syllables, build_line)
 from lyricsmith.song_structure import STANZA_GAP, is_closed, line_gap, line_info  # noqa: F401
+from lyricsmith.melody_generator import TONIC, SCALES, midi_hz  # noqa: F401  (moved, day 1)
 
 SR = 22050                                           # preview / sing_voice rate (sing_world: 44.1k)
-TONIC = 62                                           # D4
-SCALES = {"minor": [0, 2, 3, 5, 7, 8, 10],
-          "major": [0, 2, 4, 5, 7, 9, 11],
-          "pentatonic": [0, 2, 4, 7, 9]}
 ALL_TRICKS = ["dynamics", "rubato", "backphrase", "emphasis", "cadence", "scoop",
               "fall", "vibrato", "swell", "portamento", "melisma", "breath",
               "staccato", "drift", "fermata"]
@@ -38,10 +35,6 @@ def utf8_console():
             s.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
-
-
-def midi_hz(m):
-    return 440 * 2 ** ((m - 69) / 12)
 
 
 # ---------- 2. annotate: singer tricks ----------
