@@ -18,6 +18,7 @@ import numpy as np
 from text_frontend import tamil
 from lyricsmith.lyrics_parser import (FUNC, LABEL, ROLE, read_lyrics, require_notes,  # noqa: F401
                                       end_punct, parse, ONSETS, _onset_ok, syllables, build_line)
+from lyricsmith.song_structure import STANZA_GAP, is_closed, line_gap, line_info  # noqa: F401
 
 SR = 22050                                           # preview / sing_voice rate (sing_world: 44.1k)
 TONIC = 62                                           # D4
@@ -27,7 +28,6 @@ SCALES = {"minor": [0, 2, 3, 5, 7, 8, 10],
 ALL_TRICKS = ["dynamics", "rubato", "backphrase", "emphasis", "cadence", "scoop",
               "fall", "vibrato", "swell", "portamento", "melisma", "breath",
               "staccato", "drift", "fermata"]
-STANZA_GAP = 1.0                                     # extra beats of rest between stanzas
 
 
 # ---------- 0. shared helpers ----------
@@ -38,33 +38,6 @@ def utf8_console():
             s.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
-
-
-def is_closed(punct, k, final=False):
-    """Shared line-ending rule. Closed = sounds finished: melody goes home, longer rest.
-    k = line index inside its stanza (lines without punctuation alternate open/closed)."""
-    if final:
-        return True
-    if "..." in punct or "…" in punct:
-        return False
-    if punct[:1] in (".", "!", "?"):
-        return True
-    return punct == "" and k % 2 == 1
-
-
-def line_gap(closed, stanza_end, beat):
-    """Rest after a line, in seconds."""
-    return ((0.9 if closed else 0.5) + (STANZA_GAP if stanza_end else 0.0)) * beat
-
-
-def line_info(lines, i):
-    """-> (role, text, stanza, k_in_stanza, last_in_stanza). Accepts old (role, text) pairs."""
-    it = lines[i]
-    if len(it) >= 4:
-        role, raw, st, k = it[:4]
-        nxt = lines[i + 1] if i + 1 < len(lines) else None
-        return role, raw, st, k, nxt is None or len(nxt) < 4 or nxt[2] != st
-    return it[0], it[1], 0, i, i == len(lines) - 1
 
 
 def midi_hz(m):

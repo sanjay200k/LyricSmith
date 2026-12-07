@@ -21,6 +21,7 @@ Blank line in lyrics = new stanza.
 import re, json, argparse, os, sys
 import make_song as ms
 import delivery as dv
+from lyricsmith.song_structure import split_stanzas  # noqa: F401  (moved, day 1)
 
 SPEEDS = ("slow", "normal", "fast")   # one speed per song, from the template
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -171,25 +172,6 @@ def parse_pat(p):
 
 TEMPLATES, MOODS, SOURCE = load_templates()
 BY_ID = {t["id"]: t for t in TEMPLATES}
-
-
-def split_stanzas(text):
-    st, cur = [], []
-    for raw in text.splitlines():
-        s = raw.strip()
-        if not s:
-            if cur:
-                st.append(cur); cur = []
-            continue
-        m = ms.LABEL.match(s)
-        if m:
-            s = m.group(3).strip()
-            if not s:
-                continue
-        cur.append(s)
-    if cur:
-        st.append(cur)
-    return st
 
 
 def tokens(line):
