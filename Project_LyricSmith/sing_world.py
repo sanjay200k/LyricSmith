@@ -10,6 +10,7 @@ Needs Python 3.11 venv (pyworld has no 3.14 wheel):
    .venv311\\Scripts\\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w1b --backing
 Flags: --voice en-US-GuyNeural (--voice list / list:en-US = show voices)
        --octave -1 (male range)  --formant 0.0 (-0.15..0.15)  --wiggle 0.2 (0 = off)
+       --expression on|off (default on, settings in expression.json)  --gamaka  --expr-config PATH
        --split-test "moonlight little"  (print syllable splits, no song)
        --scale --seed --auto --beat  (same as sing_voice.py)
 Output: sing_world{tag}.wav (24-bit stereo 44.1 kHz), score{tag}.json, delivery{tag}.txt
@@ -23,6 +24,7 @@ import make_song as ms
 import delivery as dv
 import export as ex
 from text_frontend import tamil
+import expression as xp
 
 SR = 44100
 FP = 5.0                       # WORLD frame period, ms
@@ -448,8 +450,11 @@ def add_vibrato(base, syls, offs, cores, rng):
         base[c0:c1] += ramp * grow * tail * vc / 100 * np.sin(2 * np.pi * rate * tt)
 
 
-def pitch_curve(syls, offs, cores, N, octave, rng):
-    """Per-frame MIDI for a line. Notes sit on vowel cores; pitch moves on consonants."""
+def pitch_curve(syls, offs, cores, N, octave, rng, expr=None):
+    """Per-frame MIDI for a line. Notes sit on vowel cores; pitch moves on consonants.
+    expr = expression.Expr (--expression on) -> pitch_curve_expr; None = the old curve."""
+    if expr is not None:
+        return pitch_curve_expr(syls, offs, cores, N, octave, expr)
     base = np.full(N, np.nan)
     for e, (c0, c1) in zip(syls, cores):
         base[c0:c1] = note_midi(e, c1 - c0, octave)
@@ -463,6 +468,28 @@ def pitch_curve(syls, offs, cores, N, octave, rng):
     drift = smooth(rng.standard_normal(N + 80), 60)[:N]   # slow +-3 cent drift
     drift = np.clip(drift / (drift.std() + 1e-9) * 1.5, -3, 3) / 100
     return base + drift
+
+
+def pitch_curve_expr(syls, offs, cores, N, octave, X):
+    """--expression on: note + scoop/release/gamaka, bridges (glide only inside a word),
+    then drift + jitter + late vibrato. Replaces the old vibrato and +-3 cent drift."""
+    parts = xp.pitch_parts(syls, offs, cores, N, X.cfg, X.rng, X.gamaka, X.stats)
+    shape = (parts["scoop"] + parts["release"] + parts["gamaka"]) / 100
+    base = np.full(N, np.nan)
+    for e, (c0, c1) in zip(syls, cores):
+        base[c0:c1] = note_midi(e, c1 - c0, octave) + shape[c0:c1]
+    idx = np.where(~np.isnan(base))[0]               # consonants/rests hold the previous note
+    base = base[idx][np.clip(np.searchsorted(idx, np.arange(N), side="right") - 1, 0, None)]
+    for i in range(len(cores) - 1):
+        if syls[i + 1].get("wid") == syls[i].get("wid") and X.cfg["glide"]["on"]:
+            a, b = xp.glide_span(cores[i], cores[i + 1], X.cfg, X.rng)
+            X.stats["glides"] += 1
+        else:
+            a, b = xp.word_start_span(cores[i], cores[i + 1])
+        if 1 <= a < b < N:
+            bridge(base, a, b)
+    base = smooth(base, 3)
+    return base + (parts["drift"] + parts["jitter"] + parts["vibrato"]) / 100
 
 
 # ---------- 7. formant warp + note "life" ----------
@@ -512,9 +539,14 @@ def line_words(line):
     return out
 
 
-def plan_line(line, voice, octave, rng):
-    """Everything WORLD needs for one line, plus per-syllable frame info."""
+def plan_line(line, voice, octave, rng, expr=None):
+    """Everything WORLD needs for one line, plus per-syllable frame info.
+    expr (--expression on): note starts humanized, phrase dynamics + release fade on the gain."""
     words = line_words(line)
+    if expr is not None:                              # 9. humanize timing (render only, score unchanged)
+        flat = xp.humanize([e for _, sy in words for e in sy], expr.cfg, expr.rng, expr.stats)
+        it = iter(flat)
+        words = [(w, [next(it) for _ in sy]) for w, sy in words]
     text = " ".join(w for w, _ in words)
     x, marks = tts_line(text, voice)
     f0s, sp, ap = analyse(x, _key(text, voice))
@@ -524,7 +556,7 @@ def plan_line(line, voice, octave, rng):
     t0 = syls[0]["start_s"]
     N = int(np.ceil((max(e["start_s"] + e["dur_s"] for e in syls) - t0) * FPS)) + 4
     P = dict(src=np.full(N, -1.0), gain=np.zeros(N), air=np.zeros(N), core=np.zeros(N, bool),
-             offs=[], cores=[], info=[], syls=syls, t0=t0, N=N, f0s=f0s, sp=sp, ap=ap)
+             offs=[], cores=[], info=[], syls=syls, t0=t0, N=N, f0s=f0s, sp=sp, ap=ap, expr=expr)
     for (w, sy), (ws, we) in zip(words, spans):
         a = int(ws * FPS)
         b = min(len(f0s), max(int(np.ceil(we * FPS)), a + 3 * len(sy)))
@@ -544,6 +576,10 @@ def plan_line(line, voice, octave, rng):
             s0, v0, v1, s1 = seg
             P["info"].append(dict(word=w, t=e["t"], src=(v0 - s0, v1 - v0, s1 - v1),
                                   out=(o_on, o_v, o_co), ms=((s0 - a) * FP, (s1 - a) * FP)))
+    if expr is not None:                              # 8. phrase dynamics + 6. release fade
+        g = xp.gain_db_parts(syls, P["offs"], N, expr.cfg)
+        P["gain"] *= 10 ** ((g["dynamics"] + g["fade"]) / 20)
+        expr.stats["phrases"] += len(xp.phrases(syls, expr.cfg["phrase_gap_s"]))
     return P
 
 
@@ -565,7 +601,7 @@ def synth_line(P, octave, formant, rng):
     v_out = live & (v_src | P["core"])
     v_out = np.convolve(v_out, np.ones(3), "same") >= 2   # fill 1-frame holes
     v_out &= live
-    midi = pitch_curve(syls, P["offs"], P["cores"], N, octave, rng)
+    midi = pitch_curve(syls, P["offs"], P["cores"], N, octave, rng, P.get("expr"))
     f0 = np.where(v_out, ms.midi_hz(midi), 0.0)
     y = pw.synthesize(np.ascontiguousarray(f0), np.ascontiguousarray(f_sp),
                       np.ascontiguousarray(f_ap), SR, FP)
@@ -574,9 +610,9 @@ def synth_line(P, octave, formant, rng):
     return y * gs, P["t0"], breath
 
 
-def render_line(line, voice, octave, formant, rng):
+def render_line(line, voice, octave, formant, rng, expr=None):
     """-> (audio, start_s, breath) for one line, ONE WORLD synthesis."""
-    return synth_line(plan_line(line, voice, octave, rng), octave, formant, rng)
+    return synth_line(plan_line(line, voice, octave, rng, expr), octave, formant, rng)
 
 
 def breath_noise(rng, dur):
@@ -594,28 +630,44 @@ def breath_noise(rng, dur):
     return y / (np.abs(y).max() + 1e-9)
 
 
-def add_breaths(out, marks, rng):
-    """Breath before lines after a gap >= 0.3 s (150-300 ms long, BREATH_DB below voice peak)."""
+def add_breaths(out, marks, rng, clip=None):
+    """Breath before lines after a gap >= 0.3 s (150-300 ms long, BREATH_DB below voice peak).
+    clip(rng, dur) -> breath; None = breath_noise (expression on + breath.sample set -> the sample)."""
     peak = np.abs(out).max() + 1e-9
     for t0, gap, whisper in marks:
         dur = float(np.clip(gap - 0.06, 0.15, 0.30)) if gap >= 0.3 else 0.2
         lvl = 10 ** ((-22.0 if whisper else BREATH_DB) / 20) * peak
-        b = breath_noise(rng, dur) * lvl
+        b = (clip or breath_noise)(rng, dur) * lvl
         s = max(0, int((t0 - 0.03) * SR) - len(b))
         out[s:s + len(b)] += b[:len(out) - s]
 
 
-def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1):
-    """Score -> dry mono voice at 44.1 kHz."""
+def add_phrase_breaths(out, marks, expr):
+    """7. Soft breath before each phrase INSIDE a line that follows a pause ('|' or '...').
+    Length: gap - 40 ms, at most breath.max_len_s; level breath.level_db below the voice peak."""
+    peak = np.abs(out).max() + 1e-9
+    bc = expr.cfg["breath"]
+    for t0, gap in marks:
+        dur = float(min(bc["max_len_s"], max(0.06, gap - 0.04)))
+        b = xp.breath_clip(expr.rng, dur, expr.cfg, breath_noise, SR) * 10 ** (bc["level_db"] / 20) * peak
+        s = max(0, int((t0 - 0.02) * SR) - len(b))
+        out[s:s + len(b)] += b[:len(out) - s]
+        expr.stats["breaths"] += 1
+
+
+def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None):
+    """Score -> dry mono voice at 44.1 kHz. expr = expression.Expr (None = no expression rules)."""
     rng = np.random.default_rng(seed)
     lines = [l for l in score if l["syllables"]]
     if not lines:
         raise ValueError("score has no syllables to sing (empty lyrics?)")
     end = max(e["start_s"] + e["dur_s"] for l in lines for e in l["syllables"])
     out = np.zeros(int((end + 2.5) * SR))
-    breaths, prev_end = [], None
+    breaths, prev_end, inner = [], None, []
     for li, line in enumerate(lines):
-        y, t0, br = render_line(line, voice, octave, formant, rng)
+        y, t0, br = render_line(line, voice, octave, formant, rng, expr)
+        if expr is not None:
+            inner += xp.breath_marks(line["syllables"], expr.cfg)
         a = int(t0 * SR)
         out[a:a + len(y)] += y[:len(out) - a]
         gap = t0 - prev_end if prev_end is not None else 0.0
@@ -623,7 +675,15 @@ def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1):
             breaths.append((t0, gap, br))
         prev_end = max(e["start_s"] + e["dur_s"] for e in line["syllables"])
         print(f"  line {li + 1}/{len(lines)} done")
-    add_breaths(out, breaths, rng)
+    if expr is None:
+        add_breaths(out, breaths, rng)
+    else:
+        clip = None
+        if expr.cfg["breath"].get("sample") and os.path.exists(expr.cfg["breath"]["sample"]):
+            clip = lambda r, d: xp.breath_clip(r, d, expr.cfg, breath_noise, SR)
+        add_breaths(out, breaths, rng, clip)
+        expr.stats["breaths"] += len(breaths)
+        add_phrase_breaths(out, inner, expr)
     return out / (np.abs(out).max() + 1e-9) * 0.9
 
 
@@ -888,6 +948,12 @@ if __name__ == "__main__":
     ap_.add_argument("--octave", type=int, default=-1, help="shift score octaves (-1 = male range)")
     ap_.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
     ap_.add_argument("--split-test", help="words to split and print, e.g. \"moonlight little\"")
+    ap_.add_argument("--expression", default="on", choices=["on", "off"],
+                     help="phase A expression rules: scoop, drift, jitter, late vibrato, glide, release, "
+                          "breaths, phrase dynamics, humanized timing (off = old output)")
+    ap_.add_argument("--gamaka", action="store_true",
+                     help="gamaka v0: held nedil notes get one step up-and-back mid-note (needs --expression on)")
+    ap_.add_argument("--expr-config", default=xp.CONFIG, help="expression settings (default expression.json)")
     dv.add_tamil_flags(ap_)
     a = ap_.parse_args()
     ms.utf8_console()
@@ -912,8 +978,19 @@ if __name__ == "__main__":
             f.write(f"LINE {r['line']}\nINPUT : {r['input']}\nOUTPUT: {r['output']}\n")
             f.write("\n".join(f"  - {x}" for x in r["why"]) + "\n\n")
     check_range(score, a.octave)
-    print(f"singing {len(score)} lines with {a.voice} (WORLD), wait...")
-    dry = render_world(score, a.voice, a.octave, a.formant, a.seed)
+    expr = None
+    if a.expression == "on":
+        cfg, notes = xp.load_config(a.expr_config)
+        for n_ in notes:
+            warn("expression: " + n_)
+        expr = xp.Expr(cfg, a.seed, a.gamaka)
+    elif a.gamaka:
+        warn("--gamaka ignored: needs --expression on")
+    print(f"singing {len(score)} lines with {a.voice} (WORLD, expression {a.expression}"
+          f"{' + gamaka' if expr and a.gamaka else ''}), wait...")
+    dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr)
+    if expr is not None:
+        print("expression:", expr.summary())
     st = vocal_chain(dry)
     back = None
     if a.backing:

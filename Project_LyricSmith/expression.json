@@ -1,0 +1,16 @@
+{
+  "_help": "Phase A expression rules for sing_world.py (--expression on). Cents = 1/100 semitone. Values outside the safe limits in expression.py LIMITS are clamped. Set \"on\": false to switch one rule off. breath.sample = path to a .wav breath (relative to this file), null = filtered noise.",
+  "scoop":    {"on": true, "cents_min": 30, "cents_max": 80, "ms_min": 60, "ms_max": 120},
+  "drift":    {"on": true, "min_note_ms": 300, "cents_min": 5, "cents_max": 15},
+  "jitter":   {"on": true, "cents_min": 2, "cents_max": 5, "lowpass_hz": 25},
+  "vibrato":  {"on": true, "min_note_ms": 400, "start_frac": 0.4, "rate_min": 5.0, "rate_max": 6.0,
+               "depth_cents": 30, "ramp_frac": 0.35},
+  "glide":    {"on": true, "ms_min": 40, "ms_max": 80},
+  "release":  {"on": true, "fall_cents_min": 20, "fall_cents_max": 40, "fall_ms": 150,
+               "fade_ms": 100, "fade_db": -12},
+  "breath":   {"on": true, "min_gap_s": 0.12, "max_len_s": 0.25, "level_db": -28, "sample": null},
+  "dynamics": {"on": true, "start_db": -3, "peak_db": 2, "end_db": -1.5},
+  "humanize": {"on": true, "ms_min": 10, "ms_max": 25},
+  "gamaka":   {"step_st": 2, "width_frac": 0.3},
+  "phrase_gap_s": 0.1
+}
