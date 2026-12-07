@@ -48,3 +48,4 @@ reference_song/
 voices/
 *.wav
 *.mp3
+!golden/score.json
