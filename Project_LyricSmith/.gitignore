@@ -49,3 +49,8 @@ voices/
 *.wav
 *.mp3
 !golden/score.json
+
+# reference songs + stems (private, never commit)
+refs/
+cache/stems/
+templates/*.report.txt
