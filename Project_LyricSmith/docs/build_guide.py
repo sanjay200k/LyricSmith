@@ -5,7 +5,8 @@ Run from anywhere:
 
 Needs (docs only, see docs/requirements-docs.txt): reportlab, uharfbuzz (Tamil shaping),
 matplotlib (flowcharts). pymupdf is optional (prints the page count).
-Steps: 1) draw 3 flowcharts with matplotlib -> docs/img/*.png
+Steps: 1) draw 5 flowcharts with matplotlib -> docs/img/*.png
+          (pipeline, template, onset, tamil, audio)
        2) read the Markdown subset used by the guide (headings, paragraphs, - and 1. lists,
           pipe tables, ``` code, `code`, **bold**, images)
        3) ReportLab: cover (title, date, git short hash), table of contents with page
@@ -69,24 +70,50 @@ def draw_flow(boxes, path, cols, title):
 def draw_all():
     os.makedirs(IMG, exist_ok=True)
     draw_flow([
-        ("lyrics .txt", "input + markup"),
-        ("parse", "make_song.parse"),
-        ("markup + auto rules", "delivery.parse_line\nauto_decide"),
-        ("syllables", "make_song.syllables\n(EN rules / Tamil)"),
-        ("Tamil tags + holds", "tamil.tag\nhold_index"),
-        ("melody + timing", "delivery.build_score\nsqueeze_notes"),
-        ("score.json", "schema 2"),
-        ("edge-tts line", "sing_world.tts_line\n+ word times"),
+        ("lyrics .txt", "input + markup\n[pallavi]/[charanam]"),
+        ("parser", "lyrics_parser\nparse, parse_line"),
+        ("Tamil prosody", "tamil_prosody\naksharas, tags, holds"),
+        ("melody: template fit\nOR rule melody", "template_engine.fit\n| delivery.build_score"),
+        ("score.json", "schema 2\nmain.py"),
+        ("edge-tts line", "vocal_renderer\ntts_line + word times"),
         ("WORLD analysis", "analyse\n(f0, sp, ap)"),
-        ("vowel-core stretch", "split_syllables\nmap_syllable"),
-        ("new pitch + synth", "pitch_curve\nsynth_line"),
-        ("vocal chain", "vocal_chain"),
-        ("+ backing (opt.)", "make_song\nbacking_audio"),
+        ("onset protect", "onset_consonant\nconsonant_leads (<=120 ms)"),
+        ("vowel stretch", "map_syllable(_fix)\nvowel core only"),
+        ("expression", "pitch_curve_expr\nexpression.py"),
+        ("WORLD synth", "synth_line\nsmooth_cuts 10 ms"),
+        ("vocal chain", "audio_mixer\nvocal_chain"),
+        ("+ backing (opt.)", "audio_mixer\nbacking_audio"),
         ("master", "master, limit\n-14 LUFS, -1 dBTP"),
-        ("wav / mp3 / midi / lrc", "write_wav24, write_mp3\nexport.py"),
-    ], os.path.join(IMG, "pipeline.png"), 4, "LyricSmith pipeline (sing_world path)")
+        ("exports", "wav24, mp3\nexport: .mid .lrc"),
+    ], os.path.join(IMG, "pipeline.png"), 4, "LyricSmith pipeline (sing_world / lyricsmith.main)")
     draw_flow([
-        ("Tamil line", "make_song.parse"),
+        ("reference WAV", "refs/ (private,\ngit-ignored)"),
+        ("vocal split", "Demucs htdemucs (CPU)\ncache/stems/"),
+        ("beat grid", "librosa beats\n4 vs 3, downbeat"),
+        ("cell grid", "pick_subdiv 2/3/4\n4 x 3 = 12/8"),
+        ("pitch + voice gate", "torchcrepe tiny\nbar_voicing"),
+        ("sections", "self-similarity, novelty\nor --sections-override"),
+        ("repeat groups", "sim_matrix, avg-linkage\n--repeat-threshold"),
+        ("syllable slots", "onsets -> cells\nS / L / rest, stress"),
+        ("canonical pattern", "one pattern per group\nmedian + majority"),
+        ("contour shapes", "up down flat hold\narch dip + range"),
+        ("template.json", "schema v1, validate\nno notes, no lyrics"),
+        ("fit", "blocks -> sections\nDP syllables -> slots"),
+        ("new melody", "line_degrees + seed\nsqueeze_notes"),
+        ("score.json", "-> sing_world\n--template"),
+    ], os.path.join(IMG, "template.png"), 4, "Template engine v0 (analyze -> template.json -> fit)")
+    draw_flow([
+        ("syllable from TTS", "split_syllables\nonset | core | coda"),
+        ("find consonant", "onset_consonant\n30-120 ms, murmur 7 dB"),
+        ("copy 1:1", "map_syllable_fix\nno time scaling"),
+        ("lead before beat", "consonant_leads\nrest first, <= 1/2 prev"),
+        ("vowel on the beat", "map_syllable\nonly vowel stretches"),
+        ("glide into note", "cons_glide\nvoiced consonants"),
+        ("scoop at vowel", "expression cores\nstart at vowel onset"),
+        ("crossfade cuts", "smooth_cuts\n2 x 5 ms = 10 ms"),
+    ], os.path.join(IMG, "onset.png"), 4, "Onset fix (--onset-fix on, default)")
+    draw_flow([
+        ("Tamil line", "lyrics_parser.parse"),
         ("normalize", "NFC, no ZWJ/ZWNJ"),
         ("letter units", "_units: V / C / X"),
         ("split aksharas", "split_aksharas\nmei -> coda"),
@@ -94,11 +121,11 @@ def draw_all():
         ("holdable?", "nedil, or kuril+sonorant\n(heavy_coda_hold)"),
         ("hold_index", "where the drag goes\n(same word)"),
         ("build_score", "speed level, hold,\nschema 2 keys"),
-        ("sing_world", "held coda <= 15 %\n(TAMIL_HOLD_CODA)"),
+        ("vocal_renderer", "held coda <= 15 %\n(TAMIL_HOLD_CODA)"),
         ("export", "MIDI lyric = rom\nLRC = Tamil script"),
-    ], os.path.join(IMG, "tamil.png"), 4, "Tamil front-end (text_frontend/tamil.py)")
+    ], os.path.join(IMG, "tamil.png"), 4, "Tamil front-end (lyricsmith/tamil_prosody.py)")
     draw_flow([
-        ("dry voice", "render_world\npeak 0.9"),
+        ("dry voice", "vocal_renderer\nrender_world, peak 0.9"),
         ("high-pass", "80 Hz"),
         ("peaking EQ", "+2 dB @ 3 kHz"),
         ("de-esser", "6-8 kHz, -30 dB\nmax cut 6 dB"),
@@ -110,7 +137,7 @@ def draw_all():
         ("true-peak limiter", "-1.0 dBTP\n4x oversampled"),
         ("re-check", "loudness top-up\nwithin 0.1 LU"),
         ("files", "24-bit wav 44.1 kHz\nmp3 320k, mid, lrc"),
-    ], os.path.join(IMG, "audio.png"), 4, "Vocal chain, mix and master (sing_world.py)")
+    ], os.path.join(IMG, "audio.png"), 4, "Vocal chain, mix and master (lyricsmith/audio_mixer.py)")
 
 
 # ---------------------------------------------------------------- 2. fonts + styles
@@ -418,8 +445,9 @@ def build():
              Paragraph(f"Version: git <font face='Mono'>{h}</font> (branch {branch})", S["coversub"]),
              Spacer(1, 14),
              Paragraph("Lyrics in, sung vocal out: Tamil + English singing from text with rules, "
-                       "edge-tts and the WORLD vocoder. Every file, function, data format, "
-                       "command, test, number and open item.", S["body"]),
+                       "edge-tts and the WORLD vocoder, plus expression rules, the onset fix and "
+                       "the template engine (song skeleton only, never notes or lyrics). Every file, "
+                       "function, data format, command, test, number and open item.", S["body"]),
              Spacer(1, 8),
              Paragraph("Rebuild: <font face='Mono'>.venv311\\Scripts\\python.exe docs\\build_guide.py</font>",
                        S["body"]),
