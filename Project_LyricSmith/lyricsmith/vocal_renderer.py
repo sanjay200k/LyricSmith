@@ -26,6 +26,11 @@ CONS_CAP = 1.3                 # consonants never stretch more than this
 CORE_DROP_DB = 7.0             # vowel core = frames within 7 dB of the syllable's vowel peak
 BREATH_DB = -28.0              # breath level below the voice peak
 F0_LO, F0_HI = 75.0, 400.0     # comfortable sung range for the TTS voices (Hz)
+# --onset-fix (default on in the CLI; render_world(onset_fix=False) = old path, byte-identical)
+CONS_MAX = 24                  # onset consonant: at most 120 ms is protected / led
+CONS_MIN = 6                   # ... and at least 30 ms when the syllable does not start on a vowel
+MURMUR_DB = 7.0                # voiced frames this far below the vowel peak = nasal/liquid murmur
+XF = 2                         # crossfade frames on each side of a cut (2 x 5 ms = 10 ms)
 
 
 # ---------- 1. TTS (whole line, word times, cached) ----------
@@ -366,6 +371,87 @@ def map_syllable(seg, T, rng=None, coda_frac=None):
     return np.concatenate(parts)[:T], (o_on, o_v, o_co)
 
 
+def onset_consonant(seg, F, text=None):
+    """End frame k of the ONSET consonant of syllable seg = (s0, v0, v1, s1): frames from s0
+    that are not vowel-like (unvoiced / noisy) or are voiced murmur (m n l r y v zh: vowel
+    strength > MURMUR_DB below the vowel peak). k = s0 when the syllable starts on a vowel.
+    At least CONS_MIN frames (if any consonant), at most CONS_MAX, never past the core v0.
+    text (romanized syllable, optional): starts with a vowel -> no consonant (k = s0)."""
+    s0, v0, v1, _ = seg
+    if v0 <= s0 or (text and text[0].lower() in "aeiou"):
+        return s0
+    vow, vs = F["vow"], F["vs"]
+    ref = float(np.max(vs[v0:max(v1, v0 + 1)]))
+    is_cons = lambda i: (not vow[i]) or vs[i] < ref - MURMUR_DB
+    if not is_cons(s0):
+        return s0
+    k = s0
+    while k < v0 and k - s0 < CONS_MAX and is_cons(k):
+        k += 1
+    return int(min(max(k, s0 + CONS_MIN), s0 + CONS_MAX, v0))
+
+
+def map_syllable_fix(seg, k, T, rng=None, coda_frac=None):
+    """--onset-fix: consonant frames s0..k-1 copied 1:1 (no time scaling, no interpolation),
+    then map_syllable on the rest (k, v0, v1, s1) in T frames (only the vowel core stretches).
+    -> (consonant source frames, vowel-part source frames, (out onset, out core, out coda))."""
+    s0, v0, v1, s1 = seg
+    m, parts = map_syllable((k, v0, v1, s1), T, rng, coda_frac)
+    return np.arange(s0, k, dtype=float), m, parts
+
+
+def consonant_leads(n_cons, offs, Ts, first_room):
+    """Frames each onset consonant is placed BEFORE its note start (vowel on the beat).
+    lead <= consonant length, <= CONS_MAX; it uses the rest before the note first, then may
+    take at most half of the previous note (that note is shortened). First note of a line:
+    lead <= first_room (never before 0 s). -> (leads, new Ts)."""
+    Ts = list(Ts)
+    leads = []
+    for i, n in enumerate(n_cons):
+        L = min(int(n), CONS_MAX)
+        if i == 0:
+            L = min(L, max(0, int(first_room)))
+        else:
+            gap = offs[i] - (offs[i - 1] + Ts[i - 1])
+            L = min(L, max(0, gap) + Ts[i - 1] // 2)
+            steal = max(0, L - max(0, gap))
+            Ts[i - 1] -= steal
+        leads.append(max(0, L))
+    return leads, Ts
+
+
+def smooth_cuts(lsp, ap, src, xf=XF):
+    """Crossfade WORLD parameters (log-spectrum, aperiodicity) at every cut where the source
+    frame jumps (> 1.5 frames) between two live frames: xf frames each side, the left part
+    is continued (held) and faded into the right part. In place."""
+    live = src >= 0
+    cuts = [i for i in range(1, len(src)) if live[i] and live[i - 1] and abs(src[i] - src[i - 1]) > 1.5]
+    for m in (lsp, ap):
+        orig = m.copy()
+        for i in cuts:
+            a, b = max(0, i - xf), min(len(src), i + xf)
+            if not (live[a:b].all()):
+                continue
+            j = np.arange(a, b)
+            w = ((j - a + 0.5) / (b - a))[:, None]
+            left = np.where((j < i)[:, None], orig[a:b], orig[i - 1])
+            right = np.where((j >= i)[:, None], orig[a:b], orig[i])
+            m[a:b] = (1 - w) * left + w * right
+    return cuts
+
+
+def cons_glide(midi, spans):
+    """--onset-fix: f0 over each onset consonant [ca, cb) = cosine path from the previous
+    pitch into the new note, arriving at vowel onset cb. Line start: the note itself."""
+    for ca, cb in spans:
+        if cb <= ca or cb >= len(midi):
+            continue
+        if ca >= 1:
+            bridge(midi, ca, cb)
+        else:
+            midi[ca:cb] = midi[cb]
+
+
 def interp_frames(m, src):
     """Linear interpolation of rows of m at fractional indices src."""
     src = np.clip(src, 0, len(m) - 1)
@@ -559,25 +645,98 @@ def plan_line(line, voice, octave, rng, expr=None):
     return P
 
 
+def plan_line_fix(line, voice, octave, rng, expr=None):
+    """--onset-fix version of plan_line: onset consonants copied 1:1 and placed BEFORE the note
+    start (lead <= 120 ms), so the vowel starts on the beat; expression 'cores' start at vowel
+    onset (scoop / vibrato / drift / bridges anchor there); consonants keep their aperiodicity."""
+    words = line_words(line)
+    if expr is not None:
+        flat = xp.humanize([e for _, sy in words for e in sy], expr.cfg, expr.rng, expr.stats)
+        it = iter(flat)
+        words = [(w, [next(it) for _ in sy]) for w, sy in words]
+    text = " ".join(w for w, _ in words)
+    x, marks = tts_line(text, voice)
+    f0s, sp, ap = analyse(x, _key(text, voice))
+    F = features(f0s, sp, ap)
+    spans = snap_spans(align_words(marks, [w for w, _ in words], len(x) / SR), F["en"])
+    syls = [e for _, sy in words for e in sy]
+    items = []                                        # (word, e, seg, k, word start frame)
+    for (w, sy), (ws, we) in zip(words, spans):
+        a = int(ws * FPS)
+        b = min(len(f0s), max(int(np.ceil(we * FPS)), a + 3 * len(sy)))
+        for e, seg in zip(sy, split_syllables(a, b, [s.get("rom", s["t"]) for s in sy], F)):
+            items.append((w, e, seg, onset_consonant(seg, F, e.get("rom", e["t"])), a))
+    t_first = syls[0]["start_s"]
+    offs0 = [int(round((e["start_s"] - t_first) * FPS)) for e in syls]
+    Ts0 = [max(2, int(round(e["dur_s"] * e.get("gate", 1.0) * FPS))) for e in syls]
+    leads, Ts = consonant_leads([k - seg[0] for _, _, seg, k, _ in items], offs0, Ts0,
+                                int(t_first * FPS))
+    L0 = leads[0]
+    t0 = t_first - L0 / FPS
+    N = int(np.ceil((max(e["start_s"] + e["dur_s"] for e in syls) - t0) * FPS)) + 4
+    P = dict(src=np.full(N, -1.0), gain=np.zeros(N), air=np.zeros(N), core=np.zeros(N, bool),
+             cons=np.zeros(N, bool), cons_spans=[], onset_fix=True,
+             offs=[], cores=[], info=[], syls=syls, t0=t0, N=N, f0s=f0s, sp=sp, ap=ap, expr=expr)
+    for i, (w, e, seg, k, a) in enumerate(items):
+        o = offs0[i] + L0                             # note start (beat) in this buffer
+        L = leads[i]
+        nc = k - seg[0]
+        late = max(0, nc - L)                         # consonant frames that did not fit before the beat
+        T = min(max(2, Ts[i] - late), N - o - late)
+        hold_cap = TAMIL_HOLD_CODA if e.get("coda") and e.get("style") == "hold" else None
+        cons, m, (o_on, o_v, o_co) = map_syllable_fix(seg, k, max(2, T), rng, hold_cap)
+        ca = o - L
+        o2 = ca + nc                                  # vowel onset (= o when the lead fits)
+        P["src"][ca:o2] = cons
+        P["cons"][ca:o2] = True
+        n = len(m)
+        P["src"][o2:o2 + n] = m
+        g = syllable_gain(e, nc + n, rng)
+        P["gain"][ca:o2 + n] = g[:len(P["gain"][ca:o2 + n])]
+        P["air"][o2:o2 + n] = edge_air(n)
+        c1 = min(N, o2 + o_on + o_v)
+        P["core"][o2 + o_on:c1] = True
+        P["offs"].append(o2); P["cores"].append((o2, c1)); P["cons_spans"].append((ca, o2))
+        s0, v0, v1, s1 = seg
+        P["info"].append(dict(word=w, t=e["t"], src=(v0 - s0, v1 - v0, s1 - v1),
+                              out=(o_on, o_v, o_co), ms=((s0 - a) * FP, (s1 - a) * FP),
+                              cons_ms=((s0 - a) * FP, (k - a) * FP), core_ms=((v0 - a) * FP, (v1 - a) * FP),
+                              lead=L, note=o, vowel=o2))
+    if expr is not None:
+        g = xp.gain_db_parts(syls, P["offs"], N, expr.cfg)
+        P["gain"] *= 10 ** ((g["dynamics"] + g["fade"]) / 20)
+        expr.stats["phrases"] += len(xp.phrases(syls, expr.cfg["phrase_gap_s"]))
+    return P
+
+
 def synth_line(P, octave, formant, rng):
     """WORLD synthesis of a planned line -> (audio, start_s, breath)."""
     src, N, syls = P["src"], P["N"], P["syls"]
     f0s, sp, ap = P["f0s"], P["sp"], P["ap"]
     live = src >= 0
     s2 = np.where(live, src, 0)
-    f_sp = np.exp(interp_frames(np.log(sp + 1e-16), s2))
+    fix = P.get("onset_fix", False)
+    lsp = interp_frames(np.log(sp + 1e-16), s2)
     f_ap = interp_frames(ap, s2)
+    if fix:                                            # 10 ms crossfade at every cut
+        smooth_cuts(lsp, f_ap, src)
+    f_sp = np.exp(lsp)
     f_ap = f_ap + P["air"][:, None] * (1 - f_ap)          # airy note edges
     breath = max(e.get("breath", 0) for e in syls)
     if breath:                                         # whisper lines: breathier
-        f_ap = f_ap * (1 - 0.5 * breath) + 0.5 * breath
+        blend = f_ap * (1 - 0.5 * breath) + 0.5 * breath
+        f_ap = np.where(P["cons"][:, None], f_ap, blend) if fix else blend
     f_ap[~live] = 1.0
     f_sp = warp_formant(f_sp, formant)
     v_src = vowel_like(f0s, ap, 0.6)[np.clip(np.round(s2).astype(int), 0, len(f0s) - 1)]
     v_out = live & (v_src | P["core"])
     v_out = np.convolve(v_out, np.ones(3), "same") >= 2   # fill 1-frame holes
     v_out &= live
+    if fix:                                            # consonants keep the source voicing
+        v_out[P["cons"]] = v_src[P["cons"]]
     midi = pitch_curve(syls, P["offs"], P["cores"], N, octave, rng, P.get("expr"))
+    if fix:
+        cons_glide(midi, P["cons_spans"])
     f0 = np.where(v_out, midi_hz(midi), 0.0)
     y = pw.synthesize(np.ascontiguousarray(f0), np.ascontiguousarray(f_sp),
                       np.ascontiguousarray(f_ap), SR, FP)
@@ -586,9 +745,10 @@ def synth_line(P, octave, formant, rng):
     return y * gs, P["t0"], breath
 
 
-def render_line(line, voice, octave, formant, rng, expr=None):
+def render_line(line, voice, octave, formant, rng, expr=None, onset_fix=False):
     """-> (audio, start_s, breath) for one line, ONE WORLD synthesis."""
-    return synth_line(plan_line(line, voice, octave, rng, expr), octave, formant, rng)
+    plan = plan_line_fix if onset_fix else plan_line
+    return synth_line(plan(line, voice, octave, rng, expr), octave, formant, rng)
 
 
 def breath_noise(rng, dur):
@@ -631,8 +791,9 @@ def add_phrase_breaths(out, marks, expr):
         expr.stats["breaths"] += 1
 
 
-def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None):
-    """Score -> dry mono voice at 44.1 kHz. expr = expression.Expr (None = no expression rules)."""
+def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None, onset_fix=False):
+    """Score -> dry mono voice at 44.1 kHz. expr = expression.Expr (None = no expression rules).
+    onset_fix: consonants protected + led before the beat (plan_line_fix); False = old path."""
     rng = np.random.default_rng(seed)
     lines = [l for l in score if l["syllables"]]
     if not lines:
@@ -641,10 +802,10 @@ def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None):
     out = np.zeros(int((end + 2.5) * SR))
     breaths, prev_end, inner = [], None, []
     for li, line in enumerate(lines):
-        y, t0, br = render_line(line, voice, octave, formant, rng, expr)
+        y, t0, br = render_line(line, voice, octave, formant, rng, expr, onset_fix)
         if expr is not None:
             inner += xp.breath_marks(line["syllables"], expr.cfg)
-        a = int(t0 * SR)
+        a = max(0, int(t0 * SR))
         out[a:a + len(y)] += y[:len(out) - a]
         gap = t0 - prev_end if prev_end is not None else 0.0
         if br or gap >= 0.3:

@@ -28,7 +28,10 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 - sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
 - Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16) + `tests\test_expression.py` (18)
-  + `tests\test_template.py` (21, synthetic template only).
+  + `tests\test_template.py` (21, synthetic template only) + `tests\test_onset.py` (11).
+- `--onset-fix on|off` (sing_world, default on): consonant copied 1:1 before the beat, vowel on
+  the beat. render_world(onset_fix=False) = old path; check_golden runs with it off.
+  Diagnosis: `tools\debug_onsets.py` -> out\debug_onsets\*.png.
 - Template section map by ear: `analyze --sections-override FILE` (docs/sections_override.example.json).
   Repeats of a group share ONE canonical slot pattern (template `groups[]`, fit uses it).
 - Template analyze extras (torch CPU, demucs, librosa, torchcrepe): `requirements-template.txt`,
@@ -91,7 +94,7 @@ py sing_voice.py --lyrics sing.txt --bpm 80 --tag _v1 [--engine edge|sapi|espeak
                  [--shift N] [--depth 0.7] [--backing] [--auto off] [--shifter auto|vocoder|world]
 py delivery.py / sing_world.py ... [--dump-syllables] [--heavy-coda-hold | --no-heavy-coda-hold]
 py sing_world.py --lyrics tests\data\tamil_one.txt --voice ta-IN-PallaviNeural --octave 0 --tag _ta1
-py sing_world.py ... [--expression on|off] [--gamaka] [--expr-config expression.json]
+py sing_world.py ... [--expression on|off] [--gamaka] [--expr-config expression.json] [--onset-fix on|off]
                  (off = byte-identical old output; golden in tests\data\expr_off_golden.json)
 py fit_template.py --list
 py fit_template.py --lyrics sing.txt [--template auto|ballad|...] [--sing] --tag _f1

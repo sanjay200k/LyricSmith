@@ -47,6 +47,9 @@ def main():
     ap_.add_argument("--gamaka", action="store_true",
                      help="gamaka v0: held nedil notes get one step up-and-back mid-note (needs --expression on)")
     ap_.add_argument("--expr-config", default=xp.CONFIG, help="expression settings (default expression.json)")
+    ap_.add_argument("--onset-fix", default="on", choices=["on", "off"],
+                     help="on: onset consonants copied unchanged and placed before the beat (vowel on "
+                          "the beat), expression starts at vowel onset, 10 ms crossfades (off = old output)")
     ap_.add_argument("--template", help="template.json (template engine v0): fit the lyrics into its "
                                         "skeleton ([pallavi]/[charanam] tags) instead of the normal score")
     ap_.add_argument("--layout", default="compact", choices=["compact", "full"],
@@ -99,9 +102,9 @@ def main():
         expr = xp.Expr(cfg, a.seed, a.gamaka)
     elif a.gamaka:
         warn("--gamaka ignored: needs --expression on")
-    print(f"singing {len(score)} lines with {a.voice} (WORLD, expression {a.expression}"
+    print(f"singing {len(score)} lines with {a.voice} (WORLD, expression {a.expression}, onset fix {a.onset_fix}"
           f"{' + gamaka' if expr and a.gamaka else ''}), wait...")
-    dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr)
+    dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr, onset_fix=a.onset_fix == "on")
     if expr is not None:
         print("expression:", expr.summary())
     st = vocal_chain(dry)

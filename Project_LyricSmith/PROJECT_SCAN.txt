@@ -270,6 +270,35 @@ date        commit   item                                                     fi
                        (analysis.similarity). --repeat-threshold flag. Override
                        groups win.
                      - fit warnings de-duplicated (a repeated block warns once).
+2026-12-07  (this)      ONSET FIX (word beginnings robotic; WORLD path only,         lyricsmith\vocal_renderer.py
+                       mix chain untouched). Diagnosis (tools\debug_onsets.py,      lyricsmith\main.py
+                       tamil_listen5, 5 words / 11 syllables, 80 bpm): the onset    tools\check_golden.py
+                       consonant was played ON the beat, so the vowel started       NEW tools\debug_onsets.py
+                       63 ms late (mean; up to 120 ms on மா, மி), and scoop +        NEW tests\test_onset.py (11)
+                       pitch move landed 30-60 ms after the beat, inside the
+                       consonant. Consonant time scale was 1.00 here (not squashed
+                       at 80 bpm), edge_air put +0.10 aperiodicity on consonants.
+                     - NEW flag --onset-fix on|off (default on; render_world(...,
+                       onset_fix=False) keeps the old path, byte-identical).
+                     - onset_consonant(): unvoiced/noisy or murmur (> MURMUR_DB 7
+                       below the vowel peak) frames from the syllable start; min 30
+                       ms, max 120 ms; romanized text starting with a vowel = none.
+                     - map_syllable_fix(): consonant frames copied 1:1 (no time
+                       scale, no interpolation, own aperiodicity + voicing); only
+                       the vowel part goes through map_syllable.
+                     - consonant_leads(): consonant placed BEFORE the beat (lead <=
+                       consonant, <= 120 ms, uses the rest first, then <= half of
+                       the previous note, which is shortened; line start >= 0 s).
+                     - expression cores start at vowel onset (scoop/vibrato/drift/
+                       bridges anchor there); cons_glide(): f0 on voiced consonants
+                       = cosine from the previous note into the new one, arriving
+                       at vowel onset (owner choice "glide into note").
+                     - smooth_cuts(): 10 ms crossfade of log-sp + ap at every
+                       source jump; edge_air only from vowel onset.
+                     - check_golden runs with --onset-fix off -> SAME.
+                     A/B out\ab_onset\on.wav / off.wav: voiced 99 % both, -14 LUFS,
+                     pitch err median 7.6 c (on) vs 6.3 c (off): eval measures from
+                     the beat and the scoop now starts there. Judge by ear.
 
 
 ======================================================================
@@ -291,7 +320,8 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   templates\                 NAME.template.json (abstract skeleton) + NAME.report.txt (IGN)
   docs\template_schema.md    template.json schema v1 (every key, units, how fit uses it)
   requirements-template.txt  analyze-only extras for .venv311 (torch CPU, demucs, librosa, torchcrepe)
-  tools\check_golden.py      golden check: SAME / DIFFERENT (--make rewrites golden\)
+  tools\check_golden.py      golden check: SAME / DIFFERENT (--make rewrites golden\); runs --onset-fix off
+  tools\debug_onsets.py      onset diagnosis: per-syllable table + out\debug_onsets\WORD.png (matplotlib, .venv311)
   golden\                    score.json + hashes.json + README.md (reference run, TRK; no audio)
   expression.py       13713  303 lines  phase A expression rules (pitch parts, timing, gain, breaths)
   expression.json      1195             expression settings (CONFIG, TRK; clamped to expression.LIMITS)
@@ -306,6 +336,8 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   tests\test_basic.py        30 plain-assert tests
   tests\test_tamil.py        16 tests: Tamil splits/tags, hold rules, schema, MIDI/LRC, WORLD borders
   tests\test_expression.py   18 tests: expression limits per rule, determinism, --expression off = old
+  tests\test_onset.py        11 tests: onset_consonant, 1:1 consonant copy, leads, cut crossfade,
+                             voiced-consonant glide, --onset-fix off = old render, on = deterministic
   tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
   tests\test_template.py     21 tests: schema valid/invalid/forbidden keys, fit on a tiny SYNTHETIC
                              template (no real song), warnings, repeat reuse, DP, CLI --template,
@@ -344,18 +376,21 @@ MODULE MAP (refactor day 1; name:line in the new file; old modules re-export the
   lyricsmith\melody_generator.py  (87 lines; from make_song + delivery)
     consts: TONIC SCALES BEAT_UNIT LEVELS PITCH_WINDOW NOTE_NAMES
     midi_hz:18 speed_level:30 squeeze_notes:45 note_name:72 level_summary:77
-  lyricsmith\vocal_renderer.py  (706 lines; from sing_world)
+  lyricsmith\vocal_renderer.py  (867 lines; from sing_world; + onset fix 2026-12-07)
     consts: FP FPS CACHE VOICE F0_LO F0_HI TAMIL_HOLD_CODA CONS_CAP CORE_DROP_DB BREATH_DB
-    _key:32 _edge:36 _sapi:50 to_sr:60 tts_line:67 list_voices:94 _norm:104 align_words:108
-    snap_spans:128 analyse:149 kbin:163 band_db:168 frame_energy:172 vowel_like:177
-    vowel_strength:183 spectral_flux:191 flatness:199 features:205 find_nuclei:212
-    has_coda:227 has_onset:231 cut_in_valley:235 cut_between:258 syllable_cuts:281
-    vowel_core:301 split_syllables:325 drift_walk:337 map_syllable:345 interp_frames:369
-    note_midi:378 bridge:389 transition:396 add_vibrato:414 pitch_curve:429
-    pitch_curve_expr:449 warp_formant:472 shimmer:479 edge_air:488 syllable_gain:494
-    line_words:505 plan_line:518 synth_line:562 render_line:589 breath_noise:594
-    add_breaths:609 add_phrase_breaths:621 render_world:634 check_range:667 split_test:679
-    frame_report:694
+      CONS_MAX CONS_MIN MURMUR_DB XF
+    _key:37 _sapi:55 to_sr:65 tts_line:72 list_voices:99 _norm:109 align_words:113
+    snap_spans:133 analyse:154 kbin:168 band_db:173 frame_energy:177 vowel_like:182
+    vowel_strength:188 spectral_flux:196 flatness:204 features:210 find_nuclei:217
+    has_coda:232 has_onset:236 cut_in_valley:240 cut_between:263 syllable_cuts:286
+    vowel_core:306 split_syllables:330 drift_walk:342 map_syllable:350
+    onset_consonant:374 map_syllable_fix:394 consonant_leads:403 smooth_cuts:423
+    cons_glide:443 interp_frames:455 note_midi:464 bridge:475 transition:482
+    add_vibrato:500 pitch_curve:515 pitch_curve_expr:535 warp_formant:558 shimmer:565
+    edge_air:574 syllable_gain:580 line_words:591 plan_line:604 plan_line_fix:648
+    synth_line:712 render_line:748 breath_noise:754 add_breaths:769
+    add_phrase_breaths:781 render_world:794 check_range:828 split_test:840
+    frame_report:855
   lyricsmith\audio_mixer.py  (362 lines; from sing_world + make_song)
     consts: SR PREVIEW_SR WARN COMBS ALLP ROMAN
     warn:27 peaking:33 env_follow:40 block_db:51 deess:57 compress:69 _comb:78 _allpass:91
@@ -515,6 +550,9 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --layout          compact (default) | full. With --template: compact = sung sections until
                     every lyric block is used (instrumental -> 1 bar rest); full = whole timeline.
   --bpm INT         (since 2026-12-07 default None = 80, or the template tempo with --template)
+  --onset-fix       on (default) | off. on: onset consonant copied unchanged and placed before
+                    the beat (<= 120 ms), vowel on the beat, scoop/vibrato from vowel onset,
+                    pitch glides over voiced consonants, 10 ms crossfades. off = old output.
   Tamil: use --voice ta-IN-PallaviNeural --octave 0 (range check warns, O4).
   writes: sing_world{tag}.wav (24-bit stereo 44.1k), sing_world{tag}.mp3 (if ffmpeg),
           sing_world{tag}.mid, sing_world{tag}.lrc, score{tag}.json, delivery{tag}.txt
@@ -552,6 +590,12 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   no flags. 30 tests, prints PASS/FAIL + "N/30 passed", exit 1 on any fail.
 --- tests\test_expression.py   .venv311\Scripts\python.exe tests\test_expression.py
   no flags. 18 tests ("N/18 passed"). Render tests SKIP if tamil_one is not in cache\.
+--- tests\test_onset.py   .venv311\Scripts\python.exe tests\test_onset.py
+  no flags. 11 tests ("N/11 passed"). Render tests SKIP if tamil_one is not in cache\.
+--- tools\debug_onsets.py   .venv311\Scripts\python.exe tools\debug_onsets.py
+  --words W1,W2 (default 5 words of tests\data\tamil_listen5.txt) --lyrics FILE
+  --out DIR (default out\debug_onsets) --octave N (default -1). Prints per syllable:
+  source consonant/core spans, OFF vowel delay after the beat + scoop, ON lead + scoop.
 --- tests\test_template.py   .venv311\Scripts\python.exe tests\test_template.py
   no flags. 21 tests ("N/21 passed"). No audio, no network, no real song.
 --- tests\test_tamil.py   .venv311\Scripts\python.exe tests\test_tamil.py
