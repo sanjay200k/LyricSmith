@@ -22,11 +22,8 @@ import re, json, math, random, argparse
 import numpy as np
 import make_song as ms
 from text_frontend import tamil
+from lyricsmith.lyrics_parser import EMOTION, SOUND, parse_line, show  # noqa: F401  (moved, day 1)
 
-EMOTION = set("""love heart dream dreams forever fire cry fly gone home alone tears soul
-light night sky rain star stars sun moon free hope miss kiss die live tonight
-together goodbye darling baby""".split())
-SOUND = set("la na oh ooh hey yeah ya yo fa da ah uh mm hmm woah whoa ay aye ha ho oo".split())
 SPEED = {"slow": 1.5, "fast": 0.7}          # old per-line factors (kept for reference; tags now move 1 level)
 SONG_SPEED = {"slow": 1.15, "normal": 1.0, "fast": 0.87}  # whole song (template); bpm already sets tempo
 
@@ -97,51 +94,6 @@ def level_summary(score):
               f"range {lo:+d}..{hi:+d} st (window +-{PITCH_WINDOW})")
 
 
-# ---------- read one line with markup ----------
-def parse_line(line):
-    tags = []
-    m = re.match(r"^\s*((?:\[[A-Za-z]+\]\s*)+)", line)
-    if m:
-        tags = [x.lower() for x in re.findall(r"\[([A-Za-z]+)\]", m.group(1))]
-        line = line[m.end():]
-    words = []
-    for tok in line.split():
-        if tok == "|":
-            words.append(dict(kind="pause")); continue
-        rep, drag, emph = 1, 0, ""
-        mm = re.search(r"\*(\d+)", tok)
-        if mm:
-            rep = max(1, min(12, int(mm.group(1)))); tok = tok.replace(mm.group(0), "")
-        punct = ""
-        mp = re.search(r"([.,;:!?…]+)$", tok)
-        if mp:
-            punct = mp.group(1); tok = tok[:mp.start()]
-        mt = re.search(r"(~+)$", tok)
-        if mt:
-            drag = min(6, len(mt.group(1))); tok = tok[:mt.start()]
-        if "^" in tok:
-            emph = "loud"; tok = tok.replace("^", "")
-        if tok.endswith("_") and tok.strip("_"):           # soft_ ; inner _ (rock_n_roll) stays
-            emph = "soft"; tok = tok.rstrip("_")
-        raw_word = tok
-        manual_drag, manual_rep = drag > 0, rep > 1
-        run = re.search(r"(.)\1{2,}", tok)                      # looove, heyyy
-        if run:
-            extra = sum(len(g.group(0)) - 1 for g in re.finditer(r"(.)\1{2,}", tok))
-            drag = max(drag, min(4, extra)); manual_drag = True
-            tok = re.sub(r"(.)\1{2,}", r"\1", tok)
-        clean = re.sub(r"[\s.,;:!?…~*^_|\[\]()\"“”]", "", tok).replace("’", "'")
-        if not clean:
-            if "." in punct or "…" in punct:
-                words.append(dict(kind="pause", long=True))
-            continue
-        words.append(dict(kind="word", disp=tok if tok.replace("'", "").isalpha() else clean,
-                          clean=clean, raw=raw_word, drag=drag, rep=rep, emph=emph, punct=punct,
-                          manual_drag=manual_drag, manual_rep=manual_rep,
-                          slow=False, key=False, rise=False, reasons=[]))
-    return tags, words
-
-
 # ---------- AI decisions ----------
 def auto_decide(words, closed, final):
     wl = [w for w in words if w["kind"] == "word"]
@@ -189,17 +141,6 @@ def auto_decide(words, closed, final):
         last["reasons"].append(f"end of {'song' if final else 'line'} -> drag x{d}")
     if "?" in last["punct"]:
         last["rise"] = True; last["reasons"].append("? -> pitch rise")
-
-
-def show(words, tags):
-    parts = []
-    for w in words:
-        if w["kind"] == "pause":
-            parts.append("|" if not w.get("long") else "..."); continue
-        s = w["disp"] + ("~" * w["drag"]) + (f"*{w['rep']}" if w["rep"] > 1 else "")
-        s += {"loud": "^", "soft": "_"}.get(w["emph"], "")
-        parts.append(s + w["punct"])
-    return ("".join(f"[{t}] " for t in tags)) + " ".join(parts)
 
 
 # ---------- words -> notes ----------

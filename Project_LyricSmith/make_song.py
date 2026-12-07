@@ -16,20 +16,17 @@ import json, os, re, random, math, sys, wave, argparse
 from collections import Counter
 import numpy as np
 from text_frontend import tamil
+from lyricsmith.lyrics_parser import (FUNC, LABEL, ROLE, read_lyrics, require_notes,  # noqa: F401
+                                      end_punct, parse, ONSETS, _onset_ok, syllables, build_line)
 
 SR = 22050                                           # preview / sing_voice rate (sing_world: 44.1k)
 TONIC = 62                                           # D4
 SCALES = {"minor": [0, 2, 3, 5, 7, 8, 10],
           "major": [0, 2, 4, 5, 7, 9, 11],
           "pentatonic": [0, 2, 4, 7, 9]}
-FUNC = set("a an the of in on at to so and but or for with by as is are it its".split())
 ALL_TRICKS = ["dynamics", "rubato", "backphrase", "emphasis", "cadence", "scoop",
               "fall", "vibrato", "swell", "portamento", "melisma", "breath",
               "staccato", "drift", "fermata"]
-# a role label needs ":" or "Part":  "Male:", "Males : hi", "Female Part"  (not "Male voices sing")
-LABEL = re.compile(r"^(males?|females?)\s*(?:(part)\b\s*:?|:)\s*(.*)$", re.I)
-ROLE = {"male": "male_solo", "males": "males_group",
-        "female": "female_solo", "females": "females_group"}
 STANZA_GAP = 1.0                                     # extra beats of rest between stanzas
 
 
@@ -41,29 +38,6 @@ def utf8_console():
             s.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
-
-
-def read_lyrics(path):
-    """Read a lyrics file (BOM-safe) -> parse() lines. Clean exit on missing/empty file."""
-    if not os.path.isfile(path):
-        sys.exit(f"lyrics file not found: {path}")
-    with open(path, encoding="utf-8-sig") as f:
-        lines = parse(f.read())
-    if not lines:
-        sys.exit(f"no lyrics to sing in {path} (file is empty or has only labels)")
-    return lines
-
-
-def require_notes(score, path=""):
-    if not any(l["syllables"] for l in score):
-        sys.exit(f"nothing to sing in {path or 'the lyrics'}: no words found")
-
-
-def end_punct(text):
-    """Punctuation at the end of a line, markup removed: 'night~~.' -> '.'."""
-    t = re.sub(r"[\s~^_|*\d]+$", "", text.rstrip())
-    m = re.search(r"([.,;:!?…]+)[~^_]*$", t)
-    return m.group(1) if m else ""
 
 
 def is_closed(punct, k, final=False):
@@ -91,80 +65,6 @@ def line_info(lines, i):
         nxt = lines[i + 1] if i + 1 < len(lines) else None
         return role, raw, st, k, nxt is None or len(nxt) < 4 or nxt[2] != st
     return it[0], it[1], 0, i, i == len(lines) - 1
-
-
-# ---------- 1. parse ----------
-def parse(text):
-    """-> [(role, text, stanza, k_in_stanza)]. Blank lines start a new stanza."""
-    role, out, st, k, gap = "male_solo", [], 0, 0, False
-    for raw in text.splitlines():
-        raw = raw.strip().lstrip("﻿")
-        if tamil.has_tamil(raw):
-            raw = tamil.normalize(raw)               # NFC, no ZWJ/ZWNJ, single spaces
-        if not raw:
-            gap = True
-            continue
-        m = LABEL.match(raw)
-        if m:
-            role = ROLE[m.group(1).lower()]
-            raw = m.group(3).strip()
-            if not raw:
-                continue
-        if gap and out:
-            st, k = st + 1, 0
-        gap = False
-        out.append((role, raw, st, k))
-        k += 1
-    return out
-
-
-# consonant groups that can start an English syllable (for moon|light, lit|tle, un|der)
-ONSETS = set("bl br ch cl cr dr fl fr gl gr kn ph pl pr qu sc sh sk sl sm sn sp st sw th tr tw wh wr "
-             "chr sch scr shr spl spr squ str thr".split())
-
-
-def _onset_ok(c):
-    return len(c) <= 1 or c in ONSETS
-
-
-def syllables(word):
-    """Spelling syllables. Tamil script -> aksharas (text_frontend.tamil). Other words with
-    no a/e/i/o/u/y stay one syllable."""
-    if tamil.has_tamil(word):
-        return tamil.split_aksharas(word)
-    w = word.lower().replace("'", "").replace("’", "")
-    parts = re.findall(r"[^aeiouy]*[aeiouy]+(?:[^aeiouy]*$)?", w)
-    if not parts:
-        return [w]
-    if len(parts) > 1 and re.fullmatch(r"[^aeiouy]+e", parts[-1]) and not parts[-1].endswith("le"):
-        last = parts.pop()                           # silent e: dance, peace
-        parts[-1] += last
-    for i in range(1, len(parts)):                   # give an illegal onset's head to the previous part
-        c = re.match(r"[^aeiouy]*", parts[i]).group(0)
-        if re.fullmatch(r"[^aeiouy]+le", parts[i]):  # syllabic -le keeps one consonant: lit|tle
-            c = c[:-1]
-        k = 0
-        while not _onset_ok(c[k:]):
-            k += 1
-        if k:
-            parts[i - 1] += c[:k]
-            parts[i] = parts[i][k:]
-    return parts
-
-
-def build_line(line):
-    """Split line into phrases at , ; : . ! ?  Return (phrases, end punctuation list).
-    Any script counts as a word (Tamil too); tokens without letters are skipped."""
-    toks = re.findall(r"[^\s,;:.!?…\"“”()\[\]]+|[,;:.!?]", line)
-    phrases, ends, cur = [], [], []
-    for tk in toks:
-        if any(ch.isalpha() for ch in tk):
-            cur.append(tk.strip("'’"))
-        elif cur:
-            phrases.append(cur); ends.append(tk); cur = []
-    if cur:
-        phrases.append(cur); ends.append("")
-    return phrases, ends
 
 
 def midi_hz(m):
