@@ -1,6 +1,6 @@
 LYRICSMITH - PROJECT SCAN (single source of truth)
 ==================================================
-Date      : 2026-12-05
+Date      : 2026-12-05 (scan); updated 2026-12-07 (expression phase A, see CHANGELOG)
 Describes : git commit 4a4a2a1 (branch main) + this doc. Code was NOT changed by this scan.
 Folder    : F:\AI automation\LyricSmith\LyricSmith\MainFIle\LyricSmith\Project_LyricSmith
 Git root  : the PARENT folder (...\MainFIle\LyricSmith). Paths in git look like Project_LyricSmith/x.py
@@ -155,6 +155,24 @@ date        commit   item                                                     fi
                        --heavy-coda-hold / --no-heavy-coda-hold.
                      - Tests: test_basic 30 (2 updated for akshara split),
                        NEW test_tamil 16. Unclear grammar: TODO_TAMIL.md.
+2026-12-07  8134ab6  baseline commit (guide docs, songs\, mine.txt)            -
+2026-12-07  c5428e8  EXPRESSION PHASE A (sing_world only; WORLD core + mix      NEW expression.py
+                     chain untouched):                                          NEW expression.json
+                     - NEW expression.py + expression.json: scoop, drift,       sing_world.py
+                       jitter, late vibrato, glide (inside a word only),        NEW tests\test_expression.py
+                       release (fall + fade), breath before phrases after       NEW tests\expr_fixture.py
+                       '|'/'...' (noise or breath.sample wav), phrase           NEW tests\data\expr_off_golden.json
+                       dynamics +-3 dB, humanized note starts 10-25 ms,
+                       gamaka v0 (held nedil: +2 st up-and-back, --gamaka).
+                       All numbers in expression.json, clamped to LIMITS.
+                     - NEW flags: --expression on|off (default on), --gamaka,
+                       --expr-config PATH. Own seeded stream ([seed, 0xE5]).
+                     - --expression off = byte-identical old output (checked:
+                       tamil_listen5 wav sha 5B00F8E0... before and after).
+                     - When on: old add_vibrato + old +-3 c drift NOT used
+                       (replaced); score glide_from ignored at word starts.
+                     - Tests: NEW test_expression 18 (limits per rule,
+                       determinism, golden off-output). 30 + 16 still pass.
 
 
 ======================================================================
@@ -166,7 +184,9 @@ IGN = git-ignored (checked with git check-ignore). TRK = tracked in git.
 CODE (all TRK)
   make_song.py        23899  564 lines  parser, syllables, sine "robot" voice, backing, shared helpers
   delivery.py         15208  319 lines  markup language + auto rules -> score + report (main score builder)
-  sing_world.py       38337  922 lines  BEST renderer: edge-tts line -> WORLD -> re-sung -> chain -> master
+  sing_world.py       44619 1010 lines  BEST renderer: edge-tts line -> WORLD -> re-sung -> chain -> master
+  expression.py       13713  303 lines  phase A expression rules (pitch parts, timing, gain, breaths)
+  expression.json      1195             expression settings (CONFIG, TRK; clamped to expression.LIMITS)
   sing_voice.py       20047  460 lines  OLD renderer: one voice, edge line TTS cut to words (sapi/espeak
                                         per word) + phase vocoder (talk-singing)
   fit_template.py     25823  505 lines  10 delivery templates, feature-based auto pick, fit lyrics,
@@ -177,6 +197,8 @@ CODE (all TRK)
   config.py            1432   43 lines  tiny .env loader. Used by sing_voice.pick_voice (EDGE_VOICE)
   tests\test_basic.py        30 plain-assert tests
   tests\test_tamil.py        16 tests: Tamil splits/tags, hold rules, schema, MIDI/LRC, WORLD borders
+  tests\test_expression.py   18 tests: expression limits per rule, determinism, --expression off = old
+  tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
   text_frontend\tamil.py     Tamil front-end v0 (normalize, aksharas, tags, romanizer, hold rules)
   text_frontend\__init__.py  package marker
 
@@ -184,6 +206,7 @@ TEST DATA (TRK)
   tests\data\tamil_lines.txt  20 original Tamil lines (ழ ள ற ன ண, grantha, ஃ, doubles, [slow], ~~)
   tests\data\tamil_listen5.txt 5 lines for native listener scoring (A/B heavy_coda_hold)
   tests\data\tamil_one.txt    1 line (வாழ்க்கை ஒரு பயணம்) for end-to-end + A/B
+  tests\data\expr_off_golden.json  old pitch curve (synthetic) + sha256 of old tamil_one render
 
 DATA (sample lyrics, TRK)
   sing.txt   424  cat poem, 12 lines, 3 stanzas (main test file)
@@ -305,10 +328,14 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
                     (HOLD mark). English syllables show "-". No audio, no files. Exit.
   --heavy-coda-hold / --no-heavy-coda-hold   Tamil kuril + sonorant coda may hold (default on =
                     text_frontend.tamil.HEAVY_CODA_HOLD). off = strict: only nedil holds.
+  --expression      on (default) | off. on = expression.json rules (S19b). off = old output, exact.
+  --gamaka          flag: held nedil notes get one step (2 st) up-and-back mid-note. Needs on.
+  --expr-config PATH  default expression.json next to sing_world.py (missing = built-in defaults)
   Tamil: use --voice ta-IN-PallaviNeural --octave 0 (range check warns, O4).
   writes: sing_world{tag}.wav (24-bit stereo 44.1k), sing_world{tag}.mp3 (if ffmpeg),
           sing_world{tag}.mid, sing_world{tag}.lrc, score{tag}.json, delivery{tag}.txt
-  prints: sung range, line progress, render time, sample/true peak, LUFS, warnings.
+  prints: sung range, line progress, expression counts (on), render time, sample/true peak,
+          LUFS, warnings.
 
 --- eval_voice.py  (.venv311 only)  main at eval_voice.py:67
   wav (positional), score (positional)
@@ -319,6 +346,8 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
 
 --- tests\test_basic.py   .venv311\Scripts\python.exe tests\test_basic.py
   no flags. 30 tests, prints PASS/FAIL + "N/30 passed", exit 1 on any fail.
+--- tests\test_expression.py   .venv311\Scripts\python.exe tests\test_expression.py
+  no flags. 18 tests ("N/18 passed"). Render tests SKIP if tamil_one is not in cache\.
 --- tests\test_tamil.py   .venv311\Scripts\python.exe tests\test_tamil.py
   no flags. 16 tests ("N/16 passed"). test_world_borders_match_aksharas SKIPs until
   tests\data\tamil_one.txt was rendered once with ta-IN-PallaviNeural (cache\).
@@ -422,9 +451,11 @@ FLOW
                 split_syllables (vowel peaks, cuts, vowel cores)       :337
                 map_syllable (time map: only core stretches)           :357
                 syllable_gain, edge_air                                :486 :480
+                [expression on: humanize starts; phrase dynamics + release fade]  :542
     synth_line: new spectra/aperiodicity by time map, pitch_curve from
-                score, voicing mask, pw.synthesize, gain                :543
-    add_breaths                                                         :590
+                score (expression on: pitch_curve_expr :473), voicing
+                mask, pw.synthesize, gain                               :543
+    add_breaths (+ add_phrase_breaths when expression on)               :633 :645
     v
   dry mono (peak 0.9) -> vocal_chain (HP, EQ, de-ess, comp, plate)     :753
     v
@@ -617,6 +648,37 @@ S19. NEW PITCH  pitch_curve :446
   Global drift: random, 300 ms smooth, std 1.5 cents, clipped +-3 cents.
   Voicing (synth_line :557): voiced where the source frame is periodic (ap thr 0.6) OR inside
   a core; 1-frame holes filled. Unvoiced frames f0 = 0 (consonants stay noisy).
+
+S19b. EXPRESSION (--expression on, default)  expression.py + pitch_curve_expr sing_world.py:473
+  Own random stream np.random.default_rng([seed, 0xE5]) -> same --seed = same wav.
+  Numbers below = expression.json defaults (clamped to expression.LIMITS).
+  Phrase = run of notes in a line; a new phrase starts after a gap >= 0.1 s ('|', '...').
+  pitch (cents, per frame; expression.pitch_parts):
+   1 scoop     word-start notes start -30..-80 c, cosine up to 0 in 60-120 ms. Not on a repeated
+               note, not inside a word (the glide does that).
+   2 drift     notes > 300 ms: smoothed random walk, peak 5-15 c, 0 at the note edges.
+   3 jitter    whole line: noise low-passed 25 Hz, peak 2-5 c.
+   4 vibrato   notes > 400 ms: starts at 40 % of the note, 5-6 Hz, depth 0 -> 30 c over 35 % of
+               the note, 20 ms tail fade. Replaces add_vibrato (score vib_cents not used).
+   5 glide     inside a word: 40-80 ms cosine, ends up to half a glide inside the next core.
+               New word: pitch moves only on the consonant gap (max 60 ms), never in the core.
+               Consonants/rests hold the previous note (not interpolated as in the old curve).
+   6 release   phrase-end note: falls 20-40 c over the last 150 ms of its core.
+  10 gamaka    --gamaka: style hold + length nedil: +2 st raised-cosine up-and-back, centred,
+               30 % of the core.
+  scoop/release/gamaka go into the note before the bridges; drift/jitter/vibrato on top.
+  volume (expression.gain_db_parts, multiplies P["gain"]):
+   8 dynamics  per phrase: -3 dB start -> +2 dB middle -> -1.5 dB end (sin^2 halves).
+   6 fade      last 100 ms of each phrase-end note ramps to -12 dB.
+  timing (expression.humanize, render only; score/MIDI/LRC keep score times):
+   9 humanize  each note start +-10..25 ms (random sign); joined notes: the border moves;
+               |shift| <= 30 % of the notes; line end kept; no overlap.
+  breath (add_phrase_breaths :645):
+   7 breath    before each phrase inside a line after a gap >= 0.12 s: length gap - 40 ms
+               (max 250 ms), -28 dB below the voice peak, ends 20 ms before the phrase.
+               breath.sample (wav path) used if it exists, else breath_noise. Line breaths:
+               add_breaths as before (uses the sample too when set).
+  Off (--expression off): none of this runs, old rng draws unchanged -> byte-identical wav.
 
 S20. SYNTH  synth_line :543
   sp = exp(interp(log sp)) at the mapped frames, ap interpolated.
@@ -838,6 +900,7 @@ CONSONANT CAP  CONS_CAP = 1.3 (sing_world.py:31), shrink floor x0.3 (map_syllabl
 
 ENVELOPE DRIFT  drift_walk :349, +-min(1.5, 0.2 x core) frames, 200 ms-ish smoothing (40 frames).
 
+(--expression on replaces the VIBRATO below and the +-3 c drift: see S19b.)
 VIBRATO  add_vibrato :431, rate 5.5 +- 0.3 Hz, depth vib_cents, 60->100 % growth, 0.2 s fade-in
   after vib_delay x dur, 20 ms fade-out. (Old renderers: fixed 5.5 Hz, no growth.)
 
@@ -888,6 +951,13 @@ eval_voice.py (sing.txt, bpm 80, seed 1, en-US-GuyNeural, BS.1770 meter, 99 note
  Pitch error = median |sung - target| in the middle 30-85 % of each note.
  Held-note steadiness (scratch, FIX_REPORT): envelope change base 4.56 -> fix 3.68 dB/20 ms.
 
+TESTS (2026-12-07, after expression phase A)
+ .venv311 : test_basic 30/30, test_tamil 16/16, test_expression 18/18
+EXPRESSION A/B (2026-12-07, out\ab_expr, tamil_listen5, PallaviNeural, --octave -1, bpm 80, seed 1)
+ on : scoops 13, drifts 33, vibratos 16, glides 18, releases 5, breaths 4 (line), phrases 5,
+      shifted 33; -14.0 LUFS, -1.0 dBTP. Same command twice -> same sha (FA6A1A89...).
+ off: sha 5B00F8E0... = render made at baseline 8134ab6 (exact old output).
+ --gamaka: 2 held nedil notes got the gamaka. Judged by ear only (no metric yet).
 TESTS (2026-12-06, after Tamil front-end)
  .venv311 : test_basic 30/30, test_tamil 16/16 (WORLD border test ran: Tamil line in cache)
  .venv    : test_basic 30/30, test_tamil 16/16 (WORLD parts SKIP)
