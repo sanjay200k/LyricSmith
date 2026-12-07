@@ -10,7 +10,6 @@ from lyricsmith.lyrics_parser import LABEL
 STANZA_GAP = 1.0                                     # extra beats of rest between stanzas
 
 
-
 def is_closed(punct, k, final=False):
     """Shared line-ending rule. Closed = sounds finished: melody goes home, longer rest.
     k = line index inside its stanza (lines without punctuation alternate open/closed)."""
@@ -23,11 +22,9 @@ def is_closed(punct, k, final=False):
     return punct == "" and k % 2 == 1
 
 
-
 def line_gap(closed, stanza_end, beat):
     """Rest after a line, in seconds."""
     return ((0.9 if closed else 0.5) + (STANZA_GAP if stanza_end else 0.0)) * beat
-
 
 
 def line_info(lines, i):

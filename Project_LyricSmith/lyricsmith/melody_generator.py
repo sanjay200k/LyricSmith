@@ -15,7 +15,6 @@ SCALES = {"minor": [0, 2, 3, 5, 7, 8, 10],
           "pentatonic": [0, 2, 4, 7, 9]}
 
 
-
 def midi_hz(m):
     return 440 * 2 ** ((m - 69) / 12)
 
@@ -26,7 +25,6 @@ BEAT_UNIT = 0.5                    # 0.5 = today's tempo; 1.0 = "exact" grid (so
 LEVELS = {1: ("fast", 0.5), 2: ("normal", 1.0), 3: ("slow", 1.5), 4: ("hold", 2.5)}
 
 PITCH_WINDOW = 4                   # melody squeezed into centre +- this many semitones
-
 
 
 def speed_level(w, is_func, final_syl, tags):
@@ -42,7 +40,6 @@ def speed_level(w, is_func, final_syl, tags):
         lvl = 2
     lvl += ("slow" in tags) - ("fast" in tags)
     return max(1, min(4, lvl))
-
 
 
 def squeeze_notes(score, scale):
@@ -69,15 +66,12 @@ def squeeze_notes(score, scale):
     return c
 
 
-
 NOTE_NAMES = "C C# D D# E F F# G G# A A# B".split()
-
 
 
 def note_name(m):
     """MIDI 62 -> 'D4'."""
     return f"{NOTE_NAMES[int(m) % 12]}{int(m) // 12 - 1}"
-
 
 
 def level_summary(score):

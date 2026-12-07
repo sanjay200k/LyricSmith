@@ -21,7 +21,9 @@ from lyricsmith.lyrics_parser import (FUNC, LABEL, ROLE, read_lyrics, require_no
 from lyricsmith.song_structure import STANZA_GAP, is_closed, line_gap, line_info  # noqa: F401
 from lyricsmith.melody_generator import TONIC, SCALES, midi_hz  # noqa: F401  (moved, day 1)
 
-SR = 22050                                           # preview / sing_voice rate (sing_world: 44.1k)
+from lyricsmith.audio_mixer import PREVIEW_SR as SR   # 22050 preview / sing_voice rate (sing_world: 44.1k)
+from lyricsmith.audio_mixer import (ROMAN, pick_chords, _add, _pad, _bass, _kick, _snare,  # noqa: F401
+                                    _hat, backing_audio, write_wav)
 ALL_TRICKS = ["dynamics", "rubato", "backphrase", "emphasis", "cadence", "scoop",
               "fall", "vibrato", "swell", "portamento", "melisma", "breath",
               "staccato", "drift", "fermata"]
@@ -271,129 +273,6 @@ def voice_audio(score, sr=SR):
             a = int(s["start_s"] * sr)
             audio[a:a + n] += w * env * 10 ** (s["vol_db"] / 20)
     return audio / max(1e-9, np.abs(audio).max())
-
-
-# ---------- 4. backing: chords + bass + drums ----------
-ROMAN = {"minor": ["i", "ii°", "III", "iv", "v", "VI", "VII"],
-         "major": ["I", "ii", "iii", "IV", "V", "vi", "vii°"]}
-
-
-def pick_chords(score, bpm, scale):
-    """One chord per bar. Choose triad that fits melody notes in that bar."""
-    key = "minor" if scale == "minor" else "major"
-    sc = SCALES[key]
-    triads = []
-    for d in range(7):
-        third = sc[(d + 2) % 7] + (12 if d + 2 >= 7 else 0)
-        fifth = sc[(d + 4) % 7] + (12 if d + 4 >= 7 else 0)
-        triads.append([sc[d], third, fifth])
-    syl = [(s["start_s"], s["dur_s"], s["note"]) for l in score for s in l["syllables"]]
-    bar = 4 * 60 / bpm
-    if not syl:                                        # nothing sung: one home chord
-        return [0], triads, bar, key
-    total = max(a + b for a, b, _ in syl)
-    nbars = int(total / bar) + 1
-    prog = [0, 5, 2, 6] if key == "minor" else [0, 4, 5, 3]   # i VI III VII / I V vi IV
-    chords, prev = [], 0
-    for b in range(nbars):
-        lo, hi = b * bar, (b + 1) * bar
-        w = [0.0] * 7
-        for st, d, nt in syl:
-            ov = min(hi, st + d) - max(lo, st)
-            if ov <= 0:
-                continue
-            pc = (nt - TONIC) % 12
-            for k, tr in enumerate(triads):
-                if pc in [x % 12 for x in tr]:
-                    w[k] += ov
-        if sum(w) == 0:
-            chords.append(prev)
-            continue
-        w[prog[b % 4]] += 0.6 * bar                    # pop progression wins ties
-        prev = max(range(7), key=lambda k: w[k])
-        chords.append(prev)
-    chords[-1] = 0                                     # end on home chord
-    return chords, triads, bar, key
-
-
-def _add(audio, sig, start_s, sr, gain):
-    a = int(start_s * sr)
-    n = min(len(sig), len(audio) - a)
-    if n > 0 and a >= 0:
-        audio[a:a + n] += sig[:n] * gain
-
-
-def _pad(freq, dur, sr):
-    n = int(dur * sr); tt = np.arange(n) / sr
-    w = sum(np.sin(2 * np.pi * freq * k * tt) / k for k in (1, 2, 3, 4))
-    w += sum(np.sin(2 * np.pi * freq * 1.004 * k * tt) / k for k in (1, 2, 3))
-    env = np.minimum(1, tt / 0.12) * np.clip((dur - tt) / 0.3, 0, 1)
-    return w * env
-
-
-def _bass(freq, dur, sr):
-    n = int(dur * sr); tt = np.arange(n) / sr
-    w = np.sin(2 * np.pi * freq * tt) + 0.4 * np.sin(2 * np.pi * 2 * freq * tt)
-    env = np.minimum(1, tt / 0.01) * np.exp(-tt / 0.9) * np.clip((dur - tt) / 0.05, 0, 1)
-    return w * env
-
-
-def _kick(sr):
-    n = int(0.28 * sr); tt = np.arange(n) / sr
-    ph = 2 * np.pi * np.cumsum(45 + 95 * np.exp(-tt / 0.035)) / sr
-    return np.sin(ph) * np.exp(-tt / 0.10)
-
-
-def _snare(sr, rng):
-    n = int(0.22 * sr); tt = np.arange(n) / sr
-    return (rng.standard_normal(n) * np.exp(-tt / 0.06) * 0.7
-            + np.sin(2 * np.pi * 190 * tt) * np.exp(-tt / 0.05) * 0.5)
-
-
-def _hat(sr, rng):
-    n = int(0.07 * sr); tt = np.arange(n) / sr
-    return np.diff(rng.standard_normal(n + 1)) * np.exp(-tt / 0.015)
-
-
-def backing_audio(score, bpm, scale, length, beat_style="pop", sr=SR):
-    rng = np.random.default_rng(1)
-    chords, triads, bar, key = pick_chords(score, bpm, scale)
-    beat = bar / 4
-    audio = np.zeros(length)
-    for b, deg in enumerate(chords):
-        t0 = b * bar
-        tr = triads[deg]
-        for semi in tr:                                # pad chord, whole bar
-            _add(audio, _pad(midi_hz(TONIC - 12 + semi), bar, sr), t0, sr, 0.05)
-        root = midi_hz(TONIC - 24 + tr[0])
-        _add(audio, _bass(root, 1.9 * beat, sr), t0, sr, 0.35)         # beat 1
-        _add(audio, _bass(root, 1.9 * beat, sr), t0 + 2 * beat, sr, 0.28)  # beat 3
-        if beat_style == "none":
-            continue
-        kick, snare, hat = _kick(sr), _snare(sr, rng), _hat(sr, rng)
-        if beat_style == "pop":
-            for bt in (0, 2):
-                _add(audio, kick, t0 + bt * beat, sr, 0.45)
-            if b % 2 == 1:
-                _add(audio, kick, t0 + 3.5 * beat, sr, 0.3)
-            for bt in (1, 3):
-                _add(audio, snare, t0 + bt * beat, sr, 0.28)
-            for k in range(8):
-                _add(audio, hat, t0 + k * beat / 2, sr, 0.10 if k % 2 == 0 else 0.06)
-        else:                                          # ballad
-            _add(audio, kick, t0, sr, 0.38)
-            _add(audio, snare, t0 + 2 * beat, sr, 0.18)
-            for bt in range(4):
-                _add(audio, hat, t0 + bt * beat, sr, 0.05)
-    names = [ROMAN[key][c] for c in chords]
-    return audio, names
-
-
-def write_wav(path, audio, sr=SR):
-    audio = audio / max(1e-9, np.abs(audio).max())
-    with wave.open(path, "wb") as wf:
-        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
-        wf.writeframes((audio * 0.8 * 32767).astype(np.int16).tobytes())
 
 
 if __name__ == "__main__":

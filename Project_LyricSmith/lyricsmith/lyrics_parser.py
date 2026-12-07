@@ -11,13 +11,11 @@ from lyricsmith import tamil_prosody as tamil
 FUNC = set("a an the of in on at to so and but or for with by as is are it its".split())
 
 
-
 # a role label needs ":" or "Part":  "Male:", "Males : hi", "Female Part"  (not "Male voices sing")
 LABEL = re.compile(r"^(males?|females?)\s*(?:(part)\b\s*:?|:)\s*(.*)$", re.I)
 
 ROLE = {"male": "male_solo", "males": "males_group",
         "female": "female_solo", "females": "females_group"}
-
 
 
 def read_lyrics(path):
@@ -31,11 +29,9 @@ def read_lyrics(path):
     return lines
 
 
-
 def require_notes(score, path=""):
     if not any(l["syllables"] for l in score):
         sys.exit(f"nothing to sing in {path or 'the lyrics'}: no words found")
-
 
 
 def end_punct(text):
@@ -43,7 +39,6 @@ def end_punct(text):
     t = re.sub(r"[\s~^_|*\d]+$", "", text.rstrip())
     m = re.search(r"([.,;:!?…]+)[~^_]*$", t)
     return m.group(1) if m else ""
-
 
 
 # ---------- 1. parse ----------
@@ -71,16 +66,13 @@ def parse(text):
     return out
 
 
-
 # consonant groups that can start an English syllable (for moon|light, lit|tle, un|der)
 ONSETS = set("bl br ch cl cr dr fl fr gl gr kn ph pl pr qu sc sh sk sl sm sn sp st sw th tr tw wh wr "
              "chr sch scr shr spl spr squ str thr".split())
 
 
-
 def _onset_ok(c):
     return len(c) <= 1 or c in ONSETS
-
 
 
 def syllables(word):
@@ -108,7 +100,6 @@ def syllables(word):
     return parts
 
 
-
 def build_line(line):
     """Split line into phrases at , ; : . ! ?  Return (phrases, end punctuation list).
     Any script counts as a word (Tamil too); tokens without letters are skipped."""
@@ -129,7 +120,6 @@ light night sky rain star stars sun moon free hope miss kiss die live tonight
 together goodbye darling baby""".split())
 
 SOUND = set("la na oh ooh hey yeah ya yo fa da ah uh mm hmm woah whoa ay aye ha ho oo".split())
-
 
 
 # ---------- read one line with markup ----------
@@ -175,7 +165,6 @@ def parse_line(line):
                           manual_drag=manual_drag, manual_rep=manual_rep,
                           slow=False, key=False, rise=False, reasons=[]))
     return tags, words
-
 
 
 def show(words, tags):
