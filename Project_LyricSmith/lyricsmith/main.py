@@ -6,8 +6,8 @@ tags; song_structure, melody_generator, tamil_prosody) -> WORLD vocal (vocal_ren
 
 Moved unchanged from sing_world.py's `if __name__ == "__main__":` block in refactor day 1
 (now the body of main()). Same flags. Run either:
-   .venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --tag _w1     (old command, still works)
-   .venv311\Scripts\python.exe -m lyricsmith.main --lyrics sing.txt --tag _w1
+   .venv311\\Scripts\\python.exe sing_world.py --lyrics sing.txt --tag _w1     (old command, still works)
+   .venv311\\Scripts\\python.exe -m lyricsmith.main --lyrics sing.txt --tag _w1
 """
 import argparse, json, os, sys, time
 import numpy as np

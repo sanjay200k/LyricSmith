@@ -28,21 +28,35 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 - sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
 - Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16) + `tests\test_expression.py` (18).
+  Golden: `tools\check_golden.py` must print SAME. Tag `v1-working` = pipeline before refactor day 1.
 - PROJECT_SCAN.txt = full reference (pipeline, flags, numbers, file:line). Old scans in `docs\`.
 
 ## File map
 | File | Purpose | Key functions |
 |---|---|---|
-| make_song.py | v2: lyrics -> 15 singer tricks -> score -> sine voice + backing | parse, syllables, build_line, annotate, voice_audio, pick_chords, backing_audio, write_wav |
-| delivery.py | markup language + auto rules -> score + report; 4 speed levels (LEVELS, BEAT_UNIT); melody squeezed to +-4 st | parse_line, auto_decide, speed_level, squeeze_notes, level_summary, show, build_score |
+| lyricsmith/ (refactor day 1) | the pipeline split into modules; code MOVED unchanged, old files re-export every name (ms.parse, sw.render_world still work). MODULE MAP with file:line in PROJECT_SCAN section 2 | |
+| lyricsmith/lyrics_parser.py | read lyrics, labels, markup, words, syllables | read_lyrics, parse, syllables, build_line, parse_line, show, FUNC, EMOTION, SOUND |
+| lyricsmith/tamil_prosody.py | Tamil front-end v0 (was text_frontend/tamil.py, now a shim) | normalize, split_aksharas, tag, romanize, holdable, hold_index |
+| lyricsmith/song_structure.py | stanzas, open/closed line ends, rests | is_closed, line_gap, line_info, split_stanzas, STANZA_GAP |
+| lyricsmith/template_engine.py | stub (Day 2) | |
+| lyricsmith/melody_generator.py | scales, note helpers, speed levels, squeeze to +-4 st | TONIC, SCALES, midi_hz, LEVELS, BEAT_UNIT, speed_level, squeeze_notes, level_summary |
+| lyricsmith/vocal_renderer.py | WORLD renderer (all of old sing_world except CLI); CACHE = one folder up = Project_LyricSmith/cache | tts_line, analyse, split_syllables, pitch_curve(_expr), plan_line, synth_line, render_world |
+| lyricsmith/audio_mixer.py | backing, vocal chain, LUFS/true peak/limiter, master, wav/mp3 writers; SR 44100 + PREVIEW_SR 22050 (= make_song.SR); warn/WARN | backing_audio, vocal_chain, lufs, limit, master, write_wav24, write_wav |
+| lyricsmith/main.py | sing_world CLI (main()); sing_world.py is now a thin wrapper | main |
+| make_song.py | annotate (15 singer tricks) + sine voice + CLI; re-exports moved names | annotate, voice_audio, utf8_console |
+| delivery.py | auto rules + build_score (main score builder, NOT split yet) + CLI; re-exports moved names | auto_decide, build_score, dump_syllables, add_tamil_flags |
 | sing_voice.py | ONE voice per song: edge says each line once, cut by WordBoundary times (sapi/espeak per word); equal word RMS, 15 ms crossfades, one pitch centre; pitch-shift + time-stretch to score; caps: stretch 3x (then vowel loop), shift +-4 st; WORLD shifter if pyworld | pick_voice, edge_line, word_spans, split_by_silence, rms_norm, synth_all, est_f0, hold_vowel, shift_stretch, world_shift_stretch, render_sung |
 | fit_template.py | templates (from templates.json, built-in fallback); feature-based auto pick with reason; fit lyrics; markup -> plan | WEIGHTS, load_templates, song_features, score_template, reason, choose, fit_line, fit_song, markup_to_plan |
-| text_frontend/tamil.py | Tamil front-end v0: normalize, akshara split, kuril/nedil/coda/weight tags, ISO-15919-ish romanizer, hold rules (HEAVY_CODA_HOLD) | normalize, split_aksharas, tag, romanize, holdable, hold_index |
+| text_frontend/tamil.py | shim -> lyricsmith/tamil_prosody.py | |
+| tools/check_golden.py + golden/ | refactor guard: renders tests/data/tamil_one.txt, compares score.json + sha256 of wav/mid/lrc/delivery -> SAME/DIFFERENT (`--make` rewrites golden) | |
 | expression.py + expression.json | phase A expression for sing_world (--expression on): scoop, drift, jitter, late vibrato, glide inside a word, release, phrase breaths, dynamics, humanize, gamaka v0; numbers in the json, clamped to LIMITS; own rng [seed, 0xE5] | load_config, Expr, phrases, humanize, pitch_parts, glide_span, gain_db_parts, breath_marks, breath_clip |
 | templates.json | editable templates + profiles + 8 mood word lists | |
 | sing.txt cat.txt hook.txt japan.txt lyrics.txt soft.txt angry.txt | sample lyrics (soft/angry have a UTF-8 BOM; lyrics.txt has Male/Males labels + Tanglish) | |
 
-Imports: make_song -> text_frontend.tamil; delivery -> make_song, tamil; sing_voice -> make_song, delivery; fit_template -> all three.
+Imports: old scripts -> lyricsmith.* (re-exports); delivery -> make_song, tamil; sing_voice -> make_song, delivery; fit_template -> all three.
+Inside lyricsmith/ only lyricsmith.* (+ expression in vocal_renderer; main.py also uses make_song/delivery/export, where build_score still lives).
+audio_mixer has no pyworld, so make_song/delivery still run in the old .venv (3.14).
+Not split yet (several jobs each; split later with a golden check): delivery.build_score, make_song.annotate, delivery.auto_decide.
 Outputs are written to the **current folder** as `score{tag}.json`, `preview{tag}.wav`,
 `delivery{tag}.txt/.json`, `sing{tag}.wav`, `plan{tag}.json`, `marked{tag}.txt`, `fit{tag}.txt`.
 Without `--tag` they overwrite `score.json` / `preview.wav`.
@@ -77,6 +91,8 @@ py sing_world.py ... [--expression on|off] [--gamaka] [--expr-config expression.
 py fit_template.py --list
 py fit_template.py --lyrics sing.txt [--template auto|ballad|...] [--sing] --tag _f1
 py fit_template.py --markup-to-plan marked_f1.txt      (writes plan_from_markup.json)
+.venv311\Scripts\python.exe -m lyricsmith.main ...      (same flags as sing_world.py)
+.venv311\Scripts\python.exe tools\check_golden.py      (SAME / DIFFERENT; run after every refactor step)
 ```
 Audit tip: run from a scratch folder with full script paths so committed outputs are not overwritten.
 

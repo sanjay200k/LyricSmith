@@ -1,6 +1,7 @@
 LYRICSMITH - PROJECT SCAN (single source of truth)
 ==================================================
-Date      : 2026-12-05 (scan); updated 2026-12-07 (expression phase A, see CHANGELOG)
+Date      : 2026-12-05 (scan); updated 2026-12-07 (expression phase A; refactor day 1 =
+            lyricsmith\ package, see CHANGELOG + MODULE MAP in section 2)
 Describes : git commit 4a4a2a1 (branch main) + this doc. Code was NOT changed by this scan.
 Folder    : F:\AI automation\LyricSmith\LyricSmith\MainFIle\LyricSmith\Project_LyricSmith
 Git root  : the PARENT folder (...\MainFIle\LyricSmith). Paths in git look like Project_LyricSmith/x.py
@@ -45,7 +46,9 @@ WHERE OUTPUTS GO
   Every script writes into the CURRENT folder. Run from out\ (git-ignored) so nothing
   lands in the project root. Names use --tag:  sing_world{tag}.wav/.mid/.lrc,
   score{tag}.json, delivery{tag}.txt. No --tag = sing_world.wav, score.json (overwritten).
-  TTS + WORLD cache: cache\ next to the scripts (always, wherever you run from).
+  TTS + WORLD cache: cache\ in the project folder (always, wherever you run from).
+  Since refactor day 1 the path is set in lyricsmith\vocal_renderer.py: CACHE goes ONE
+  folder up from lyricsmith\ (= Project_LyricSmith\cache, same folder as before).
 
 
 ======================================================================
@@ -173,6 +176,34 @@ date        commit   item                                                     fi
                        (replaced); score glide_from ignored at word starts.
                      - Tests: NEW test_expression 18 (limits per rule,
                        determinism, golden off-output). 30 + 16 still pass.
+2026-12-07  v1-working  git tag on 8a5f981 = frozen working pipeline (before refactor)  -
+2026-12-07  0d77557..   REFACTOR DAY 1 (pure move, no behaviour change):           NEW lyricsmith\ (8 files)
+            d77aca2     - NEW package lyricsmith\: lyrics_parser, tamil_prosody,  NEW tools\check_golden.py
+                       song_structure, template_engine (stub), melody_generator,  NEW golden\ (score.json,
+                       vocal_renderer, audio_mixer, main. Code MOVED byte for       hashes.json, README.md)
+                       byte (one commit per module); old files re-export every    make_song.py delivery.py
+                       moved name, so all commands, imports and tests are the     sing_world.py fit_template.py
+                       same. sing_world.py = imports + re-exports + main() call.  text_frontend\tamil.py
+                     - NEW: .venv311\Scripts\python.exe -m lyricsmith.main ...    .gitignore (!golden/score.json)
+                       (same flags as sing_world.py).
+                     - Only text edits inside moved code: module prefixes dropped
+                       where the name moved too (ms.SCALES/ms.TONIC in squeeze_notes,
+                       ms.LABEL in split_stanzas, ms.midi_hz x3 + ms.syllables in
+                       vocal_renderer); vocal_renderer.CACHE one folder up; new
+                       audio_mixer.PREVIEW_SR = 22050 (make_song.SR imports it),
+                       backing_audio/write_wav default sr=PREVIEW_SR (same value).
+                     - NOT moved (each does several jobs; split later with a golden
+                       check): delivery.build_score, make_song.annotate,
+                       delivery.auto_decide, make_song.voice_audio, sing_voice.py,
+                       fit_template.py templates (-> template_engine on Day 2);
+                       expression.py + export.py stay as they are.
+                     - Golden: tools\check_golden.py renders tests\data\tamil_one.txt
+                       (Pallavi, octave 0, seed 1, --backing) in a temp folder,
+                       compares score.json field by field + sha256 of wav/mid/lrc/
+                       delivery.txt -> SAME. Tests 30/16/18 pass. 10 CLI runs (make_song,
+                       delivery, fit_template, sing_world) gave 35 byte-identical files
+                       vs the v1-working tag (shared TTS cache needed: edge-tts audio for
+                       a NEW line can differ between downloads).
 
 
 ======================================================================
@@ -181,10 +212,16 @@ date        commit   item                                                     fi
 Sizes in bytes (folders: du). Kind: code / data / output / doc / config.
 IGN = git-ignored (checked with git check-ignore). TRK = tracked in git.
 
-CODE (all TRK)
-  make_song.py        23899  564 lines  parser, syllables, sine "robot" voice, backing, shared helpers
-  delivery.py         15208  319 lines  markup language + auto rules -> score + report (main score builder)
-  sing_world.py       44619 1010 lines  BEST renderer: edge-tts line -> WORLD -> re-sung -> chain -> master
+CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
+  make_song.py               315 lines  annotate (15 tricks), sine "robot" voice, utf8_console, CLI;
+                                        re-exports moved names (parse, syllables, backing_audio, SR ...)
+  delivery.py                307 lines  auto_decide + build_score (main score builder), dump_syllables,
+                                        CLI; re-exports moved names (parse_line, LEVELS, squeeze_notes ...)
+  sing_world.py               41 lines  thin wrapper: imports + re-exports lyricsmith.vocal_renderer /
+                                        audio_mixer, then lyricsmith.main.main() (old commands unchanged)
+  lyricsmith\                           the pipeline split into modules (MODULE MAP below)
+  tools\check_golden.py      golden check: SAME / DIFFERENT (--make rewrites golden\)
+  golden\                    score.json + hashes.json + README.md (reference run, TRK; no audio)
   expression.py       13713  303 lines  phase A expression rules (pitch parts, timing, gain, breaths)
   expression.json      1195             expression settings (CONFIG, TRK; clamped to expression.LIMITS)
   sing_voice.py       20047  460 lines  OLD renderer: one voice, edge line TTS cut to words (sapi/espeak
@@ -199,8 +236,51 @@ CODE (all TRK)
   tests\test_tamil.py        16 tests: Tamil splits/tags, hold rules, schema, MIDI/LRC, WORLD borders
   tests\test_expression.py   18 tests: expression limits per rule, determinism, --expression off = old
   tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
-  text_frontend\tamil.py     Tamil front-end v0 (normalize, aksharas, tags, romanizer, hold rules)
+  text_frontend\tamil.py     shim: re-exports lyricsmith\tamil_prosody.py (the Tamil front-end v0)
   text_frontend\__init__.py  package marker
+
+MODULE MAP (refactor day 1; name:line in the new file; old modules re-export these names)
+  lyricsmith\lyrics_parser.py  (178 lines; from make_song + delivery)
+    consts: FUNC LABEL ROLE ONSETS EMOTION SOUND
+    read_lyrics:21 require_notes:32 end_punct:37 parse:45 _onset_ok:74 syllables:78
+    build_line:103 parse_line:126 show:170
+  lyricsmith\tamil_prosody.py  (158 lines; from text_frontend/tamil.py (whole file))
+    consts: HEAVY_CODA_HOLD PULLI AYTHAM ZW VOWELS SIGNS KURIL NEDIL CONS SONORANT STOP
+    has_tamil:37 normalize:41 _units:49 split_aksharas:71 romanize:87 tag:99
+    syllables_tagged:123 holdable:127 hold_index:136 dump_word:155
+  lyricsmith\song_structure.py  (56 lines; from make_song + fit_template)
+    consts: STANZA_GAP
+    is_closed:13 line_gap:25 line_info:30 split_stanzas:40
+  lyricsmith\template_engine.py  (7 lines; from stub (Day 2))
+  lyricsmith\melody_generator.py  (87 lines; from make_song + delivery)
+    consts: TONIC SCALES BEAT_UNIT LEVELS PITCH_WINDOW NOTE_NAMES
+    midi_hz:18 speed_level:30 squeeze_notes:45 note_name:72 level_summary:77
+  lyricsmith\vocal_renderer.py  (706 lines; from sing_world)
+    consts: FP FPS CACHE VOICE F0_LO F0_HI TAMIL_HOLD_CODA CONS_CAP CORE_DROP_DB BREATH_DB
+    _key:32 _edge:36 _sapi:50 to_sr:60 tts_line:67 list_voices:94 _norm:104 align_words:108
+    snap_spans:128 analyse:149 kbin:163 band_db:168 frame_energy:172 vowel_like:177
+    vowel_strength:183 spectral_flux:191 flatness:199 features:205 find_nuclei:212
+    has_coda:227 has_onset:231 cut_in_valley:235 cut_between:258 syllable_cuts:281
+    vowel_core:301 split_syllables:325 drift_walk:337 map_syllable:345 interp_frames:369
+    note_midi:378 bridge:389 transition:396 add_vibrato:414 pitch_curve:429
+    pitch_curve_expr:449 warp_formant:472 shimmer:479 edge_air:488 syllable_gain:494
+    line_words:505 plan_line:518 synth_line:562 render_line:589 breath_noise:594
+    add_breaths:609 add_phrase_breaths:621 render_world:634 check_range:667 split_test:679
+    frame_report:694
+  lyricsmith\audio_mixer.py  (362 lines; from sing_world + make_song)
+    consts: SR PREVIEW_SR WARN COMBS ALLP ROMAN
+    warn:27 peaking:33 env_follow:40 block_db:51 deess:57 compress:69 _comb:78 _allpass:91
+    plate_reverb:107 vocal_chain:120 k_weighting:135 lufs:149 true_peak_track:170
+    true_peak_db:177 limit:181 master:197 write_wav24:214 write_mp3:223 pick_chords:239
+    _add:277 _pad:284 _bass:292 _kick:299 _snare:305 _hat:311 backing_audio:316
+    write_wav:350 smooth:358
+  lyricsmith\main.py  (107 lines; from sing_world __main__)
+    consts: ROOT
+    main:28
+  Import direction: old scripts -> lyricsmith.*; inside the package only lyricsmith.* plus
+  expression.py (vocal_renderer) and, in main.py, make_song/delivery/export/expression
+  (build_score etc. still live there). audio_mixer has no pyworld, so make_song still
+  runs in .venv (3.14).
 
 TEST DATA (TRK)
   tests\data\tamil_lines.txt  20 original Tamil lines (ழ ள ற ன ண, grantha, ஃ, doubles, [slow], ~~)
@@ -276,17 +356,19 @@ VENVS (pip list, 2026-12-05)
   py launcher also has Python 3.9 (unused).
 
 IMPORT CHECK
-  .venv311: all 8 modules import OK.
-  .venv   : make_song, delivery, sing_voice, fit_template, export, config OK;
-            sing_world + eval_voice FAIL (ModuleNotFoundError: pyworld) - expected.
+  .venv311: all 18 modules import OK (10 old + 8 lyricsmith.*; re-checked 2026-12-07).
+  .venv   : 14/18 OK; sing_world, eval_voice, lyricsmith.vocal_renderer, lyricsmith.main
+            FAIL (ModuleNotFoundError: pyworld) - expected.
 
 WHO USES WHAT
   numpy      : every .py except config/export
-  scipy      : sing_world.py (signal, ndimage.minimum_filter1d), eval_voice.py (signal)
-  pyworld    : sing_world.py:19 (harvest, stonemask, cheaptrick, d4c, synthesize), eval_voice.py:13
-  edge-tts   : sing_world.py:49 _edge (line + WordBoundary), :108 list_voices;
+  scipy      : lyricsmith\vocal_renderer.py (signal), lyricsmith\audio_mixer.py (signal,
+               ndimage.minimum_filter1d), eval_voice.py (signal)
+  pyworld    : lyricsmith\vocal_renderer.py (harvest, stonemask, cheaptrick, d4c, synthesize),
+               eval_voice.py:13
+  edge-tts   : lyricsmith\vocal_renderer.py:36 _edge (line + WordBoundary), :94 list_voices;
                sing_voice.py:211 _edge (line + WordBoundary, default engine)
-  soundfile  : sing_world.py:81 tts_line (read mp3), sing_voice.py:227 edge_line (read mp3)
+  soundfile  : lyricsmith\vocal_renderer.py:67 tts_line (read mp3), sing_voice.py:227 edge_line (read mp3)
   stdlib     : wave (all wav writing/reading), json, argparse, asyncio, hashlib, subprocess, struct
 
 EXTERNAL TOOLS
@@ -310,7 +392,9 @@ HARDWARE (checked)
 ======================================================================
 All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console().
 
---- sing_world.py  (best renderer, .venv311 only)  main at sing_world.py:868
+--- sing_world.py  (best renderer, .venv311 only)  main at lyricsmith\main.py:28
+    same flags:  .venv311\Scripts\python.exe -m lyricsmith.main ...   (since refactor day 1)
+    golden check: .venv311\Scripts\python.exe tools\check_golden.py  -> SAME / DIFFERENT
   --lyrics PATH     default sing.txt
   --bpm INT         default 80
   --scale           minor (default) | major | pentatonic
@@ -428,6 +512,9 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
 ======================================================================
 5. HOW IT WORKS - FULL PIPELINE (sing_world path)
 ======================================================================
+NOTE (refactor day 1): file:line refs below are from tag v1-working. The logic is unchanged
+but many functions moved into lyricsmith\ - find the current file:line in the MODULE MAP
+(section 2). Module prefixes like sing_world.x / make_song.x still work (re-exports).
 FLOW
   lyrics.txt
     |  make_song.read_lyrics (utf-8-sig)                         make_song.py:45
@@ -874,7 +961,8 @@ VOICE
    A 0.100-0.2125 | little 0.225-0.475 | cat 0.5-0.775 | with 0.8-0.95 | eyes 0.975-1.2125 |
    so 1.2375-1.45 | bright 1.4625-1.9125   (edge always says word 1 starts at 0.100 s)
 
-CACHE  cache\ next to sing_world.py
+CACHE  cache\ in the project folder (lyricsmith\vocal_renderer.py: CACHE = one folder up
+       from lyricsmith\, i.e. the same Project_LyricSmith\cache as before refactor day 1)
   key = sha1("voice|text")[:16]. Files: key.mp3, key.json (marks), key_world.npz (f0, sp, ap),
   key_sapi.wav (fallback only). Delete a file to force a re-download / re-analysis.
   Changing the text of a line (even markup that changes the words) = new key.
