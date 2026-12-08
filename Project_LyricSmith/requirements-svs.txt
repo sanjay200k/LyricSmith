@@ -1,0 +1,14 @@
+# .venv_svs: heavy venv for --renderer svc (separate from .venv311 / .venv). NOT installed yet.
+# Pins are written here AFTER the POC install works (pip freeze), like requirements.txt.
+#
+# Planned install (needs the user's OK: torch CUDA is ~2.5-3 GB):
+#   py -3.11 -m venv .venv_svs          (Seed-VC suggests Python 3.10; 3.10 is not installed here,
+#                                         3.11 is tried first and checked against its requirements.txt)
+#   $env:PIP_CACHE_DIR="F:\pipcache"; $env:HF_HOME="F:\hf"      (C: has only ~20 GB free)
+#   .venv_svs\Scripts\python.exe -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+#   git clone https://github.com/Plachtaa/seed-vc external\seed-vc
+#   .venv_svs\Scripts\python.exe -m pip install -r external\seed-vc\requirements.txt
+#   .env:  SVS_PYTHON=...\.venv_svs\Scripts\python.exe   SEEDVC_DIR=...\external\seed-vc
+#          SVC_REF_WAV=...\voices\me_ref.wav             (your own voice, 10-30 s)
+#
+# Licences: see LICENSES_MODELS.md

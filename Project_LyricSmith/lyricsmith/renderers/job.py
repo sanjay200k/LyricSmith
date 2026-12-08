@@ -1,0 +1,115 @@
+"""File contract between LyricSmith and heavy models in another venv (.venv_svs).
+
+LyricSmith writes job.json and runs:   <SVS_PYTHON> workers/<worker>.py job.json
+The worker writes out_wav and result.json ({"ok": bool, "error": str, "seconds": float, ...}).
+LyricSmith never imports torch: the heavy venv stays separate.
+
+Also: small WAV read/write + resample helpers (numpy; scipy if present).
+"""
+import json, os, subprocess, sys, time, wave
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+WORKERS = os.path.join(ROOT, "workers")
+
+
+def load_env():
+    """Read .env (config.load_env) so SVS_PYTHON / SEEDVC_DIR / SVC_REF_WAV can live there."""
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    try:
+        import config
+        config.load_env()
+    except ImportError:
+        pass
+
+
+def svs_python():
+    """Path of the heavy venv's python (env SVS_PYTHON, else ROOT/.venv_svs). None if missing."""
+    load_env()
+    p = os.environ.get("SVS_PYTHON") or os.path.join(ROOT, ".venv_svs", "Scripts", "python.exe")
+    return p if os.path.isfile(p) else None
+
+
+# ---------- wav helpers ----------
+def write_wav_mono(path, y, sr):
+    """Mono float -> 24-bit PCM WAV (stdlib wave)."""
+    y = np.clip(np.asarray(y, dtype=np.float64).ravel(), -1, 1)
+    q = (y * (2 ** 23 - 1)).round().astype("<i4")
+    raw = q.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+    with wave.open(path, "wb") as wf:
+        wf.setnchannels(1); wf.setsampwidth(3); wf.setframerate(sr)
+        wf.writeframes(raw)
+
+
+def read_wav_mono(path):
+    """WAV -> (mono float array, sr). soundfile if installed (any format), else stdlib PCM 16/24/32."""
+    try:
+        import soundfile as sf
+        y, sr = sf.read(path, dtype="float64", always_2d=True)
+        return y.mean(axis=1), sr
+    except ImportError:
+        pass
+    with wave.open(path, "rb") as wf:
+        ch, w, sr, n = wf.getnchannels(), wf.getsampwidth(), wf.getframerate(), wf.getnframes()
+        b = np.frombuffer(wf.readframes(n), dtype=np.uint8)
+    if w == 2:
+        y = b.view("<i2").astype(np.float64) / 2 ** 15
+    elif w == 3:
+        b = b.reshape(-1, 3)
+        q = (b[:, 0].astype(np.int32) | (b[:, 1].astype(np.int32) << 8) | (b[:, 2].astype(np.int32) << 16))
+        q = np.where(q >= 2 ** 23, q - 2 ** 24, q)
+        y = q.astype(np.float64) / (2 ** 23 - 1)
+    elif w == 4:
+        y = b.view("<i4").astype(np.float64) / 2 ** 31
+    else:
+        raise ValueError(f"{path}: {8 * w}-bit WAV not supported without soundfile")
+    return y.reshape(-1, ch).mean(axis=1), sr
+
+
+def resample(y, sr_in, sr_out):
+    if sr_in == sr_out:
+        return y
+    try:
+        from math import gcd
+        from scipy.signal import resample_poly
+        g = gcd(int(sr_in), int(sr_out))
+        return resample_poly(y, sr_out // g, sr_in // g)
+    except ImportError:                                  # numpy-only fallback (linear)
+        n = int(round(len(y) * sr_out / sr_in))
+        return np.interp(np.arange(n) * sr_in / sr_out, np.arange(len(y)), y)
+
+
+def fit_length(y, n):
+    """Pad with zeros or cut so the converted vocal lines up with the score timeline."""
+    return y[:n] if len(y) >= n else np.concatenate([y, np.zeros(n - len(y))])
+
+
+# ---------- running a worker ----------
+def run_worker(worker, job, workdir, timeout=1800):
+    """Write job.json in workdir, run the worker with the heavy venv's python, return result dict.
+    Never raises for worker failures: returns {"ok": False, "error": ...} instead."""
+    py = job.get("python") or svs_python()
+    if not py:
+        return {"ok": False, "error": "SVS_PYTHON not set and .venv_svs not found"}
+    os.makedirs(workdir, exist_ok=True)
+    job = dict(job, result_json=os.path.join(workdir, "result.json"))
+    jp = os.path.join(workdir, "job.json")
+    with open(jp, "w", encoding="utf-8") as f:
+        json.dump(job, f, ensure_ascii=False, indent=2)
+    t0 = time.time()
+    try:
+        p = subprocess.run([py, os.path.join(WORKERS, worker), jp], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"worker timed out after {timeout} s"}
+    with open(os.path.join(workdir, "worker.log"), "w", encoding="utf-8") as f:
+        f.write(p.stdout + "\n--- stderr ---\n" + p.stderr)
+    try:
+        with open(job["result_json"], encoding="utf-8") as f:
+            res = json.load(f)
+    except (OSError, ValueError):
+        res = {"ok": False, "error": f"worker exit {p.returncode}, no result.json; see "
+                                     f"{os.path.join(workdir, 'worker.log')}"}
+    res.setdefault("seconds", round(time.time() - t0, 1))
+    return res

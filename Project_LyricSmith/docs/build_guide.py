@@ -5,8 +5,8 @@ Run from anywhere:
 
 Needs (docs only, see docs/requirements-docs.txt): reportlab, uharfbuzz (Tamil shaping),
 matplotlib (flowcharts). pymupdf is optional (prints the page count).
-Steps: 1) draw 5 flowcharts with matplotlib -> docs/img/*.png
-          (pipeline, template, onset, tamil, audio)
+Steps: 1) draw 6 flowcharts with matplotlib -> docs/img/*.png
+          (pipeline, template, onset, tamil, audio, delivery)
        2) read the Markdown subset used by the guide (headings, paragraphs, - and 1. lists,
           pipe tables, ``` code, `code`, **bold**, images)
        3) ReportLab: cover (title, date, git short hash), table of contents with page
@@ -19,6 +19,7 @@ ROOT = os.path.dirname(HERE)
 MD = os.path.join(HERE, "LyricSmith_Guide.md")
 PDF = os.path.join(HERE, "LyricSmith_Guide.pdf")
 IMG = os.path.join(HERE, "img")
+GUIDE_VERSION = "2.0"   # raise when the guide changes (cover + footer)
 
 BLUE = "#1F4E9A"        # headings, boxes, table headers
 LIGHT = "#E9EFF9"       # light blue fill (code blocks, table stripes)
@@ -138,6 +139,20 @@ def draw_all():
         ("re-check", "loudness top-up\nwithin 0.1 LU"),
         ("files", "24-bit wav 44.1 kHz\nmp3 320k, mid, lrc"),
     ], os.path.join(IMG, "audio.png"), 4, "Vocal chain, mix and master (lyricsmith/audio_mixer.py)")
+    draw_flow([
+        ("lyrics .txt", "sing.txt, cat.txt ...\nblank line = stanza"),
+        ("song features", "fit_template\nsong_features"),
+        ("pick template", "choose + reason\ntemplates.json"),
+        ("fit lines", "fit_song, fit_line\ndrag / repeat / pause"),
+        ("marked_X.txt", "markup text\n(+ plan_X.json, fit_X.txt)"),
+        ("delivery", "parse_line, auto_decide\n(--auto off for marked)"),
+        ("score_X.json", "build_score\n4 speed levels"),
+        ("one edge voice", "sing_voice.edge_line\nwhole line, cached"),
+        ("cut into words", "word_spans\n(WordBoundary times)"),
+        ("equal loudness", "rms_norm -20 dBFS\n15 ms crossfades"),
+        ("stretch + pitch", "world_shift_stretch\n| shift_stretch (3x, +-4 st)"),
+        ("sing_X.wav", "render_sung\n(+ backing_audio)"),
+    ], os.path.join(IMG, "delivery.png"), 4, "Delivery path (fit_template -> delivery -> sing_voice)")
 
 
 # ---------------------------------------------------------------- 2. fonts + styles
@@ -421,7 +436,7 @@ def build():
         canv.setStrokeColor(colors.HexColor(BLUE)); canv.setLineWidth(0.6)
         canv.line(margin, 14 * mm, W - margin, 14 * mm)
         canv.setFont("Body", 8); canv.setFillColor(colors.HexColor(BLACK))
-        canv.drawString(margin, 10 * mm, f"LyricSmith - Complete Project Guide  ({h})")
+        canv.drawString(margin, 10 * mm, f"LyricSmith - Complete Project Guide  v{GUIDE_VERSION}  ({h})")
         canv.drawRightString(W - margin, 10 * mm, f"page {doc.page}")
         canv.restoreState()
 
@@ -441,13 +456,16 @@ def build():
     story = [Spacer(1, 75 * mm),
              Paragraph("LyricSmith - Complete Project Guide", S["cover"]), Spacer(1, 10),
              HRFlowable(width="100%", thickness=2, color=colors.HexColor(BLUE)), Spacer(1, 14),
+             Paragraph(f"Guide version {GUIDE_VERSION}", S["coversub"]),
              Paragraph(f"Date: {today}", S["coversub"]),
-             Paragraph(f"Version: git <font face='Mono'>{h}</font> (branch {branch})", S["coversub"]),
+             Paragraph(f"Code: git <font face='Mono'>{h}</font> (branch {branch})", S["coversub"]),
              Spacer(1, 14),
-             Paragraph("Lyrics in, sung vocal out: Tamil + English singing from text with rules, "
-                       "edge-tts and the WORLD vocoder, plus expression rules, the onset fix and "
-                       "the template engine (song skeleton only, never notes or lyrics). Every file, "
-                       "function, data format, command, test, number and open item.", S["body"]),
+             Paragraph("Lyrics in, delivery plan, sung vocal out: Tamil + English singing from text. "
+                       "Code decides which syllables are fast, normal, slow or hold (today by rules, "
+                       "later learned from song patterns: PLAN v4). Voice: edge-tts + the WORLD vocoder, "
+                       "expression rules, the onset fix and the template engine (song skeleton only, "
+                       "never notes or lyrics). Every file, function, data format, command, test, "
+                       "milestone and open item.", S["body"]),
              Spacer(1, 8),
              Paragraph("Rebuild: <font face='Mono'>.venv311\\Scripts\\python.exe docs\\build_guide.py</font>",
                        S["body"]),

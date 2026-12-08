@@ -55,6 +55,14 @@ def main():
     ap_.add_argument("--layout", default="compact", choices=["compact", "full"],
                      help="with --template: compact = sung sections until every lyric block is used; "
                           "full = whole template timeline")
+    ap_.add_argument("--renderer", default="world", choices=["world", "svc", "svs"],
+                     help="world = edge-tts + WORLD (default); svc = WORLD vocal + singing voice "
+                          "conversion in .venv_svs (needs --svc-ref); svs = singing model (not built "
+                          "yet, falls back to world)")
+    ap_.add_argument("--svc-ref", help="with --renderer svc: 10-30 s WAV of the target voice (your own); "
+                                       "default SVC_REF_WAV from .env")
+    ap_.add_argument("--svc-engine", default="seed-vc", choices=["seed-vc", "soulx"])
+    ap_.add_argument("--svc-steps", type=int, default=30, help="SVC diffusion steps (30-50 for singing)")
     dv.add_tamil_flags(ap_)
     a = ap_.parse_args()
     ms.utf8_console()
@@ -103,8 +111,16 @@ def main():
     elif a.gamaka:
         warn("--gamaka ignored: needs --expression on")
     print(f"singing {len(score)} lines with {a.voice} (WORLD, expression {a.expression}, onset fix {a.onset_fix}"
-          f"{' + gamaka' if expr and a.gamaka else ''}), wait...")
-    dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr, onset_fix=a.onset_fix == "on")
+          f"{' + gamaka' if expr and a.gamaka else ''}"
+          f"{'' if a.renderer == 'world' else ', renderer ' + a.renderer}), wait...")
+    if a.renderer == "world":                    # unchanged path (golden stays SAME)
+        dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr, onset_fix=a.onset_fix == "on")
+    else:
+        from lyricsmith.renderers import get_renderer
+        kw = dict(ref_wav=a.svc_ref, engine=a.svc_engine, steps=a.svc_steps) if a.renderer == "svc" else {}
+        dry = get_renderer(a.renderer, **kw).render_array(
+            score, a.voice, octave=a.octave, formant=a.formant, seed=a.seed, expr=expr,
+            onset_fix=a.onset_fix == "on", tag=a.tag)
     if expr is not None:
         print("expression:", expr.summary())
     st = vocal_chain(dry)

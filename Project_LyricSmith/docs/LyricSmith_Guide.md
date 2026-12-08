@@ -1,8 +1,12 @@
 # LyricSmith - Complete Project Guide
 
-Source of this guide: the code, files and git history at commit `89bf2ae` (branch `main`, 36 commits), plus commands run on 2026-12-07 (all 5 test files + the golden check). If something could not be checked, it says **unknown**. Items that come only from the owner's plan (not from the repo) are marked **plan only**.
+Guide version 2.0, 2026-12-08. Source of this guide: the code, files and git history at commit `528b9d8` (branch `main`, 37 commits; the code is the same as in `89bf2ae`, the last commit only changed this guide), plus commands run on 2026-12-08 (all 5 test files in both venvs + the golden check). If something could not be checked, it says **unknown**. Items that come only from the owner's plan (PLAN v4, milestones M1-M9) and not from the repo are marked **plan only** or **planned**. What changed in this version: chapter 19.
 
 ## 1. What LyricSmith is
+
+**Purpose in one line:** lyrics -> delivery plan -> sung audio.
+
+**Core rule:** which syllables are fast, normal, slow or hold must be decided by the code (later by a learned model), from patterns collected from real songs. It is **not** decided by hand. The manual markup (`love~~`, `fa*4` ...) is for **debugging only**. Today the decision is still made by hand-written rules (`delivery.auto_decide` and the old templates in `templates.json`). The learned version is PLAN v4 (chapter 16).
 
 LyricSmith turns written lyrics into a sung voice. It is a Python project. It uses rules, templates and a text-to-speech (TTS) voice. It does not use a trained AI singing model yet.
 
@@ -12,7 +16,7 @@ LyricSmith turns written lyrics into a sung voice. It is a Python project. It us
 
 **How, in one breath:** the program reads the lyrics, cuts words into syllables, decides where to pause, slow down, hold or get louder, and writes a melody. Then a Microsoft neural voice (edge-tts) speaks each line. The WORLD vocoder takes that speech apart, throws away the speaking pitch, stretches only the vowels, and puts the new melody in. A vocal chain (EQ, de-esser, compressor, reverb) and a master stage (loudness -14 LUFS, peak limit -1 dBTP) finish the sound.
 
-**New since the last guide (2026-12-07):**
+**New in the code on 2026-12-07 (no code changes since):**
 
 - **Expression phase A** (`expression.py` + `expression.json`): small human details on the sung pitch, timing and volume - scoop into notes, slow drift, tiny jitter, late vibrato, glide inside a word, release at phrase ends, breaths, phrase dynamics, humanized note starts, and an optional gamaka on long Tamil vowels. On by default (`--expression on`).
 - **Onset fix** (in `lyricsmith/vocal_renderer.py`): the first consonant of a syllable is copied unchanged and placed just **before** the beat, so the vowel lands on the beat. Pitch glides over voiced consonants, and cuts get 10 ms crossfades. On by default (`--onset-fix on`).
@@ -22,6 +26,26 @@ LyricSmith turns written lyrics into a sung voice. It is a Python project. It us
 **Why it exists:** to sing Tamil and English songs from text, with clear words, on a normal Windows PC, without a singing dataset or GPU. Tamil support is version 0 (2026-12-06): Tamil words are split into aksharas (Tamil syllables) and only long or heavy syllables may hold a long note.
 
 **Who it is for:** the owner, who is learning. Every step is a rule you can read in the code.
+
+### 1.1 Current state (2026-12-08)
+
+There are two ways to sing. Both are in the code and both work.
+
+| Part | What it does today | Where in the code |
+|---|---|---|
+| Best voice | `sing_world.py` (= `python -m lyricsmith.main`): WORLD resynthesis of a whole edge-tts line, vowels stretched, new melody, expression, onset fix. **Only in .venv311.** | `lyricsmith/vocal_renderer.py` `render_world` |
+| Delivery path (older voice) | `fit_template.py` -> `delivery.py` -> `sing_voice.py`: one voice per song, cut into word clips (section 2.1) | `sing_voice.render_sung` |
+| One voice per song | edge-tts says each **whole line once**. The line is cut into words by the edge WordBoundary times. Every word clip is set to the same loudness (-20 dBFS RMS). Clips are joined with 15 ms crossfades. One pitch centre for the song. | `edge_line`, `word_spans`, `rms_norm`, `render_sung` |
+| Voice choice | `--voice` > `EDGE_VOICE` in `.env` > `en-US-JennyNeural` (sing_voice). sing_world default: `en-US-GuyNeural`. | `sing_voice.pick_voice`; `lyricsmith/main.py` |
+| 4 speed levels | Every syllable gets one length: fast 0.25, normal 0.5, slow 0.75, hold 1.25 beat (`LEVELS` 0.5 / 1 / 1.5 / 2.5 x `BEAT_UNIT` 0.5) | `lyricsmith/melody_generator.py` `LEVELS`, `BEAT_UNIT`, `speed_level` |
+| Stretch cap | A clip is never stretched more than **3x** (`MAX_STRETCH`). A longer note loops the steady middle of the vowel. | `sing_voice.hold_vowel`, `shift_stretch` |
+| Pitch cap | Total pitch shift per clip is at most **+-4 semitones** (`MAX_SHIFT`). The melody itself is squeezed to +-4 st. | `sing_voice.render_sung`; `melody_generator.squeeze_notes` |
+| Shifter | `--shifter auto`: WORLD (keeps formants) if pyworld is installed = **.venv311**; phase vocoder fallback in **.venv** (3.14) | `world_shift_stretch`, `shift_stretch`, `pick_shifter` |
+| Templates | **One template per song.** `--template auto` scores all 10 templates and picks the best, and prints the top 3 with a reason line. | `fit_template.song_features`, `score_template`, `choose`, `reason` |
+| Template data | `templates.json` (10 templates + 8 mood word lists, editable). Broken file -> built-in list + WARN. | `fit_template.load_templates` |
+| Folders | `out/` = renders (git-ignored). `reference_song/`, `patterns/`, `voices/` exist, are **empty**, and are not used by the code yet: reserved for PLAN v4 (git-ignored except `patterns/`). | `.gitignore` |
+| Keys | `.env` (git-ignored) holds keys and settings; `config.load_env()` reads `GOOGLE_TTS_API_KEY`, `ELEVENLABS_API_KEY`, `EDGE_VOICE`, `PIPER_MODEL` (only sing_voice calls it). | `config.py` |
+| Who decides speeds | Rules: `delivery.auto_decide` + template patterns (`fit_template.fit_line`). **Not learned yet.** | PLAN v4 phase 3 |
 
 ## 2. How it works - big picture
 
@@ -54,6 +78,24 @@ LyricSmith turns written lyrics into a sung voice. It is a Python project. It us
 
 There are also two older renderers. `make_song.py` makes a sine "robot" preview. `sing_voice.py` cuts TTS speech into words and bends them with a phase vocoder (or WORLD). `sing_world.py` / `python -m lyricsmith.main` is the best renderer.
 
+### 2.1 Delivery path: lyrics -> fit_template -> plan/marked -> delivery -> sing_voice -> wav
+
+![Delivery path](img/delivery.png)
+
+| Step | What happens | File and function | Output |
+|---|---|---|---|
+| 1. Read | Lyrics, stanzas (blank line) | `fit_template.py` main, `split_stanzas` | - |
+| 2. Measure the song | Syllables per line, repeats, sound words, mood words, energy, `!` `?`, line ends | `fit_template.song_features` | printed |
+| 3. Pick ONE template | Score every template (syl, pattern, mood, repeat, energy); best wins; top 3 + reason printed. `--template ID` forces one. | `score_template`, `choose`, `reason` | `template:`, `reason:` lines |
+| 4. Fit each line | Match the line to a pattern (`x` slots, `X` favourite holds, `\|` pause). Spare slots become drags or a repeat; a pause may be added. | `fit_song`, `fit_line` | `marked{tag}.txt`, `plan{tag}.json`, `fit{tag}.txt` |
+| 5. Delivery | Markup -> speeds, volume, pauses. For a marked file use `--auto off` so the auto rules do not add more. | `delivery.parse_line`, `auto_decide`, `build_score` | `score{tag}.json`, `delivery{tag}.txt/.json` |
+| 6. Sing | One edge voice per song, whole line, cut by word times, equal loudness, stretch + pitch to the score, crossfades | `sing_voice.render_sung` (`edge_line`, `word_spans`, `rms_norm`, `world_shift_stretch` or `shift_stretch`) | `sing{tag}.wav` |
+| 6b. Backing | Optional chords, bass, drums | `audio_mixer.backing_audio` (`--backing`) | mixed in |
+
+Two ways to run it: `fit_template.py --sing` does steps 1-6 in one go (it calls `delivery.build_score` with auto rules off, then `sing_voice.render_sung`). Or run `fit_template.py`, edit `marked{tag}.txt` if you want, then `sing_voice.py --lyrics marked{tag}.txt --auto off` (the script prints this command).
+
+Note: `plan{tag}.json` is written but **no renderer reads it** (open item O6). The marked text is what gets sung. The same marked file can also be sung by the best voice: `sing_world.py --lyrics marked{tag}.txt --auto off`.
+
 ## 3. Folder and file map
 
 ### 3.1 Tree (no venvs, no `out/`, no `cache/` contents)
@@ -74,11 +116,11 @@ Project_LyricSmith/              (git root is the PARENT folder)
       analyze.py         reference WAV -> template.json (+ report)
       fit.py             template.json + lyrics -> score.json
       schema.py          validator (forbids note / lyrics keys)
-  make_song.py         annotate (15 tricks), sine voice, CLI; re-exports moved names
+  make_song.py         OLD preview: annotate (15 tricks), sine "robot" voice, CLI; re-exports moved names
   delivery.py          auto rules + build_score + CLI; re-exports moved names
   sing_world.py        THIN WRAPPER: re-exports + lyricsmith.main.main()
-  sing_voice.py        OLD renderer: TTS words + phase vocoder / WORLD per clip
-  fit_template.py      old delivery templates, auto pick, markup -> plan
+  sing_voice.py        OLDER renderer (delivery path): one edge voice, word clips, vocoder / WORLD
+  fit_template.py      delivery templates, auto pick + reason, marked text + plan JSON
   expression.py        expression phase A rules
   expression.json      expression settings (clamped to expression.LIMITS)
   export.py            score -> .mid + .lrc
@@ -86,7 +128,7 @@ Project_LyricSmith/              (git root is the PARENT folder)
   config.py            tiny .env loader
   text_frontend/
     __init__.py        package marker
-    tamil.py           SHIM: re-exports lyricsmith/tamil_prosody.py
+    tamil.py           SHIM (old path): re-exports lyricsmith/tamil_prosody.py
   tools/
     check_golden.py    golden check: SAME / DIFFERENT
     debug_onsets.py    onset diagnosis table + PNGs (out/debug_onsets/)
@@ -111,14 +153,16 @@ Project_LyricSmith/              (git root is the PARENT folder)
   README.md  CLAUDE.md  PROJECT_SCAN.txt  TODO_TAMIL.md
   HOW_IT_WORKS.txt  VOICE_NOTES.txt  FIX_REPORT.txt
   .gitignore  .env.example  .claude/settings.json
-  Documentation/       LyricSmith_Easy_Guide.pdf, LyricSmith_Project_Scan.pdf (older PDFs)
-  docs/                THIS guide (.md + .pdf + _prev.pdf), build_guide.py, img/,
+  Documentation/       OLD PDFs (2026-12-05, no source): LyricSmith_Easy_Guide.pdf,
+                       LyricSmith_Project_Scan.pdf. Out of date; replaced by THIS guide
+  docs/                THIS guide (.md + .pdf + _prev.pdf = previous build), build_guide.py, img/,
                        template_schema.md, sections_override.example.json,
                        requirements-docs.txt, PROJECT_SCAN_2026-12-04_old.txt
   cache/               edge-tts mp3 + word times + WORLD npz, and stems/<sha16>/ from Demucs
                        (255 files, 394 MB on 2026-12-07, git-ignored)
   out/                 renders (227 files, 390 MB, git-ignored)
-  patterns/ reference_song/ voices/ files/ files3/   folders not used by the code
+  patterns/ reference_song/ voices/   EMPTY, not used by the code yet (reserved for PLAN v4)
+  files/ files3/       OLD unpacked zips (git-ignored), not used
 ```
 
 ### 3.2 Every file: purpose, who calls it, what it calls
@@ -136,11 +180,11 @@ Project_LyricSmith/              (git root is the PARENT folder)
 | `lyricsmith/template_engine/fit.py` (404) | Template + lyrics -> score.json | main (`--template`), user (`python -m ...fit`), tests | delivery.build_score, lyrics_parser, tamil_prosody, melody_generator, schema |
 | `lyricsmith/template_engine/schema.py` (128) | Template validator | analyze, fit, tests | stdlib |
 | `expression.py` (303) | Expression phase A rules | vocal_renderer, main, tests, tools/debug_onsets | numpy, expression.json |
-| `make_song.py` (315) | annotate + sine voice + CLI; **re-exports** parse, syllables, backing_audio, SR ... | delivery, main, fit_template, sing_voice, tests | lyricsmith.* |
+| `make_song.py` (315) | **Old preview** (sine voice). annotate + sine voice + CLI; **re-exports** parse, syllables, backing_audio, SR ... | delivery, main, fit_template, sing_voice, tests | lyricsmith.* |
 | `delivery.py` (307) | auto_decide + build_score (main score builder) + CLI; **re-exports** parse_line, LEVELS, squeeze_notes ... | main, template_engine.fit, sing_voice, fit_template, tests | make_song, lyricsmith.* |
 | `sing_world.py` (41) | **Thin wrapper**: imports + re-exports vocal_renderer / audio_mixer names, then `lyricsmith.main.main()` | user (CLI), tools/check_golden, tests | lyricsmith.main |
 | `text_frontend/tamil.py` (4) | **Shim**: `from lyricsmith.tamil_prosody import *` (+ `_units`) | old imports | lyricsmith.tamil_prosody |
-| `sing_voice.py` (543) | Old renderer: one voice, edge line cut into words, phase vocoder or WORLD per clip | user (CLI), fit_template `--sing`, tests | make_song, delivery, config, sing_world (optional) |
+| `sing_voice.py` (543) | **Older renderer** (delivery path, section 2.1): one voice, edge line cut into words, phase vocoder or WORLD per clip | user (CLI), fit_template `--sing`, tests | make_song, delivery, config, sing_world (optional) |
 | `fit_template.py` (490) | 10 old delivery templates, auto pick, marked lyrics + plan JSON | user (CLI), tests | make_song, delivery, sing_voice, templates.json |
 | `export.py` (121) | Score -> MIDI (lyrics + notes) and LRC | main, user (CLI), tests | stdlib only |
 | `eval_voice.py` (85) | Pitch error, voiced %, peak, true peak, LUFS of a WAV vs its score | user (CLI) | sing_world, pyworld, scipy |
@@ -154,7 +198,9 @@ Project_LyricSmith/              (git root is the PARENT folder)
 | `requirements.txt`, `requirements-template.txt` | Pinned packages + licence notes | pip | - |
 | `PROJECT_SCAN.txt` | Full reference ("single source of truth") | people | - |
 | `TODO_TAMIL.md` | 14 Tamil cases not guessed in v0 | people | - |
-| `.env.example`, `.env` | Key names / secrets. Not opened for this guide (deny rule). Contents **unknown**. | config.py | - |
+| `.env.example`, `.env` | Key names / secrets. Not opened for this guide (deny rule). The key names config.py reads: `GOOGLE_TTS_API_KEY`, `ELEVENLABS_API_KEY`, `EDGE_VOICE`, `PIPER_MODEL`. | config.py | - |
+| `Documentation/*.pdf` | **Old** guides from 2026-12-05 (no source file). Out of date: use this guide. | people | - |
+| `docs/PROJECT_SCAN_2026-12-04_old.txt` | **Old** scan, kept for history | people | - |
 
 ## 4. File-by-file deep dive
 
@@ -579,7 +625,7 @@ Extra keys when the score comes from the template engine (`--template`): line ke
 
 ### 5.2 Lyrics markup language
 
-Read by `delivery.parse_line`. Times at bpm 80 (1 beat = 0.75 s). Speed levels: 1 = 0.25 beat, 2 = 0.5, 3 = 0.75, 4 = 1.25 beat.
+**Debug only.** The project rule is that the code decides the delivery, not hand markup (chapter 1). Markup is for testing one effect, or for checking what `fit_template.py` decided (`marked{tag}.txt` is written in this language). Read by `delivery.parse_line`. Times at bpm 80 (1 beat = 0.75 s). Speed levels: 1 = 0.25 beat, 2 = 0.5, 3 = 0.75, 4 = 1.25 beat.
 
 | Write | Example | Effect |
 |---|---|---|
@@ -616,6 +662,36 @@ Template lyrics: blocks start with a tag line `[pallavi]`, `[charanam]`, `[hook]
 Each template: `id`, `name`, `bpm`, `scale`, `patterns` (3 strings: `x` = syllable slot, `X` = favourite hold slot, `|` = pause), `dynamics` per stanza (soft / normal / loud), `extra_pref`, `end_drag`, `allow_repeat`, `mood` (words), `speed` (slow / normal / fast), `profile` {`syl` [lo, hi], `repeat`, `mood` group, `energy` 0..1}. A broken or missing file prints WARN and uses the built-in list in `fit_template.py`.
 
 Note: these are the **old** delivery templates of `fit_template.py`. They are not the same as the template engine's `*.template.json` (5.4).
+
+Auto pick (`--template auto`): each template gets a score = `-1.0 x syl miss - 0.3 x pattern cost + 2.0 x mood share + 1.0 x repeat match + 1.0 x energy match` (`fit_template.WEIGHTS`). The highest score wins. The printed reason line looks like: `lullaby: 7 syl/line fits 6-9 range, 3 calm words, no repeats, low energy (0.10 vs 0.1)`.
+
+### 5.3b plan JSON (`plan{tag}.json`, `plan_from_markup{tag}.json`)
+
+Written by `fit_template.py` (`fit_song`) and by `fit_template.py --markup-to-plan FILE` (`markup_to_plan`). **No renderer reads it yet** (O6): it is a readable record of the delivery decisions.
+
+```
+{"song": {"template": "lullaby", "speed": "slow", "bpm": 66, "scale": "pentatonic",
+          "lang": "en", "stanzas": 2, "reason": "lullaby: 7 syl/line fits ..."},
+ "lines": [{"id": 1, "stanza": 1, "text": "...", "pattern": "xxxxxxxxXX", "slots": 10,
+            "syllables": 8, "extras": 2, "surplus": 0, "tags": ["soft"],
+            "words": [{"w": "sleep", "punct": "", "dur": 2, "repeat": 1, "vol": -4,
+                       "pitch": "mid", "pause_after": 0.0}, ...]}]}
+```
+
+| Key | Meaning |
+|---|---|
+| `song.template`, `song.speed` | Template id and its speed (slow / normal / fast). `custom` + `normal` from `--markup-to-plan` |
+| `song.bpm`, `song.scale`, `song.reason` | Tempo, scale, why this template (not in `--markup-to-plan` output) |
+| `song.lang`, `song.stanzas` | Always `en` today; number of stanzas |
+| `lines[].id`, `stanza`, `text` | Line number (1-based), stanza (1-based), text without markup |
+| `pattern`, `slots`, `syllables`, `extras`, `surplus` | Chosen pattern, its slot count, sung syllables, spare slots, missing slots (fit_template only) |
+| `tags` | Line tags such as `soft`, `loud` |
+| `words[].w`, `punct` | Word and its punctuation |
+| `words[].dur` | 1 + number of drags (`~`) |
+| `words[].repeat` | Repeat count (`*N`) |
+| `words[].vol` | dB offset: soft -4, normal 0, loud +4 (`VOL`); `^` / `_` add +-4 in markup_to_plan |
+| `words[].pitch` | `up` (on `?`), `fall` (last word of a closed line), else `mid` |
+| `words[].pause_after` | Beats of rest: 0.4 after `\|`, 0.35 after `, ; :`, else 0 |
 
 ### 5.4 template.json (template engine, schema v1)
 
@@ -927,6 +1003,13 @@ Package: `lyricsmith/template_engine/` (`analyze.py`, `fit.py`, `schema.py`). Co
 - Reference songs live in `refs/` (**private**, git-ignored); Demucs stems live in `cache/stems/` (git-ignored). Never commit them.
 - `templates/fa_fa_fa.template.json` is tracked in git (abstract, no notes / lyrics); its `.report.txt` is git-ignored.
 
+**Copyright note for the whole project (also for PLAN v4):**
+
+- Learn **statistics** from songs (how often a syllable is held, where pauses fall, slot lengths). Never copy a melody, and never store a song's notes or lyrics as a pattern.
+- Use **legal audio only**: your own recordings, songs you own or have the right to analyse, or datasets whose licence allows it. Check and write down every dataset licence before use.
+- **No voice cloning without permission.** A singer's voice is only used as a target voice with that person's written OK.
+- No scraping of copyrighted lyrics or audio. Reference audio, stems and pattern files made from them stay private (git-ignored).
+
 ### 10.2 analyze: reference WAV -> template.json
 
 Run in `.venv311` with `requirements-template.txt` installed (torch CPU, demucs, librosa, torchcrepe).
@@ -1006,7 +1089,36 @@ For this guide only (not used by the project): reportlab 5.1.3, matplotlib 3.11.
 
 **Windows notes:** outputs go to the **current folder**: run from `out\` with `..\script.py` so the project root stays clean. Write Tamil lyrics files in **PyCharm** - PowerShell 5 breaks Tamil paste. PowerShell 5.1 has no `&&`: use `cmdA; if ($?) { cmdB }`.
 
-### 11.2 sing_world.py / python -m lyricsmith.main (best renderer)
+### 11.1b Which venv runs what (checked 2026-12-08)
+
+| Script | .venv311 (Python 3.11) | .venv (Python 3.14) |
+|---|---|---|
+| `sing_world.py`, `python -m lyricsmith.main` | **yes - BEST VOICE** | no (needs pyworld) |
+| `sing_voice.py` | yes, WORLD shifter (better) | yes, phase vocoder fallback |
+| `fit_template.py` (+ `--sing`) | yes (WORLD shifter) | yes (vocoder) |
+| `delivery.py`, `make_song.py`, `export.py` | yes | yes |
+| `python -m lyricsmith.template_engine.fit` | yes | yes |
+| `python -m lyricsmith.template_engine.analyze` | yes (needs `requirements-template.txt`) | no |
+| `eval_voice.py`, `tools/check_golden.py`, `tools/debug_onsets.py` | yes | no |
+| `docs/build_guide.py` (this PDF) | yes | no |
+
+The delivery path in both venvs (run from `out\`):
+
+```
+..\.venv311\Scripts\python.exe ..\fit_template.py --list
+..\.venv311\Scripts\python.exe ..\fit_template.py --lyrics ..\sing.txt --template auto --tag _f1
+..\.venv311\Scripts\python.exe ..\sing_voice.py --lyrics marked_f1.txt --auto off --bpm 66 --scale pentatonic --tag _f1
+..\.venv311\Scripts\python.exe ..\sing_world.py --lyrics marked_f1.txt --auto off --bpm 66 --scale pentatonic --tag _f1
+..\.venv311\Scripts\python.exe ..\fit_template.py --lyrics ..\sing.txt --sing --tag _f2
+..\.venv311\Scripts\python.exe ..\fit_template.py --markup-to-plan marked_f1.txt
+..\.venv\Scripts\python.exe ..\fit_template.py --lyrics ..\sing.txt --sing --shifter vocoder --tag _f3
+..\.venv\Scripts\python.exe ..\delivery.py --lyrics ..\sing.txt --bpm 80 --tag _s1
+..\.venv\Scripts\python.exe ..\make_song.py --lyrics ..\japan.txt --bpm 90 --tag _x
+```
+
+Use the `--bpm` and `--scale` that `fit_template.py` prints in its "sing it:" line (above: the `lullaby` template picked for sing.txt = 66 bpm, pentatonic). All lines above were run on 2026-12-08 and finished with exit code 0.
+
+### 11.2 sing_world.py / python -m lyricsmith.main (best renderer, .venv311 only)
 
 Both commands take the same flags (`lyricsmith/main.py:28`).
 
@@ -1098,17 +1210,19 @@ Own lyrics into a template (see 10.5).
 
 Run each file with `.venv311\Scripts\python.exe tests\<file>.py` and the golden check with `.venv311\Scripts\python.exe tools\check_golden.py`.
 
-**Result on 2026-12-07 (this guide, HEAD 89bf2ae):**
+**Result on 2026-12-08 (this guide, HEAD 528b9d8), run from a scratch folder:**
 
-| File | Tests | Result | Time |
+| File | Tests | .venv311 (3.11) | .venv (3.14): passed / of those SKIP (no pyworld) |
 |---|---|---|---|
-| `tests/test_basic.py` | 30 | 30/30 passed | 6 s |
-| `tests/test_tamil.py` | 16 | 16/16 passed | 2 s |
-| `tests/test_expression.py` | 18 | 18/18 passed | 4 s |
-| `tests/test_template.py` | 21 | 21/21 passed | 18 s |
-| `tests/test_onset.py` | 11 | 11/11 passed | 3 s |
-| **Total** | **96** | **96/96 passed**, no SKIP lines (pyworld installed, lines in `cache/`) | |
-| `tools/check_golden.py` | - | **SAME** | |
+| `tests/test_basic.py` | 30 | 30/30 passed | 30/30, 4 SKIP |
+| `tests/test_tamil.py` | 16 | 16/16 passed | 16/16, 1 SKIP |
+| `tests/test_expression.py` | 18 | 18/18 passed | 18/18, 4 SKIP |
+| `tests/test_template.py` | 21 | 21/21 passed | 21/21, 2 SKIP |
+| `tests/test_onset.py` | 11 | 11/11 passed | 11/11, 11 SKIP |
+| **Total** | **96** | **96/96 passed**, no SKIP | **96/96, 22 SKIP** (74 really run, 0 fail) |
+| `tools/check_golden.py` | - | **SAME** | not run (needs pyworld) |
+
+A SKIP counts as "passed" in the tiny runner. So in .venv, read the SKIP count too.
 
 ### 12.1 Golden check
 
@@ -1272,9 +1386,13 @@ Not re-measured for this guide: a fresh `eval_voice` run with expression + onset
 
 ## 14. Git history
 
-Branch: `main`. HEAD: `89bf2ae`. 36 commits in total. Tag `v1-working` (on `8a5f981`). Working tree: clean except the new `docs/LyricSmith_Guide_prev.pdf` and this guide's files (not committed). Git root is the parent folder.
+Branch: `main`. HEAD: `528b9d8`. 37 commits in total. Tag `v1-working` (on `8a5f981`). Working tree before this guide v2.0: clean. Git root is the parent folder.
 
-Last 30 commits, grouped (newest group first):
+Last commits, grouped (newest group first):
+
+**Guide v1 (2026-12-07)**
+
+- `528b9d8` "8:02_12/07/26": guide .md/.pdf, build_guide.py, flowcharts (docs only, no code change)
 
 **Onset fix (2026-12-07)**
 
@@ -1327,7 +1445,7 @@ Last 30 commits, grouped (newest group first):
 - `4a4a2a1` final: fix report, voice notes, how-it-works, CLAUDE.md
 - `3aa2266` phase 4: repo hygiene (untrack outputs/zips/.idea, pinned requirements, README, tests)
 
-Older (not in the last 30): `a17db5f` phase 3, `e9007d5` phase 2, `3437714` phase 1, `554b605` phase 0, `4336c29`, `bce7c0d`. The "phase 0-4" in those messages is the fix-round plan, not the product phases of chapter 16.
+Older (not in the last 30): `a17db5f` phase 3, `e9007d5` phase 2, `3437714` phase 1, `554b605` phase 0, `4336c29`, `bce7c0d`. The "phase 0-4" in those messages is the fix-round plan, not the PLAN v4 phases of chapter 16.
 
 ## 15. Known issues and open items
 
@@ -1335,6 +1453,8 @@ Older (not in the last 30): `a17db5f` phase 3, `e9007d5` phase 2, `3437714` phas
 
 | Issue | What we know | Source |
 |---|---|---|
+| **Drag choice feels wrong** | Which syllable is dragged, held or sung fast is still chosen by hand-written rules (`delivery.auto_decide`, `fit_template.fit_line` priorities: last word, emotion words, longest content word, favourite `X` slots). It often drags the wrong word. Fix = PLAN v4 phases 1-3 (learn it from song patterns). | owner report (2026-12-08) |
+| **Voice not yet attractive** | Words are clear-ish, but the sound is not pleasant to listen to yet (milestone M4 fails now). Fix = PLAN v4 phase 7 (real singing model). | owner report (2026-12-08) |
 | Robotic base voice | Still a speaking TTS voice re-pitched by WORLD: speech timbre, no singer's formant (O1). Expression + onset fix help the movement, not the timbre. | PROJECT_SCAN 11 O1 |
 | Fast-tempo consonant spill | **Not measured in the repo.** The onset fix leads consonants before the beat using the rest, then up to half of the previous note; at 80 bpm the consonant time scale was 1.00. At fast tempos the consonant (max 120 ms) may take a large part of a short previous note. Owner-reported; check with `tools/debug_onsets.py` at a fast bpm. | owner report; `consonant_leads` |
 | Auto section labels are guesses | pallavi = most repeated group, singletons <= 8 bars = bridge; downbeat phase, 4/4 vs 12/8 vs 6/8, voiced-bar thresholds tuned on one song. Fix with `--sections-override`. | PROJECT_SCAN 11 O16 |
@@ -1385,31 +1505,85 @@ A search for TODO, FIXME, XXX and HACK in the .py files found only template patt
 | Template | Legato / melisma = one slot; a nedil stays on a short slot only when the line has no room to merge (warning); `--backing` plays straight 4/4 bars on 12/8 templates |
 | Docs | README `[slow]`/`[fast]` text is out of date (section 5.2). PROJECT_SCAN O16 says templates are not committed; git now tracks `templates/fa_fa_fa.template.json` |
 
-## 16. Status vs plan
+## 16. Roadmap: PLAN v4
 
-The phase names A-D come from the owner's plan. Only "expression phase A" appears in the repo (commit `c5428e8`); Phases B, C and D are **plan only** - no code, no files, no flags in the repo.
+PLAN v4 is the owner's plan (**plan only** unless ticked). A box is ticked only when the repo has proof. Goal of the plan: the code learns from real song patterns which syllables are fast, normal, slow or hold (chapter 1, core rule).
 
-| Item | Status | Proof |
-|---|---|---|
-| Phase A: expression | **Done** | `expression.py` + `expression.json`, `--expression/--gamaka/--expr-config`, 18 tests pass, commit `c5428e8` |
-| Onset fix | **Done** | `vocal_renderer` onset functions, `--onset-fix`, 11 tests pass, commit `89bf2ae` |
-| Template engine v0 | **Done (v0)** | `lyricsmith/template_engine/`, `--template/--layout`, 21 tests pass, commits `68152b7`..`762e672`. Heuristics open (O16) |
-| Refactor day 1 + golden | **Done** | `lyricsmith/` package, `tools/check_golden.py` SAME |
-| Tamil front-end | **Done (v0), open items** | 16 tests pass; 14 grammar items open in TODO_TAMIL.md |
-| Phase B: Seed-VC voice conversion | **Not started** | plan only: no code, no `--svc-ref` flag |
-| Phase C: DiffSinger / SoulX singing model | **Not started** | plan only: no code or model files |
-| Phase D: own Tamil singer data | **Not started** | plan only: no dataset or recordings in the repo |
-| Quality gate (listener test) | **Not done** | No listener results in the repo; 96 automated tests pass |
+### 16.1 Phases
+
+**Phase 0 - Decisions**
+
+- [x] Python version: 3.11 for heavy / ML work (`.venv311`, pyworld, torch CPU); 3.14 `.venv` only for light scripts. Proof: both venvs exist, `requirements.txt`.
+- [ ] GPU: GTX 1650 4 GB is in the PC (PROJECT_SCAN), but no CUDA torch is installed and no decision is written down.
+- [ ] Data source for patterns (which songs / files, which licence): not decided in the repo.
+
+**Phase 1 - UltraStar / KAR pattern extractor** (**planned**)
+
+- [ ] Read UltraStar `.txt` and karaoke `.kar` (MIDI with lyrics) files that you may legally use.
+- [ ] Turn each sung syllable into a row: length in beats, held or not, position in line, pause after.
+
+**Phase 2 - SQLite pattern database** (**planned**)
+
+- [ ] One SQLite file (Python's built-in `sqlite3`, no new library) in `patterns/` (folder exists, empty).
+- [ ] Tables for songs (source + licence), lines and syllables. Statistics only, no melodies.
+
+**Phase 3 - Features + learned speed model + nearest pattern match** (**planned**)
+
+- [ ] Features per syllable: stress, vowel length, word type, position, punctuation, line length.
+- [ ] A small learned model picks speed level 1-4, replacing `delivery.auto_decide` behind a new flag (old flags stay).
+- [ ] Nearest-pattern match: find the stored line most like the new line and copy its speed shape.
+- Today instead: hand rules (`auto_decide`) + 10 hand-made templates (`templates.json`).
+
+**Phase 4 - mp3 analysis in .venv311**
+
+- [x] Demucs vocal split (`template_engine/analyze.py`, CPU, `cache/stems/`).
+- [x] pYIN pitch: `analyze --pitch pyin` (default is torchcrepe; pyin is also the fallback).
+- [ ] Forced alignment with the **known lyrics** (which syllable is sung when): not in the code. analyze finds onsets only, without lyrics.
+- [ ] mp3 input: analyze reads files with soundfile; only WAV is used and tested so far.
+
+**Phase 5 - Optional LLM meaning features** (**planned**)
+
+- [ ] Ask an LLM which words carry the meaning or emotion, as extra features for phase 3. Key only from an environment variable. Optional: the pipeline must work without it.
+
+**Phase 6 - Tamil**
+
+- [x] Tamil front-end v0: aksharas, kuril / nedil, coda, hold rules (`lyricsmith/tamil_prosody.py`, 16 tests).
+- [x] ta-IN edge voices work (`--voice ta-IN-PallaviNeural`).
+- [ ] 14 open grammar cases (TODO_TAMIL.md, 15.2).
+- [ ] Tanglish helper, Tamil word lists for auto rules (O13).
+- [ ] Native speaker approval (milestone M6).
+
+**Phase 7 - Better singing voice** (**planned**)
+
+- [ ] Try DiffSinger or ACE-Step (separate venv, check model + weights licence, check it fits a 4 GB GPU or CPU).
+- [ ] Keep the WORLD renderer as the fallback.
+
+### 16.2 Milestones M1-M9
+
+Status as given by the owner (2026-12-08), with a note where the repo says something different.
+
+| # | Milestone | Status | Note from the repo |
+|---|---|---|---|
+| M1 | Runs on my PC | **Done** | 96/96 tests pass in .venv311, golden SAME (chapter 12) |
+| M2 | Words clear: 3 of 4 listeners understand every word | Open | No listener results in the repo yet |
+| M3 | Delivery matches intent, speeds learned from patterns | Open | Speeds come from rules today (PLAN v4 phases 1-3) |
+| M4 | Attractive sound: average rating 7/10 on 10 songs | Open - **fails now** | No ratings stored in the repo |
+| M5 | Learned speed model beats hand rules on my rating | Open | No learned model yet (phase 3) |
+| M6 | Tamil and Tanglish sung right (native speaker approves) | Not started | Tamil v0 exists; no approval yet |
+| M7 | Edit loop works (manual markup, debug only) | **Done** | Edit `marked_X.txt`, then sing it with `--auto off` (2.1). Loading an edited `score.json` (`--score`) is **not** in the code (O12) |
+| M8 | Clean project: CLAUDE.md, README, requirements, tests pass, old outputs moved to `old/` | Partly done | Docs, requirements and tests exist; there is no `old/` folder yet and old `marked_*`, `fit_*`, `plan_*`, `delivery_*` outputs still sit in the project root (git-ignored) |
+| M9 | One command: lyrics in, good mp3 out (a friend makes a song alone) | Far | `sing_world.py` already writes an mp3 in one command, but the sound is not "good" yet (M4) |
 
 ## 17. Next steps
 
-In this order (from the owner's plan; none started in the repo):
+In PLAN v4 order. Nothing here is started in the repo.
 
-1. **Record a reference voice**: a short clean recording of the target singer (own voice or with permission), for voice conversion.
-2. **Seed-VC pass + `--svc-ref` flag**: convert the WORLD vocal to the reference voice (Phase B). New flag only; old flags stay. Check the model and weights licence first, and whether it runs on this PC (GTX 1650 4 GB / CPU, Python 3.11).
-3. **Write own lyrics to the template**: `[pallavi]`/`[charanam]` lyrics in `songs/` (in PyCharm) that fit `templates/fa_fa_fa.template.json` without fit warnings.
-4. **Listener test**: native Tamil listeners score clarity and naturalness (A/B: expression + onset fix on vs off, with vs without Seed-VC). Write the scores into a file in the repo.
-5. **Second template song**: analyze a second reference song (kept private in `refs/`), with a section override by ear, to check that the template heuristics are not tuned to one song.
+1. **Phase 0:** write down the decisions: data source + its licence, GPU yes / no, Python 3.11 for ML.
+2. **Phase 1:** a small UltraStar `.txt` reader first (plain text, easy), with a test on one legal file.
+3. **Phase 2:** store the rows in `patterns/patterns.sqlite` (git-ignored if it holds data from other people's songs).
+4. **Phase 3:** count how often each syllable type is held. Compare the counts with `auto_decide`, then try a learned model behind a new flag.
+5. **Listener tests** for M2 and M4: write the scores into a file in the repo.
+6. **M8 clean-up:** move old outputs into `old/` (outputs only, no code).
 
 ## 18. Glossary
 
@@ -1445,6 +1619,16 @@ In this order (from the owner's plan; none started in the repo):
 | crossfade | A short overlap where one sound fades out while the next fades in; here 10 ms at every WORLD cut. |
 | Demucs | Meta's music source separation model (`htdemucs`): splits a song into vocals and accompaniment. Code MIT; weights licence not verified. |
 | CREPE | A neural pitch tracker; `torchcrepe` is its PyTorch version (MIT, weights bundled). Used by analyze. |
-| Seed-VC | An open-source voice conversion model (turns one voice into another from a short reference). Planned for Phase B; not in the repo; licence to be checked. |
+| DiffSinger / ACE-Step | Open singing-voice models (sing from notes + lyrics). PLAN v4 phase 7; not in the repo; licence to be checked. |
+| UltraStar / KAR | Karaoke file formats with notes + syllable timing (UltraStar `.txt`, `.kar` = MIDI with lyrics). PLAN v4 phase 1 reads them. |
+| pYIN | A classic pitch tracker (librosa). `analyze --pitch pyin`. |
+| forced alignment | Finding exactly when each known lyric syllable is sung in a recording. PLAN v4 phase 4; not in the code. |
 | gamaka | A Carnatic pitch ornament; here v0: one up-and-back step on a held nedil note (`--gamaka`). |
 | golden check | A saved reference run; after a code change the new output must be the SAME. |
+
+## 19. Change log of this guide
+
+| Date | Version | Changes |
+|---|---|---|
+| 2026-12-08 | 2.0 | Purpose + core rule (code decides speeds, markup = debug only). New 1.1 Current state. New 2.1 Delivery path + flowchart (`img/delivery.png`). File map marks old / unused files and the old `Documentation/` PDFs. New 5.3b plan JSON + auto-pick formula. Markup marked debug only. New 11.1b venv table + delivery-path commands. Tests re-run in both venvs (12). Copyright note for the whole project (10.1). Owner-reported problems added (15.1). Chapter 16 is now PLAN v4 (phases 0-7 as checklists) + milestones M1-M9; old Phase A-D table and Seed-VC next steps removed. Cover shows the guide version. Git info updated to `528b9d8`. |
+| 2026-12-07 | 1.x | Guide at `89bf2ae`: expression, onset fix, template engine, refactor day 1 (previous build = `LyricSmith_Guide_prev.pdf`). |

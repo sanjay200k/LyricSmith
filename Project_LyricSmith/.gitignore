@@ -50,7 +50,17 @@ voices/
 *.mp3
 !golden/score.json
 
+# --renderer svc/svs: heavy venv, cloned model repos, model weights (never commit)
+.venv_svs/
+external/
+models/
+
 # reference songs + stems (private, never commit)
 refs/
 cache/stems/
 templates/*.report.txt
+
+# singer audio for SVC tests (private, never commit)
+input_voice_data/
+*.m4a
+*.flac

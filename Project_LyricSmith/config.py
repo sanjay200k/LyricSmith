@@ -9,7 +9,8 @@ but only when the key is not already set. Never prints values.
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KEYS = ["GOOGLE_TTS_API_KEY", "ELEVENLABS_API_KEY", "EDGE_VOICE", "PIPER_MODEL"]
+KEYS = ["GOOGLE_TTS_API_KEY", "ELEVENLABS_API_KEY", "EDGE_VOICE", "PIPER_MODEL",
+        "SVS_PYTHON", "SEEDVC_DIR", "SOULX_DIR", "SVC_REF_WAV"]       # --renderer svc (lyricsmith/renderers)
 
 
 def load_env(path=None):
