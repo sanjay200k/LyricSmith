@@ -75,6 +75,7 @@ def run(name, y, sr, **kw):
     src = os.path.join(TMP, name + ".wav")
     write(src, y, sr)
     out = os.path.join(TMP, "voices")
+    kw.setdefault("spk_pick", None)                     # no CAMPPlus subprocess in unit tests
     return pv.prepare(src, name, out, quiet=True, **kw), out
 
 

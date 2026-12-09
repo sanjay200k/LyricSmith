@@ -97,6 +97,17 @@ def cosine(a, b):
     return float(a @ b / d) if d > 0 else 0.0
 
 
+def loo_scores(embs):
+    """leave-one-out speaker check: each embedding's mean cosine similarity to the OTHER ones.
+    The highest = the most typical sound of the singer (an odd slice scores low)."""
+    E = np.asarray(embs, dtype=np.float64)
+    if len(E) < 2:
+        return [1.0] * len(E)
+    E = E / (np.linalg.norm(E, axis=1, keepdims=True) + 1e-12)
+    S = E @ E.T
+    return [round(float((S[i].sum() - S[i, i]) / (len(E) - 1)), 4) for i in range(len(E))]
+
+
 def pitch_stats(f0_base, f0_test, tol_st=0.5):
     """two f0 tracks (Hz, 0 = unvoiced, same hop) -> {median_st, within_pct, frames}.
     median_st = median of 12*log2(test/base) over frames voiced in both."""

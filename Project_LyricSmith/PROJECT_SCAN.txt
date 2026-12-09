@@ -424,6 +424,41 @@ date        commit   item                                                     fi
                        job.json now has cfg_rate, length_adjust 1.0, chunk_lines,
                        setting{}, grouped chunks + score_chunks (per line) + lines
                        (line texts). Golden SAME (world path untouched).
+2026-12-09  (this)      v3.2 PHASE 2 - CLARITY RETRY + SEED: worker refactor           workers\svc_worker.py
+                       convert_ranges() (old per-chunk loop + OOM ladder, reused for  lyricsmith\renderers\svc.py
+                       retries), seed_all() before every chunk with seed + chunk      lyricsmith\main.py
+                       start sample (python/numpy/torch/cuda RNGs -> same seed =      NEW tests\test_asr_retry.py (9,
+                       same take whatever the grouping). asr_retry(): whisper-small       mocked, all venvs)
+                       (eval_svc.Models, CPU, loaded once per process) per lyric
+                       line (score_chunks) vs strip_markup(line text): WER (en) /
+                       CER (ta). err > 0.25 en / 0.60 ta (or job asr_max) -> that
+                       line ONCE more alone with svc_settings.next_quality (15->25,
+                       25->30, 30->30 with seed+7919), equal-power splice() over
+                       the line padding, kept only if err drops. ASR failure =
+                       warning + "skipped", never a failed render. result.json:
+                       seed, asr{lines[{line,text,lang,hyp,err,limit,retried,kept,
+                       retry_steps,hyp_retry,err_retry}],retries,kept,mean_err,
+                       seconds}, retries, retry_s; retry chunks carry retry_line.
+                       Flags: --svc-seed (1234), --no-asr-retry, --svc-asr-max.
+                       Golden SAME.
+2026-12-09  (this)      v3.2 PHASE 3 - VOICE MATCH: prepare_voice quality_report()      tools\prepare_voice.py
+                       (clip %, noise floor = 5th pct frame dB, SNR = median voiced   NEW tools\spk_pick.py (.venv_svs)
+                       dB - floor, length after trim, speech ratio = voiced frames);  tools\eval_svc.py (loo_scores)
+                       warns clip > 1 %, length < 20 s or > 60 s, SNR < 25 dB,         NEW lyricsmith\pitch_gap.py
+                       speech < 50 %, each with plain-English fix advice ->            lyricsmith\main.py
+                       info.json quality{}. Leave-one-out speaker pick: clip-free     NEW tests\test_voice_match.py (10)
+                       candidates embedded with CAMPPlus in .venv_svs                 tests\test_prepare_voice.py
+                       (tools\spk_pick.py, CPU, subprocess), score = mean cosine to
+                       the others, best -> NAME_ref.wav; info.json spk_pick{method,
+                       picked, scores, changed}, chosen.candidate, cand spk_loo.
+                       No .venv_svs / error = candidate 1 + reason. --no-spk-pick.
+                       pitch_gap: suggest_semitone (round(ref - song), +-12),
+                       in_key (nearest multiple of 12: a voice-only shift keeps the
+                       backing's key only in whole octaves), median_f0 (numpy
+                       autocorr) / wav_median_midi when the ref has no info.json.
+                       sing_world --renderer svc always prints "svc pitch gap: ...";
+                       NEW --auto-pitch applies it (with --backing: in-key octave
+                       value; an explicit --svc-semitone wins). Golden SAME.
 
 
 ======================================================================
@@ -693,6 +728,12 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --svc-steps INT   SVC diffusion steps, default None = from --svc-quality (old default 15)
   --svc-cfg FLOAT   classifier-free guidance rate, default None = preset (0.9; old 0.7)
   --svc-chunk-lines INT  lyric lines per Seed-VC chunk, default None = preset (old 1)
+  --svc-seed INT    sampling seed, default 1234 (same seed + settings = same take; per chunk
+                    seed + start sample)
+  --no-asr-retry    skip the per-line whisper clarity check (default: check + 1 retry per bad line)
+  --svc-asr-max X   per-line error limit for the retry (default 0.25 WER en / 0.60 CER ta)
+  --auto-pitch      apply the printed pitch-gap suggestion as --svc-semitone (with --backing
+                    only whole octaves = stays in key); explicit --svc-semitone wins
                     .env keys: SVS_PYTHON, SEEDVC_DIR, SOULX_DIR, SVC_REF_WAV (config.KEYS)
   Tamil: use --voice ta-IN-PallaviNeural --octave 0 (range check warns, O4).
   writes: sing_world{tag}.wav (24-bit stereo 44.1k), sing_world{tag}.mp3 (if ffmpeg),

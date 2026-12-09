@@ -23,6 +23,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from lyricsmith import audio_mixer as am                     # lufs, true_peak_db (BS.1770)
 from lyricsmith.renderers import job as jb                    # write_wav_mono, resample
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from eval_svc import loo_scores  # noqa: E402,F401  (numpy-only helper; re-exported for tests)
 
 SR = 44100
 HOP_S = 0.010                       # analysis hop (10 ms)
@@ -279,6 +281,60 @@ def loud_gain(seg, target):
     return g, L, limited
 
 
+# ---------- reference quality report ----------
+QUALITY_LIMITS = {"clip_pct": 1.0, "min_s": 20.0, "max_s": 60.0, "min_snr_db": 25.0, "min_speech": 0.5}
+
+
+def quality_report(fdb, f0, clip, gate, length_s):
+    """recording quality in plain numbers + plain-English advice.
+    clipping % of frames, noise floor (5th percentile frame dB, dBFS), SNR = median voiced dB - floor,
+    length (s, after trimming silence at the ends), speech ratio = voiced frames / all frames."""
+    v = (fdb > gate) & (f0 > 0)
+    floor = float(np.percentile(fdb, 5)) if len(fdb) else -120.0
+    sig = float(np.percentile(fdb[v], 50)) if v.any() else floor
+    q = {"clip_pct": round(100 * float(np.mean(clip)) if len(clip) else 0.0, 2),
+         "noise_floor_dbfs": round(floor, 1), "snr_db": round(sig - floor, 1),
+         "length_s": round(float(length_s), 1), "speech_ratio": round(float(v.mean()) if len(v) else 0.0, 3)}
+    L, warn, advice = QUALITY_LIMITS, [], []
+    if q["clip_pct"] > L["clip_pct"]:
+        warn.append(f"clipping in {q['clip_pct']} % of frames (> {L['clip_pct']:g} %)")
+        advice.append("The recording is too loud and distorts. Record again with the input gain lower, "
+                      "or 10-20 cm further from the mic; peaks should stay below about -6 dBFS.")
+    if q["length_s"] < L["min_s"]:
+        warn.append(f"only {q['length_s']} s of voice (< {L['min_s']:g} s)")
+        advice.append("Too short for a stable voice match. Sing 30-60 s: two verses or a chorus twice.")
+    elif q["length_s"] > L["max_s"]:
+        warn.append(f"{q['length_s']} s of voice (> {L['max_s']:g} s)")
+        advice.append("Longer than needed. It still works (only the best 10-30 s are used), but 30-60 s of "
+                      "your clearest singing is enough and quicker to check.")
+    if q["snr_db"] < L["min_snr_db"]:
+        warn.append(f"noisy: SNR {q['snr_db']} dB (< {L['min_snr_db']:g} dB), noise floor "
+                    f"{q['noise_floor_dbfs']} dBFS")
+        advice.append("Background noise is high. Record in a quiet room (soft furnishings, fan off), "
+                      "close to the mic.")
+    if q["speech_ratio"] < L["min_speech"]:
+        warn.append(f"voice in only {100 * q['speech_ratio']:.0f} % of the time (< {100 * L['min_speech']:.0f} %)")
+        advice.append("Long pauses or noise without voice. Cut long silences, or just sing continuously.")
+    q["ok"] = not warn
+    q["warnings"], q["advice"] = warn, advice
+    return q
+
+
+def spk_pick_subprocess(paths):
+    """embed the candidate files with CAMPPlus in .venv_svs (tools/spk_pick.py) -> loo scores.
+    Raises RuntimeError with the reason when .venv_svs/Seed-VC is not available."""
+    jb.load_env()
+    py = jb.svs_python()
+    if not py:
+        raise RuntimeError("no .venv_svs (SVS_PYTHON): speaker pick skipped")
+    p = subprocess.run([py, os.path.join(ROOT, "tools", "spk_pick.py"), *paths], capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=600)
+    line = next((ln for ln in reversed(p.stdout.splitlines()) if ln.startswith("{")), None)
+    if p.returncode != 0 or not line:
+        raise RuntimeError(f"spk_pick failed (exit {p.returncode}): {(p.stderr or p.stdout)[-300:]}")
+    return json.loads(line)["scores"]
+
+
 # ---------- main ----------
 def demucs_vocal(path_wav):
     """Vocal stem via the template engine's Demucs (already installed in .venv311; CPU)."""
@@ -291,7 +347,10 @@ def demucs_vocal(path_wav):
     return y
 
 
-def prepare(src, name, out_dir, min_s=10.0, max_s=30.0, target=-20.0, use_demucs=False, quiet=False):
+def prepare(src, name, out_dir, min_s=10.0, max_s=30.0, target=-20.0, use_demucs=False, quiet=False,
+            spk_pick=spk_pick_subprocess):
+    """spk_pick: callable(candidate wav paths) -> leave-one-out scores (CAMPPlus in .venv_svs by
+    default); None = keep the signal-score order (candidate 1 = reference)."""
     say = (lambda *a: None) if quiet else print
     os.makedirs(out_dir, exist_ok=True)
     y, info = load_audio(src)
@@ -351,28 +410,51 @@ def prepare(src, name, out_dir, min_s=10.0, max_s=30.0, target=-20.0, use_demucs
     for old in os.listdir(cdir):
         if old.endswith(".wav"):
             os.remove(os.path.join(cdir, old))
-    cand_info = []
+    cand_info, cand_audio, cand_paths = [], [], []
     for k, c in enumerate(segs, 1):
         seg = cut(yt, c["a"], c["b"])
         g, L, lim = loud_gain(seg, target)
         seg = seg * 10 ** (g / 20)
         p = os.path.join(cdir, f"{k}.wav")
         jb.write_wav_mono(p, seg, SR)
+        cand_paths.append(p)
+        cand_audio.append((seg, L, lim))
         cand_info.append({"file": f"{name}_candidates/{k}.wav", "start_s": round(off + c["a"] * HOP_S, 2),
                           "end_s": round(off + c["b"] * HOP_S, 2), "score": round(c["score"], 3),
                           "voiced_ratio": round(c["stats"]["voiced"], 3),
                           "pitch_jitter_st": round(c["stats"]["steady_st"], 3),
                           "snr_db": round(c["stats"]["snr_db"], 1),
                           "lufs": round(am.lufs(seg[None], SR), 1), "peak_limited": bool(lim)})
-        if k == 1:
-            ref, ref_lufs_in, ref_lim = seg, L, lim
+
+    # e2) leave-one-out speaker pick among the clip-free candidates (CAMPPlus, .venv_svs)
+    pick, pick_info = 0, {"method": "signal score (candidate 1)"}
+    ok_idx = [i for i, c in enumerate(segs) if c["score"] >= 0]
+    if spk_pick is None:
+        pick_info["reason"] = "turned off (--no-spk-pick)"
+    elif len(ok_idx) < 2:
+        pick_info["reason"] = "fewer than 2 clip-free candidates"
+    else:
+        try:
+            sc = [float(s) for s in spk_pick([cand_paths[i] for i in ok_idx])]
+            best = max(range(len(ok_idx)), key=lambda t: (sc[t], -t))   # tie -> better signal score
+            pick = ok_idx[best]
+            for t, i in enumerate(ok_idx):
+                cand_info[i]["spk_loo"] = round(sc[t], 4)
+            pick_info = {"method": "leave-one-out speaker similarity (CAMPPlus)", "picked": pick + 1,
+                         "scores": {str(i + 1): round(sc[t], 4) for t, i in enumerate(ok_idx)},
+                         "changed": pick != 0}
+        except Exception as e:                           # noqa: BLE001  (no .venv_svs etc.: keep order)
+            pick_info["reason"] = str(e)[:300]
+            say(f"speaker pick skipped: {str(e)[:200]}")
+    ref, ref_lufs_in, ref_lim = cand_audio[pick]
     ref_p = os.path.join(out_dir, f"{name}_ref.wav")
     jb.write_wav_mono(ref_p, ref, SR)
     g_full, _, _ = loud_gain(yt, target)
     jb.write_wav_mono(full_p, yt * 10 ** (g_full / 20), SR)
 
     # f) info
-    best = segs[0]
+    best = segs[pick]
+    quality = quality_report(fdb_t, f0_t, clip_t, gate, dur_t)
     vf = f0_t[(fdb_t > gate) & (f0_t > 0)]
     bv = f0_t[best["a"]:best["b"]]
     bv = bv[(fdb_t[best["a"]:best["b"]] > gate) & (bv > 0)]
@@ -403,11 +485,12 @@ def prepare(src, name, out_dir, min_s=10.0, max_s=30.0, target=-20.0, use_demucs
         "music_indicators": {k: round(v, 3) for k, v in ind.items()},
         "vocal_separation": separated,
         "trimmed": {"start_s": round(off, 2), "end_s": round(b0 * HOP_S, 2)},
-        "chosen": {"start_s": cand_info[0]["start_s"], "end_s": cand_info[0]["end_s"],
-                   "duration_s": round(cand_info[0]["end_s"] - cand_info[0]["start_s"], 2)},
+        "chosen": {"candidate": pick + 1, "start_s": cand_info[pick]["start_s"], "end_s": cand_info[pick]["end_s"],
+                   "duration_s": round(cand_info[pick]["end_s"] - cand_info[pick]["start_s"], 2)},
+        "spk_pick": pick_info, "quality": quality,
         "pitch_range_all": rng(vf), "pitch_range_ref": rng(bv),
         "voiced_ratio": round(best["stats"]["voiced"], 3),
-        "loudness": {"ref_lufs_before": round(ref_lufs_in, 1), "ref_lufs": cand_info[0]["lufs"],
+        "loudness": {"ref_lufs_before": round(ref_lufs_in, 1), "ref_lufs": cand_info[pick]["lufs"],
                      "ref_true_peak_dbtp": round(am.true_peak_db(ref[None]), 2), "peak_limited": bool(ref_lim)},
         "confidence": conf, "candidates": cand_info, "warnings": warns,
     }
@@ -442,7 +525,20 @@ def report(j, use_demucs):
           + ("  (limited by peak)" if L["peak_limited"] else ""))
     for k, ci in enumerate(j["candidates"], 1):
         print(f"cand {k}   {ci['start_s']:>7} .. {ci['end_s']:<7} score {ci['score']}  voiced {ci['voiced_ratio']}"
-              f"  jitter {ci['pitch_jitter_st']} st  snr {ci['snr_db']} dB")
+              f"  jitter {ci['pitch_jitter_st']} st  snr {ci['snr_db']} dB"
+              + (f"  speaker {ci['spk_loo']}" if "spk_loo" in ci else "")
+              + ("  <- reference" if k == j["chosen"].get("candidate", 1) else ""))
+    sp = j.get("spk_pick", {})
+    print(f"pick     {sp.get('method')}" + (f": {sp['reason']}" if sp.get("reason") else "")
+          + (" (changed from candidate 1)" if sp.get("changed") else ""))
+    q = j.get("quality")
+    if q:
+        print(f"quality  clipping {q['clip_pct']} %, noise floor {q['noise_floor_dbfs']} dBFS, SNR {q['snr_db']} dB, "
+              f"length {q['length_s']} s, voice {100 * q['speech_ratio']:.0f} % of the time -> "
+              + ("OK" if q["ok"] else "CHECK"))
+        for w, adv in zip(q["warnings"], q["advice"]):
+            print("WARN    ", w)
+            print("  fix:  ", adv)
     for w in j["warnings"]:
         print("WARN    ", w)
     print(f"confidence {j['confidence']}")
@@ -465,12 +561,16 @@ def main(argv=None):
     ap.add_argument("--target-lufs", type=float, default=-20.0)
     ap.add_argument("--demucs", action="store_true",
                     help="if music is detected, split the vocal with Demucs (already in .venv311)")
+    ap.add_argument("--no-spk-pick", action="store_true",
+                    help="keep candidate 1 (signal score) as the reference; default: pick the candidate "
+                         "most similar to the others (CAMPPlus speaker embedding, needs .venv_svs)")
     a = ap.parse_args(argv)
     if not os.path.isfile(a.src):
         raise SystemExit(f"not found: {a.src}")
     if not all(c.isalnum() or c in "_-" for c in a.name):
         raise SystemExit("--name: letters, digits, _ and - only")
-    j = prepare(a.src, a.name, a.out_dir, a.min_s, a.max_s, a.target_lufs, a.demucs)
+    j = prepare(a.src, a.name, a.out_dir, a.min_s, a.max_s, a.target_lufs, a.demucs,
+                spk_pick=None if a.no_spk_pick else spk_pick_subprocess)
     report(j, a.demucs)
     return 0
 

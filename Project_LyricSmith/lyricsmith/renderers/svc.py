@@ -22,7 +22,7 @@ from lyricsmith.audio_mixer import SR, warn
 from lyricsmith.renderers.base import Renderer
 from lyricsmith.renderers.world import WorldRenderer
 from lyricsmith.renderers import job as jb
-from lyricsmith.svc_settings import resolve_svc, group_chunks, SVC_PRESETS, QUALITIES  # noqa: F401
+from lyricsmith.svc_settings import resolve_svc, group_chunks, SVC_PRESETS, QUALITIES, DEFAULT_SEED  # noqa: F401
 
 ENGINES = ("seed-vc", "soulx")
 VOICES_DIR = os.path.join(jb.ROOT, "voices")
@@ -128,7 +128,8 @@ class SvcRenderer(Renderer):
 
     def __init__(self, ref_wav=None, engine="seed-vc", steps=None, semitone=0, workdir=None,
                  world=None, runner=None, keep_dry=True, server="auto", gate=True,
-                 quality=None, cfg_rate=None, chunk_lines=None):
+                 quality=None, cfg_rate=None, chunk_lines=None, seed=DEFAULT_SEED, asr_retry=True,
+                 asr_max=None):
         if engine not in ENGINES:
             raise ValueError(f"unknown SVC engine {engine!r}; choose from {', '.join(ENGINES)}")
         jb.load_env()
@@ -137,6 +138,8 @@ class SvcRenderer(Renderer):
         self.steps, self.cfg_rate = self.setting["steps"], self.setting["cfg_rate"]
         self.chunk_lines = self.setting["chunk_lines"]
         self.engine, self.semitone = engine, float(semitone)
+        self.seed = DEFAULT_SEED if seed is None else int(seed)
+        self.asr_retry, self.asr_max = bool(asr_retry), asr_max
         self.workdir = workdir or os.path.join(jb.ROOT, "out", "svc_work")
         self.world = world or WorldRenderer()
         self.real_runner = runner is None
@@ -163,7 +166,8 @@ class SvcRenderer(Renderer):
              "out_wav": os.path.abspath(out_wav), "ref_wav": os.path.abspath(self.ref_wav),
              "f0_condition": True, "auto_f0_adjust": False, "semitone": self.semitone,
              "steps": self.steps, "cfg_rate": self.cfg_rate, "length_adjust": 1.0,
-             "chunk_lines": self.chunk_lines, "sr_hint": SR,
+             "chunk_lines": self.chunk_lines, "sr_hint": SR, "seed": self.seed,
+             "asr_retry": self.asr_retry, "asr_max": self.asr_max, "asr_device": "cpu",
              "setting": {"name": self.setting["name"], "quality": self.setting["quality"],
                          "steps": self.steps, "cfg_rate": self.cfg_rate,
                          "chunk_lines": self.chunk_lines, "length_adjust": 1.0}}
@@ -196,7 +200,8 @@ class SvcRenderer(Renderer):
             warn(f"--renderer svc failed ({res.get('error', 'no output')}); using the WORLD vocal")
             return dry
         for c in res.get("chunks", []):
-            print(f"  SVC line {c['chunk'] + 1}: {c['start_s']}-{c['end_s']} s, {c['steps']} steps, "
+            what = f"retry line {c['retry_line']}" if c.get("retry_line") else f"chunk {c['chunk'] + 1}"
+            print(f"  SVC {what}: {c['start_s']}-{c['end_s']} s, {c['steps']} steps, "
                   f"{c['seconds']} s{' (RTF ' + str(c['rtf']) + ')' if 'rtf' in c else ''}, {c['device']}, "
                   f"peak VRAM {c['peak_vram_mb']} MB")
         if "convert_s" in res:
@@ -205,6 +210,13 @@ class SvcRenderer(Renderer):
         if "peak_vram_mb" in res:
             print(f"  SVC peak VRAM {res['peak_vram_mb']} MB allocated / {res.get('peak_vram_reserved_mb')} MB "
                   f"reserved on {res.get('device')} (fp16 {res.get('fp16')})")
+        asr = res.get("asr") or {}
+        if asr.get("lines") is not None:
+            print(f"  SVC clarity check (whisper, {asr.get('device')}): {len(asr['lines'])} lines, mean error "
+                  f"{asr.get('mean_err')}, {asr.get('retries', 0)} retried ({asr.get('retry_steps')} steps), "
+                  f"{asr.get('kept', 0)} kept, {asr.get('seconds')} s; seed {res.get('seed')}")
+        elif asr.get("skipped"):
+            print(f"  SVC clarity check skipped: {asr['skipped']}")
         for w in res.get("warnings", []):
             warn("svc: " + w)
         y, sr = jb.read_wav_mono(out_wav)

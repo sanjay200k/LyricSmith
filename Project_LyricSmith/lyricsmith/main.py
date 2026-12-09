@@ -73,6 +73,18 @@ def main():
                      help="SVC classifier-free guidance rate 0..1 (default: from --svc-quality = 0.9; old 0.7)")
     ap_.add_argument("--svc-chunk-lines", type=int, default=None,
                      help="lyric lines per SVC chunk (default: from --svc-quality, balanced = 2; old 1)")
+    ap_.add_argument("--auto-pitch", action="store_true",
+                     help="with --renderer svc: apply the suggested --svc-semitone (song centre -> reference "
+                          "voice centre); with --backing only whole octaves, so the voice stays in key")
+    ap_.add_argument("--svc-seed", type=int, default=1234,
+                     help="with --renderer svc: random seed for Seed-VC sampling (default 1234 = same "
+                          "result every run; change it to hear another take)")
+    ap_.add_argument("--no-asr-retry", action="store_true",
+                     help="with --renderer svc: skip the per-line whisper clarity check (default on: a line "
+                          "with WER > 0.25 (Tamil CER > 0.60) is converted once more with more steps)")
+    ap_.add_argument("--svc-asr-max", type=float, default=None,
+                     help="with --renderer svc: error limit per line for the clarity retry (default 0.25 "
+                          "English WER, 0.60 Tamil CER)")
     ap_.add_argument("--voice-name", help="with --renderer svc: shortcut for --svc-ref voices/NAME_ref.wav "
                                           "(made by tools/prepare_voice.py); --svc-ref wins if both")
     ap_.add_argument("--svc-semitone", type=float, default=0.0,
@@ -154,13 +166,27 @@ def main():
             if info is None and ref:
                 guess = os.path.splitext(ref)[0].removesuffix("_ref") + "_info.json"
                 info = guess if os.path.isfile(guess) else None
-            adv = svc_mod.pitch_advice(score, a.octave, svc_mod.ref_median_midi(info) if info else None,
-                                       a.svc_semitone)
-            if adv:
+            from lyricsmith import pitch_gap as pg
+            ref_midi = svc_mod.ref_median_midi(info) if info else None
+            if ref_midi is None and ref and os.path.isfile(ref):
+                ref_midi = pg.wav_median_midi(ref)                     # no info.json: measure the wav
+            gap = pg.gap_report(svc_mod.song_median_midi(score, a.octave), ref_midi, a.svc_semitone,
+                                backing=a.backing)
+            print("svc pitch gap: " + pg.describe(gap))
+            if a.auto_pitch and gap:
+                if a.svc_semitone:
+                    print(f"--auto-pitch: keeping your --svc-semitone {a.svc_semitone:+g}")
+                else:
+                    a.svc_semitone = float(gap["apply"])
+                    print(f"--auto-pitch: using --svc-semitone {gap['apply']:+d}"
+                          + (" (whole octaves: stays in key with --backing)" if a.backing else ""))
+            adv = svc_mod.pitch_advice(score, a.octave, ref_midi, a.svc_semitone)
+            if adv and not a.auto_pitch:
                 warn("svc pitch: " + adv)
             kw = dict(ref_wav=ref, engine=a.svc_engine, steps=a.svc_steps, semitone=a.svc_semitone,
                       server=a.svc_server, quality=a.svc_quality, cfg_rate=a.svc_cfg,
-                      chunk_lines=a.svc_chunk_lines)
+                      chunk_lines=a.svc_chunk_lines, seed=a.svc_seed, asr_retry=not a.no_asr_retry,
+                      asr_max=a.svc_asr_max)
         elif a.voice_name or a.svc_semitone:
             warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(

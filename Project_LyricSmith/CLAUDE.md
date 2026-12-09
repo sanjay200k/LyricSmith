@@ -29,7 +29,7 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
 - Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16) + `tests\test_expression.py` (18)
   + `tests\test_template.py` (21, synthetic template only) + `tests\test_onset.py` (11)
-  + `tests\test_renderers.py` (17, fakes only, both venvs). Decisions of the v3.2 work: docs\DECISIONS.md.
+  + `tests\test_renderers.py` (17, fakes only, both venvs) + `tests\test_asr_retry.py` (9, mocked, all venvs) + `tests\test_voice_match.py` (10, synthetic, both venvs). Decisions of the v3.2 work: docs\DECISIONS.md.
 - `--renderer world|svc|svs` (default world = old call, golden SAME). Heavy models live in a separate
   `.venv_svs` (created 2026-12-08: Python 3.11, torch 2.4.1+cu121 - 2.4.0 needs libomp140 DLL that
   Windows lacks; Seed-VC clone in external\seed-vc, weights in external\seed-vc\checkpoints;
@@ -114,6 +114,11 @@ py sing_world.py ... --renderer svc [--svc-ref voices\me_ref.wav | --voice-name 
                  [--svc-engine seed-vc|soulx] [--svc-quality fast|balanced|best]
                  (presets in lyricsmith\svc_settings.py: balanced = s25_c0.9_k2 DEFAULT; single values:
                   --svc-steps N --svc-cfg X --svc-chunk-lines K; old default = 15 / 0.7 / 1)
+                 [--svc-seed 1234] [--no-asr-retry] [--svc-asr-max X]
+                 (worker checks each line with whisper-small on CPU; WER > 0.25 en / CER > 0.60 ta ->
+                  that line once more with the next preset's steps, kept only if clearer; result.json asr{})
+                 (always prints "svc pitch gap" (lyricsmith\pitch_gap.py); --auto-pitch applies it,
+                  with --backing only whole octaves so the voice stays in key)
                  [--svc-server auto|start|off]
                  (--voice-name = voices\NAME_ref.wav; warns + suggests a shift if the ref's pitch centre
                   is > 5 st from the song's. Worker converts ONE CHUNK PER LINE, models loaded once,
@@ -125,7 +130,9 @@ py sing_world.py ... --renderer svc [--svc-ref voices\me_ref.wav | --voice-name 
                   stop: .venv_svs\Scripts\python.exe workers\svc_worker.py --stop). auto = use it if running)
                  (.env: SVS_PYTHON, SEEDVC_DIR, SVC_REF_WAV; missing setup = warning + WORLD vocal)
 .venv311\Scripts\python.exe tools\check_golden.py      (SAME / DIFFERENT; run after every refactor step)
-.venv311\Scripts\python.exe tools\prepare_voice.py --in input_voice_data\FILE --name NAME [--demucs]
+.venv311\Scripts\python.exe tools\prepare_voice.py --in input_voice_data\FILE --name NAME [--demucs] [--no-spk-pick]
+                 (prints a quality report: clipping/noise/SNR/length/voice share + fix advice -> info.json
+                  quality{}; reference = candidate most like the others by CAMPPlus via tools\spk_pick.py)
 .venv_svs\Scripts\python.exe tools\eval_svc.py --tag T --job out\svc_work\X\job.json --score out\full\score_X.json
                  [--job .. --score ..] [--extra voices\NAME_candidates\2.wav] [--ref WAV] [--lang auto|en|ta]
                  (stop the SVC server first to free VRAM) [--sweep out\sweep\SONG = every setting's job.json]

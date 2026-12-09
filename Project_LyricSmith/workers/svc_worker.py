@@ -13,7 +13,12 @@ job.json (written by lyricsmith/renderers/svc.py):
   auto_f0_adjust false, semitone 0, steps (diffusion steps; 10-15 on a 4 GB GPU)
   cfg_rate      optional, Seed-VC --inference-cfg-rate (default 0.7)
   length_adjust optional, Seed-VC --length-adjust (default 1.0 = keep our timing; keep it 1.0)
-  chunks        optional [[start_s, end_s], ...] (one per lyric line); converted one by one
+  chunks        optional [[start_s, end_s], ...] (grouped chunk_lines lyric lines each); converted one by one
+  score_chunks  optional, one [start_s, end_s] per lyric line; lines = the line texts (same order)
+  seed          sampling seed (default 1234); each chunk uses seed + its start sample -> repeatable
+  asr_retry     true: whisper-small (asr_device, default cpu) checks every line; WER > 0.25 (en) /
+                CER > 0.60 (ta) or > asr_max -> that line once more with the next preset's steps,
+                kept only if clearer. result.json: asr{lines, retries, kept}, retries
   mode          "lib" (default: models loaded once, per-chunk, VRAM measured) | "cli" (inference.py)
   result_json   where to write {"ok", "error", "seconds", "model", "chunks", "peak_vram_mb", ...}
 
@@ -194,29 +199,99 @@ def assemble(pieces, n_out, sr, edge_s=0.01):
     return out
 
 
-def run_seedvc_lib(job, repo, engine=None):
+DEFAULT_SEED = 1234
+RETRY_SEED_OFFSET = 7919          # retry at the same steps -> a different (still fixed) seed
+ASR_MAX = {"en": 0.25, "ta": 0.60}  # per-line error that triggers one clarity retry (WER en, CER ta)
+ASR = {}                          # device -> eval_svc.Models (whisper loaded once per process)
+
+
+def seed_all(torch, seed):
+    """make one chunk's diffusion sampling repeatable: python, numpy and torch (CPU + CUDA) RNGs."""
+    import random
+    seed = int(seed) % (2 ** 31)
+    random.seed(seed)
+    try:
+        import numpy as np
+        np.random.seed(seed)
+    except ImportError:
+        pass
+    ms = getattr(torch, "manual_seed", None)
+    if ms:
+        ms(seed)
+    cuda = getattr(torch, "cuda", None)
+    if cuda is not None and getattr(cuda, "manual_seed_all", None) and cuda.is_available():
+        cuda.manual_seed_all(seed)
+    return seed
+
+
+def to16(y, sr):
+    """mono float -> 16 kHz float32 for whisper (scipy polyphase if there, else linear)."""
+    import numpy as np
+    y = np.asarray(y, dtype=np.float32)
+    if sr == 16000:
+        return y
+    try:
+        from math import gcd
+        from scipy.signal import resample_poly
+        g = gcd(int(sr), 16000)
+        return resample_poly(y, 16000 // g, int(sr) // g).astype(np.float32)
+    except ImportError:
+        n = int(len(y) * 16000 / sr)
+        return np.interp(np.arange(n) * sr / 16000, np.arange(len(y)), y).astype(np.float32)
+
+
+def tools_import():
+    """tools/eval_svc (text metrics + whisper wrapper) and lyricsmith/svc_settings, by path."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for p in (os.path.join(root, "tools"), root):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import eval_svc
+    from lyricsmith import svc_settings
+    return eval_svc, svc_settings
+
+
+def default_asr(device="cpu"):
+    """-> transcribe(y16, lang) using whisper-small from eval_svc.Models (CPU by default: no VRAM)."""
+    ev, _ = tools_import()
+    if device not in ASR:
+        ASR[device] = ev.Models(device=device)
+    return ASR[device].transcribe
+
+
+def splice(out, i, j, new, sr, fade_in_s=0.25, fade_out_s=0.35):
+    """put a re-rendered line into the track: equal-power crossfade over the line padding
+    (renderer line_chunks pre 0.25 s / post 0.35 s), the new take alone in the middle."""
+    import numpy as np
+    n = j - i
+    new = np.asarray(new, dtype=np.float64)[:n]
+    if len(new) < n:
+        new = np.concatenate([new, np.zeros(n - len(new))])
+    wn = np.ones(n)
+    fi, fo = min(int(fade_in_s * sr), n // 4), min(int(fade_out_s * sr), n // 4)
+    if fi:
+        wn[:fi] = fade_curve(fi, True)
+    if fo:
+        wn[n - fo:] = fade_curve(fo, False)
+    wo = np.sqrt(np.clip(1.0 - wn ** 2, 0.0, 1.0))          # old take: cos where new is sin
+    res = np.array(out, dtype=np.float64)
+    res[i:j] = res[i:j] * wo + new * wn
+    return res
+
+
+def convert_ranges(eng, y, sr, ranges, job, steps0, seed, warns, tmp, label="chunk", n0=0):
+    """convert sample ranges one by one (OOM: fewer steps -> shorter chunks -> CPU).
+    Each chunk is seeded with seed + its start sample, so a chunk sounds the same whatever
+    order or grouping ran before it. -> (pieces [(i, j, wave)], per-chunk info, peak alloc, peak res)."""
     import numpy as np
     import soundfile as sf
-    t_all = time.time()
-    warns, per, pieces = [], [], []
-    if engine is not None:
-        eng, load_s = engine, 0.0
-    else:
-        eng, load_s = get_engine(repo)
     torch = eng.torch
     gpu = torch.cuda.is_available()
-    if gpu:
-        torch.cuda.reset_peak_memory_stats()
-    else:
-        warns.append("CUDA not available: Seed-VC runs on CPU (slow)")
-    y, sr = sf.read(job["in_wav"], dtype="float32", always_2d=True)
-    y = y.mean(axis=1)
-    steps0 = int(job.get("steps", 15))
     semi = float(job.get("semitone", 0))
-    todo = list(plan_chunks(job.get("chunks"), len(y), sr))
-    tmp = tempfile.mkdtemp(prefix="svcchunks_")
+    todo = list(ranges)
+    pieces, per = [], []
     peak_alloc = peak_res = 0.0
-    n = 0
+    n = n0
     while todo:
         i, j = todo.pop(0)
         steps, t0 = steps0, time.time()
@@ -226,6 +301,7 @@ def run_seedvc_lib(job, repo, engine=None):
             try:
                 if gpu and eng.on_gpu:
                     torch.cuda.reset_peak_memory_stats()
+                seed_all(torch, seed + i)
                 wav, od = eng.convert(src, job["ref_wav"], steps, semi, job.get("auto_f0_adjust", False),
                                       float(job.get("cfg_rate", 0.7)), float(job.get("length_adjust", 1.0)))
                 break
@@ -237,12 +313,12 @@ def run_seedvc_lib(job, repo, engine=None):
                     torch.cuda.empty_cache()
                 if steps > 5:
                     steps = max(5, steps // 2)
-                    warns.append(f"chunk {n}: out of memory -> {steps} steps")
+                    warns.append(f"{label} {n}: out of memory -> {steps} steps")
                 elif (j - i) > 4 * sr:
                     a, b = halves(y, i, j, sr)
                     todo[:0] = [b]
                     i, j = a
-                    warns.append(f"chunk {n}: out of memory -> shorter chunks")
+                    warns.append(f"{label} {n}: out of memory -> shorter chunks")
                 elif eng.on_gpu:
                     eng.use_cpu()
                     warns.append("out of memory on GPU -> CPU (slow)")
@@ -262,19 +338,130 @@ def run_seedvc_lib(job, repo, engine=None):
         per.append({"chunk": n, "start_s": round(i / sr, 2), "end_s": round(j / sr, 2), "steps": steps,
                     "seconds": round(sec, 1), "rtf": round(sec / max(dur, 1e-3), 2),
                     "device": "cuda" if eng.on_gpu else "cpu", "peak_vram_mb": round(pa)})
-        print(f"chunk {n}: {i / sr:.2f}-{j / sr:.2f} s, {steps} steps, {sec:.1f} s (RTF {sec / max(dur, 1e-3):.1f}), "
+        print(f"{label} {n}: {i / sr:.2f}-{j / sr:.2f} s, {steps} steps, {sec:.1f} s (RTF {sec / max(dur, 1e-3):.1f}), "
               f"{per[-1]['device']}, peak VRAM {pa:.0f} MB", flush=True)
         n += 1
-    shutil.rmtree(tmp, ignore_errors=True)
-    sf.write(job["out_wav"], assemble(pieces, len(y), sr).astype(np.float32), sr, subtype="FLOAT")
+    return pieces, per, peak_alloc, peak_res
+
+
+def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None):
+    """per lyric line: whisper transcript of the converted line vs the line text. Error above the
+    limit (WER > 0.25 English, CER > 0.60 Tamil, or job asr_max) -> convert that ONE line again with
+    the next higher preset (more steps, one line per chunk); keep the new take only if its error is
+    lower. Max one retry per line. -> (track, report dict, retry chunk infos, peak alloc, peak res)."""
+    import numpy as np
+    lines, sc = job.get("lines"), job.get("score_chunks")
+    if not lines or not sc or len(lines) != len(sc):
+        return out, {"enabled": True, "skipped": "job has no per-line texts/chunks"}, [], 0.0, 0.0
+    t0 = time.time()
+    ev, ss = tools_import()
+    try:
+        transcribe = asr or default_asr(job.get("asr_device", "cpu"))
+    except Exception as e:                              # noqa: BLE001  (no transformers/whisper: skip)
+        warns.append(f"ASR check skipped: {type(e).__name__}: {e}")
+        return out, {"enabled": True, "skipped": f"{type(e).__name__}: {e}"}, [], 0.0, 0.0
+    rq = ss.next_quality(steps0, int(job.get("chunk_lines", 1)))
+    state = {"rows": [], "extra": [], "retries": 0, "kept": 0, "pa": 0.0, "pr": 0.0, "out": out}
+    try:
+        _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, state)
+    except Exception as e:                              # noqa: BLE001  (ASR trouble never kills the render)
+        if "out of memory" in str(e).lower():
+            raise
+        warns.append(f"ASR check stopped: {type(e).__name__}: {e}")
+        state["stopped"] = f"{type(e).__name__}: {e}"
+    rows = state["rows"]
+    rep = {"enabled": True, "engine": "whisper-small", "device": job.get("asr_device", "cpu"),
+           "retry_steps": rq["steps"], "lines": rows, "retries": state["retries"], "kept": state["kept"],
+           "mean_err": round(float(np.mean([r["err"] for r in rows])), 3) if rows else None,
+           "seconds": round(time.time() - t0, 1)}
+    if state.get("stopped"):
+        rep["skipped"] = state["stopped"]
+    return state["out"], rep, state["extra"], state["pa"], state["pr"]
+
+
+def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, st):
+    for k, (text, (a, b)) in enumerate(zip(lines, sc)):
+        out = st["out"]
+        ref = ev.strip_markup(text or "")
+        if not ref:
+            continue
+        lang = job.get("asr_lang") or ev.lang_guess(ref)
+        metric = ev.wer if lang == "en" else ev.cer
+        lim = float(job["asr_max"]) if job.get("asr_max") is not None else ASR_MAX.get(lang, 0.25)
+        i, j = max(0, int(a * sr)), min(len(y), int(b * sr))
+        if j - i < int(0.2 * sr):
+            continue
+        hyp = transcribe(to16(out[i:j], sr), lang)
+        err = metric(ref, hyp)
+        row = {"line": k + 1, "text": ref, "lang": lang, "hyp": hyp, "err": round(err, 3), "limit": lim,
+               "retried": False, "kept": False}
+        if err > lim:
+            st["retries"] += 1
+            s_r = seed + (RETRY_SEED_OFFSET if rq["same_steps"] else 0)
+            pieces, per, pa, pr = convert_ranges(eng, y, sr, [(i, j)], job, rq["steps"], s_r, warns, tmp,
+                                                 label=f"retry line {k + 1}", n0=1000 + k)
+            st["pa"], st["pr"] = max(st["pa"], pa), max(st["pr"], pr)
+            for c in per:
+                c["retry_line"] = k + 1
+            st["extra"] += per
+            take = assemble([(pi - i, pj - i, w) for pi, pj, w in pieces], j - i, sr)
+            hyp2 = transcribe(to16(take, sr), lang)
+            err2 = metric(ref, hyp2)
+            row.update(retried=True, retry_steps=rq["steps"], hyp_retry=hyp2, err_retry=round(err2, 3))
+            if err2 < err:
+                st["out"] = splice(out, i, j, take, sr)
+                row["kept"] = True
+                st["kept"] += 1
+            print(f"ASR line {k + 1}: err {err:.2f} > {lim:.2f} -> retry {rq['steps']} steps: err {err2:.2f} "
+                  f"({'kept' if row['kept'] else 'dropped, first take stays'})", flush=True)
+        st["rows"].append(row)
+
+
+def run_seedvc_lib(job, repo, engine=None, asr=None):
+    import numpy as np
+    import soundfile as sf
+    t_all = time.time()
+    warns = []
+    if engine is not None:
+        eng, load_s = engine, 0.0
+    else:
+        eng, load_s = get_engine(repo)
+    torch = eng.torch
+    gpu = torch.cuda.is_available()
+    if gpu:
+        torch.cuda.reset_peak_memory_stats()
+    else:
+        warns.append("CUDA not available: Seed-VC runs on CPU (slow)")
+    y, sr = sf.read(job["in_wav"], dtype="float32", always_2d=True)
+    y = y.mean(axis=1)
+    steps0 = int(job.get("steps", 15))
+    seed = int(job.get("seed", DEFAULT_SEED))
+    tmp = tempfile.mkdtemp(prefix="svcchunks_")
+    try:
+        pieces, per, peak_alloc, peak_res = convert_ranges(
+            eng, y, sr, plan_chunks(job.get("chunks"), len(y), sr), job, steps0, seed, warns, tmp)
+        out = assemble(pieces, len(y), sr)
+        conv_s = sum(c["seconds"] for c in per)
+        asr_rep = {"enabled": False}
+        if job.get("asr_retry"):
+            out, asr_rep, extra, pa, pr = asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=asr)
+            per += extra
+            peak_alloc, peak_res = max(peak_alloc, pa), max(peak_res, pr)
+            if asr_rep.get("retries") is not None:
+                print(f"ASR check: {len(asr_rep['lines'])} lines, {asr_rep['retries']} retried, "
+                      f"{asr_rep['kept']} kept, {asr_rep['seconds']} s", flush=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    sf.write(job["out_wav"], out.astype(np.float32), sr, subtype="FLOAT")
     gname = torch.cuda.get_device_name(0) if gpu else "cpu"
-    conv_s = sum(c["seconds"] for c in per)
-    print(f"Seed-VC: load {load_s} s, {len(per)} line chunks in {conv_s:.1f} s, total {time.time() - t_all:.1f} s",
-          flush=True)
+    print(f"Seed-VC: load {load_s} s, {len(per)} chunks in {sum(c['seconds'] for c in per):.1f} s, "
+          f"total {time.time() - t_all:.1f} s", flush=True)
     return {"ok": True, "model": MODEL_NAME, "device": gname, "chunks": per, "warnings": warns,
             "cfg_rate": float(job.get("cfg_rate", 0.7)), "length_adjust": float(job.get("length_adjust", 1.0)),
+            "seed": seed, "asr": asr_rep, "retries": asr_rep.get("retries", 0),
             "peak_vram_mb": round(peak_alloc), "peak_vram_reserved_mb": round(peak_res),
             "fp16": bool(gpu and eng.on_gpu), "load_s": load_s, "convert_s": round(conv_s, 1),
+            "retry_s": round(sum(c["seconds"] for c in per) - conv_s, 1),
             "audio_s": round(len(y) / sr, 2)}
 
 

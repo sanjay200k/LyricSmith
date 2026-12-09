@@ -1,0 +1,194 @@
+"""SVC clarity retry (per-line ASR check) and the sampling seed. Seed-VC AND whisper are MOCKED:
+no torch, no model, no GPU. Runs in .venv311, the old .venv (3.14) and .venv_svs.
+
+   .venv311\\Scripts\\python.exe tests\\test_asr_retry.py
+"""
+import os, sys, tempfile, traceback
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "workers"))
+import svc_worker as sw
+from lyricsmith import svc_settings as ss
+
+SR = 44100
+TMP = tempfile.mkdtemp(prefix="ls_asr_")
+LINES = ["la la la", "sing it loud", "one more time"]
+SC = [[0.0, 1.5], [2.0, 3.5], [4.0, 5.5]]             # one chunk per lyric line (seconds)
+
+
+class FakeCuda:
+    def __init__(self): self.seeds = []
+    def is_available(self): return True
+    def reset_peak_memory_stats(self): pass
+    def empty_cache(self): pass
+    def max_memory_allocated(self): return 1000 * 2 ** 20
+    def max_memory_reserved(self): return 1200 * 2 ** 20
+    def get_device_name(self, i): return "Fake GPU"
+    def manual_seed_all(self, s): self.seeds.append(s)
+
+
+class FakeTorch:
+    def __init__(self): self.cuda, self.seeds = FakeCuda(), []
+    def manual_seed(self, s): self.seeds.append(s)
+
+
+class FakeSeedVC:
+    """'conversion' = dry wave * steps / 100, so the take's steps can be read from its level."""
+    def __init__(self):
+        self.torch, self.calls, self.on_gpu = FakeTorch(), [], True
+
+    def convert(self, src, ref, steps, semitone, auto_f0=False, cfg_rate=0.7, length_adjust=1.0):
+        import soundfile as sf
+        self.calls.append(steps)
+        y, sr = sf.read(src)
+        od = tempfile.mkdtemp(dir=TMP)
+        p = os.path.join(od, "vc.wav"); sf.write(p, y * steps / 100.0, sr, subtype="FLOAT")
+        return p, od
+
+
+def job(**kw):
+    import soundfile as sf
+    p = os.path.join(TMP, "dry.wav")
+    sf.write(p, np.ones(int(6 * SR), dtype=np.float32) * 0.5, SR, subtype="FLOAT")
+    j = {"in_wav": p, "ref_wav": p, "out_wav": os.path.join(TMP, "out.wav"), "steps": 25, "semitone": 0,
+         "cfg_rate": 0.9, "chunk_lines": 2, "chunks": ss.group_chunks(SC, 2), "score_chunks": SC,
+         "lines": LINES, "asr_retry": True, "seed": 1234}
+    j.update(kw)
+    return j
+
+
+def scripted_asr(answers):
+    """whisper stand-in: returns the next scripted transcript; records the call order."""
+    it, seen = iter(answers), []
+
+    def tr(y16, lang):
+        seen.append((len(y16), lang))
+        return next(it)
+    tr.seen = seen
+    return tr
+
+
+def level(path, a, b):
+    import soundfile as sf
+    y, sr = sf.read(path)
+    return float(np.median(np.abs(y[int(a * sr):int(b * sr)])))
+
+
+def test_bad_line_is_retried_once_and_replaced():
+    eng = FakeSeedVC()
+    asr = scripted_asr(["la la la", "sing it cloud now", "sing it loud", "one more time"])
+    res = sw.run_seedvc_lib(job(), TMP, engine=eng, asr=asr)
+    assert res["ok"] and res["retries"] == 1 and res["asr"]["kept"] == 1
+    rows = res["asr"]["lines"]
+    assert [r["retried"] for r in rows] == [False, True, False]
+    assert rows[1]["err"] > 0.25 and rows[1]["err_retry"] == 0.0 and rows[1]["retry_steps"] == 30
+    assert eng.calls == [25, 25, 30]                      # 2 grouped chunks, then one 1-line retry
+    out = res["chunks"][-1]
+    assert out["retry_line"] == 2 and out["steps"] == 30
+    p = job()["out_wav"]
+    assert abs(level(p, 2.6, 2.9) - 0.5 * 0.30) < 1e-3   # line 2 middle = the 30-step take
+    assert abs(level(p, 0.6, 0.9) - 0.5 * 0.25) < 1e-3   # line 1 untouched
+    assert abs(level(p, 4.6, 4.9) - 0.5 * 0.25) < 1e-3   # line 3 untouched
+    assert len(asr.seen) == 4 and all(lang == "en" for _, lang in asr.seen)
+
+
+def test_worse_retry_is_dropped():
+    eng = FakeSeedVC()
+    asr = scripted_asr(["la la la", "sing it cloud", "nothing at all here", "one more time"])
+    res = sw.run_seedvc_lib(job(), TMP, engine=eng, asr=asr)
+    row = res["asr"]["lines"][1]
+    assert res["retries"] == 1 and res["asr"]["kept"] == 0 and row["retried"] and not row["kept"]
+    assert abs(level(job()["out_wav"], 2.6, 2.9) - 0.5 * 0.25) < 1e-3     # first take stays
+
+
+def test_no_asr_retry_flag_means_no_check():
+    eng = FakeSeedVC()
+    asr = scripted_asr([])
+    res = sw.run_seedvc_lib(job(asr_retry=False), TMP, engine=eng, asr=asr)
+    assert res["retries"] == 0 and res["asr"] == {"enabled": False} and not asr.seen
+    assert eng.calls == [25, 25]
+
+
+def test_retry_at_best_uses_new_seed():
+    eng = FakeSeedVC()
+    asr = scripted_asr(["la la", "x", "sing it loud", "one more time"])  # line 1 bad (WER 1/3)
+    res = sw.run_seedvc_lib(job(steps=30, chunk_lines=1, chunks=SC), TMP, engine=eng, asr=asr)
+    assert res["asr"]["retry_steps"] == 30 and res["retries"] == 1 and res["asr"]["kept"] == 0
+    i0 = int(SC[0][0] * SR)
+    assert 1234 + i0 in eng.torch.seeds and 1234 + sw.RETRY_SEED_OFFSET + i0 in eng.torch.seeds
+
+
+def test_seed_reaches_engine_and_is_per_chunk():
+    eng = FakeSeedVC()
+    res = sw.run_seedvc_lib(job(asr_retry=False, seed=77), TMP, engine=eng)
+    starts = [int(a * SR) for a, _ in ss.group_chunks(SC, 2)]
+    assert eng.torch.seeds == [77 + s for s in starts] and eng.torch.cuda.seeds == eng.torch.seeds
+    assert res["seed"] == 77
+    eng2 = FakeSeedVC()
+    sw.run_seedvc_lib(job(asr_retry=False), TMP, engine=eng2)                # default seed 1234
+    assert eng2.torch.seeds[0] == 1234 + starts[0]
+
+
+def test_tamil_uses_cer_and_higher_limit():
+    eng = FakeSeedVC()
+    ta = ["அம்மா வா", "பாடு", "நிலா"]
+    # 'அம்மா வர' vs 'அம்மா வா': 1 of 7 code points wrong -> CER 0.14 < 0.60: no retry
+    asr = scripted_asr(["அம்மா வர", "பாடு", "நிலா"])
+    res = sw.run_seedvc_lib(job(lines=ta), TMP, engine=eng, asr=asr)
+    assert res["retries"] == 0 and all(r["lang"] == "ta" and r["limit"] == 0.60 for r in res["asr"]["lines"])
+    res = sw.run_seedvc_lib(job(lines=ta, asr_max=0.1), TMP, engine=FakeSeedVC(),
+                            asr=scripted_asr(["அம்மா வர", "அம்மா வா", "பாடு", "நிலா"]))
+    assert res["retries"] == 1                                               # asr_max overrides
+
+
+def test_asr_missing_is_skipped_not_fatal():
+    def broken(y16, lang):
+        raise ImportError("no transformers")
+    res = sw.run_seedvc_lib(job(), TMP, engine=FakeSeedVC(), asr=broken)    # whisper fails mid-check
+    assert res["ok"] and "skipped" in res["asr"] and any("ASR check stopped" in w for w in res["warnings"])
+    old = sw.default_asr
+    sw.default_asr = lambda device="cpu": (_ for _ in ()).throw(ImportError("no transformers"))
+    try:
+        res = sw.run_seedvc_lib(job(), TMP, engine=FakeSeedVC())
+    finally:
+        sw.default_asr = old
+    assert res["ok"] and "skipped" in res["asr"] and any("ASR check skipped" in w for w in res["warnings"])
+
+
+def test_splice_equal_power_and_next_quality():
+    out = np.ones(1000)
+    new = 2 * np.ones(400)
+    r = sw.splice(out, 300, 700, new, sr=1000, fade_in_s=0.05, fade_out_s=0.05)
+    assert np.allclose(r[:300], 1) and np.allclose(r[700:], 1) and np.allclose(r[400:600], 2)
+    assert ss.next_quality(15, 2) == {"steps": 25, "chunk_lines": 1, "quality": "balanced", "same_steps": False}
+    assert ss.next_quality(25, 2)["steps"] == 30 and ss.next_quality(30, 1)["same_steps"] is True
+
+
+def test_renderer_job_has_seed_and_asr_keys():
+    from lyricsmith.renderers import svc
+    from lyricsmith.renderers.world import WorldRenderer
+    ref = os.path.join(TMP, "ref.wav")
+    import soundfile as sf
+    sf.write(ref, np.zeros(SR, dtype=np.float32), SR)
+    w = WorldRenderer(render_fn=lambda *a, **k: np.zeros(SR))
+    r = svc.SvcRenderer(ref_wav=ref, world=w, runner=lambda *a: {})
+    j = r.job("a.wav", "b.wav")
+    assert j["seed"] == 1234 and j["asr_retry"] is True and j["asr_max"] is None and j["asr_device"] == "cpu"
+    r = svc.SvcRenderer(ref_wav=ref, world=w, runner=lambda *a: {}, seed=5, asr_retry=False, asr_max=0.4)
+    j = r.job("a.wav", "b.wav")
+    assert (j["seed"], j["asr_retry"], j["asr_max"]) == (5, False, 0.4)
+
+
+if __name__ == "__main__":
+    fails = 0
+    tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    for name, fn in tests:
+        try:
+            fn(); print("PASS", name)
+        except Exception:
+            fails += 1; print("FAIL", name); traceback.print_exc()
+    print(f"{len(tests) - fails}/{len(tests)} passed")
+    sys.exit(1 if fails else 0)
