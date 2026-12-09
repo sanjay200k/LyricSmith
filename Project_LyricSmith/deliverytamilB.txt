@@ -1,0 +1,46 @@
+LINE 1
+INPUT : மழை துளி விழும் நேரம்
+OUTPUT: மழை துளி விழும் நேரம்~
+  - விழும்: key word -> slow
+  - நேரம்: end of line -> drag x1
+
+LINE 2
+INPUT : உன் நினைவு என் உயிரில்
+OUTPUT: உன் நினைவு என் உயிரில்~~
+  - நினைவு: long word -> slow
+  - உயிரில்: key word -> slow; end of line -> drag x2
+
+LINE 3
+INPUT : வா வா என் அருகில்
+OUTPUT: வா வா என் அருகில்~
+  - அருகில்: key word -> slow; end of line -> drag x1
+
+LINE 4
+INPUT : கனவுகள் பூக்கும் இரவில்
+OUTPUT: கனவுகள் பூக்கும் இரவில்~~
+  - கனவுகள்: long word -> slow
+  - பூக்கும்: key word -> slow
+  - இரவில்: long word -> slow; end of line -> drag x2
+
+LINE 5
+INPUT : நிலவே நீ சிரித்தால்
+OUTPUT: நிலவே நீ சிரித்தால்~
+  - நிலவே: long word -> slow
+  - சிரித்தால்: key word -> slow; end of line -> drag x1
+
+LINE 6
+INPUT : என் வானம் ஒளிரும்
+OUTPUT: என் வானம் ஒளிரும்~~
+  - ஒளிரும்: key word -> slow; end of line -> drag x2
+
+LINE 7
+INPUT : காற்றே நீ சொல்லிவிடு
+OUTPUT: காற்றே நீ சொல்லிவிடு~
+  - சொல்லிவிடு: key word -> slow; end of line -> drag x1; Tamil: டு is kuril -> hold moved to சொல் (kuril)
+
+LINE 8
+INPUT : என் காதல் கதையை
+OUTPUT: என் காதல் கதையை~~~~
+  - காதல்: key word -> slow
+  - கதையை: long word -> slow; end of song -> drag x4
+
