@@ -25,6 +25,54 @@ from lyricsmith.audio_mixer import (SR, WARN, warn, vocal_chain, master, write_w
 from lyricsmith.vocal_renderer import VOICE, list_voices, split_test, check_range, render_world  # noqa: E402
 
 
+def apply_preset(a):
+    """--tamil-preset: detect Tamil/Tanglish lyrics, fill the options not typed (tamil_preset.py)."""
+    from lyricsmith import tamil_preset as tp
+    try:
+        with open(a.lyrics, encoding="utf-8-sig") as f:
+            lang = tp.detect(f.read())
+    except OSError:
+        lang = None
+    given = {"bpm"} if a.template else set()        # a template brings its own tempo
+    rows, used = tp.resolve(a, lang, a.tamil_preset, given)
+    if a.template and a.bpm is None:
+        rows = [r for r in rows if r[0] != "bpm"]
+    if a.stretch_cap is not None and a.stretch_cap <= 0:
+        a.stretch_cap = None
+    if used:
+        print(tp.describe(rows, lang))
+    return used
+
+
+def svc_reference(a):
+    """--svc-ref / --voice-name / SVC_REF_WAV -> (ref wav or None, info.json or None, ref centre MIDI or None)."""
+    from lyricsmith.renderers import svc as svc_mod
+    from lyricsmith.renderers import job as jb
+    from lyricsmith import pitch_gap as pg
+    ref, info = a.svc_ref, None
+    if a.voice_name:
+        try:
+            vref, info = svc_mod.voice_paths(a.voice_name)
+        except FileNotFoundError as e:
+            sys.exit(str(e))
+        if a.svc_ref:
+            warn(f"--svc-ref and --voice-name both given; using --svc-ref {a.svc_ref}")
+            info = None
+        else:
+            ref = vref
+            print(f"voice {a.voice_name}: {ref} (test only unless its licence is known)")
+    if not ref:
+        jb.load_env()
+        ref = os.environ.get("SVC_REF_WAV") or None
+    if info is None and ref:
+        guess = os.path.splitext(ref)[0].removesuffix("_ref") + "_info.json"
+        info = guess if os.path.isfile(guess) else None
+    ref_midi = svc_mod.ref_median_midi(info) if info else None
+    if ref_midi is None and ref and os.path.isfile(ref):
+        ref_midi = pg.wav_median_midi(ref)                     # no info.json: measure the wav
+    return ref, info, ref_midi
+
+
 def main():
     ap_ = argparse.ArgumentParser()
     ap_.add_argument("--lyrics", default="sing.txt")
@@ -33,17 +81,18 @@ def main():
     ap_.add_argument("--seed", type=int, default=1)
     ap_.add_argument("--tag", default="")
     ap_.add_argument("--auto", default="on", choices=["on", "off"])
-    ap_.add_argument("--voice", default=VOICE,
+    ap_.add_argument("--voice", default=None,
                      help="edge-tts voice (default en-US-GuyNeural); 'list' or 'list:en-US' shows voices")
     ap_.add_argument("--backing", action="store_true")
     ap_.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
     ap_.add_argument("--formant", type=float, default=0.0, help="-0.15..0.15 envelope warp")
-    ap_.add_argument("--octave", type=int, default=-1, help="shift score octaves (-1 = male range)")
+    ap_.add_argument("--octave", type=int, default=None, help="shift score octaves (default -1 = male range)")
     ap_.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
     ap_.add_argument("--split-test", help="words to split and print, e.g. \"moonlight little\"")
-    ap_.add_argument("--expression", default="on", choices=["on", "off"],
+    ap_.add_argument("--expression", default=None, choices=["on", "off"],
                      help="phase A expression rules: scoop, drift, jitter, late vibrato, glide, release, "
-                          "breaths, phrase dynamics, humanized timing (off = old output)")
+                          "breaths, phrase dynamics, humanized timing (off = old output). Default on; "
+                          "the Tamil preset makes it off")
     ap_.add_argument("--gamaka", action="store_true",
                      help="gamaka v0: held nedil notes get one step up-and-back mid-note (needs --expression on)")
     ap_.add_argument("--expr-config", default=xp.CONFIG, help="expression settings (default expression.json)")
@@ -96,9 +145,32 @@ def main():
                           "English WER, 0.60 Tamil CER)")
     ap_.add_argument("--voice-name", help="with --renderer svc: shortcut for --svc-ref voices/NAME_ref.wav "
                                           "(made by tools/prepare_voice.py); --svc-ref wins if both")
-    ap_.add_argument("--svc-semitone", type=float, default=0.0,
+    ap_.add_argument("--svc-semitone", type=float, default=None,
                      help="with --renderer svc: shift the converted melody by N semitones "
-                          "(Seed-VC --semi-tone-shift; rounded to whole semitones)")
+                          "(Seed-VC --semi-tone-shift; rounded to whole semitones). Given = no automatic "
+                          "--svc-pitch-match")
+    ap_.add_argument("--svc-pitch-match", default=None, choices=["on", "off"],
+                     help="with --renderer svc: when the song centre is > 4 st from the reference voice "
+                          "centre, convert in the reference range: nearest octave (in key) when that "
+                          "lands within 4 st, else whole semitones (no backing only; voice stays in the "
+                          "reference range + warning). Default on; an explicit --svc-semitone turns it off")
+    ap_.add_argument("--onset-blend", type=float, default=None,
+                     help="with --renderer svc: 0..1, crossfade 20-40 ms of the WORLD consonant into the "
+                          "SVC vocal at every word start (default 0.4 Tamil, 0 English)")
+    ap_.add_argument("--clarity-mix", type=float, default=None,
+                     help="with --renderer svc: 0..0.3, WORLD vocal high-passed above 2 kHz mixed under "
+                          "the SVC vocal for articulation (default 0.15 Tamil, 0 English)")
+    ap_.add_argument("--tamil-preset", default="auto", choices=["auto", "on", "off"],
+                     help="auto (default) = Tamil script or Tanglish lyrics get: octave 0, expression off, "
+                          "bpm 80, stretch cap 2x, svc pitch match on, onset blend 0.4, clarity mix 0.15. "
+                          "Options you type always win. off = old defaults")
+    ap_.add_argument("--stretch-cap", type=float, default=None,
+                     help="a line sung more than N x longer than the TTS says it -> ask edge-tts to speak "
+                          "slower (down to -50 %%) instead of stretching vowels (default off; Tamil preset 2; "
+                          "0 = off)")
+    ap_.add_argument("--source-voice", default="off", choices=["auto", "off"],
+                     help="with --renderer svc: auto = pick the edge-tts voice (female/male) and octave "
+                          "closest to the reference voice range; --voice / --octave given = kept")
     ap_.add_argument("--svc-server", default="auto", choices=["auto", "start", "off"],
                      help="with --renderer svc: auto = use a running SVC server (models already loaded) "
                           "if there is one; start = start one if needed, it stays loaded 30 min after "
@@ -106,13 +178,15 @@ def main():
     dv.add_tamil_flags(ap_)
     a = ap_.parse_args()
     ms.utf8_console()
-    if a.voice.lower().startswith("list"):
+    voice_given, octave_given = a.voice is not None, a.octave is not None
+    if a.voice and a.voice.lower().startswith("list"):
         list_voices(a.voice.split(":", 1)[1] if ":" in a.voice else ""); sys.exit()
     if a.split_test:
-        split_test(a.split_test.split(), a.voice); sys.exit()
+        split_test(a.split_test.split(), a.voice or VOICE); sys.exit()
     if not -0.15 <= a.formant <= 0.15:
         a.formant = float(np.clip(a.formant, -0.15, 0.15)); warn(f"--formant clipped to {a.formant}")
     a.wiggle = float(np.clip(a.wiggle, 0.0, 1.0))
+    apply_preset(a)
     T0 = time.time()
     fit_text = None
     if a.template:
@@ -142,6 +216,30 @@ def main():
         for r in report:
             f.write(f"LINE {r['line']}\nINPUT : {r['input']}\nOUTPUT: {r['output']}\n")
             f.write("\n".join(f"  - {x}" for x in r["why"]) + "\n\n")
+    svc_ref = svc_info = ref_midi = None
+    if a.renderer == "svc":
+        svc_ref, svc_info, ref_midi = svc_reference(a)
+        if a.source_voice == "auto":
+            from lyricsmith import pitch_gap as pg
+            from lyricsmith.features import lang_of
+            from lyricsmith.renderers import svc as svc_mod
+            pick = pg.pick_source(svc_mod.song_median_midi(score, 0), ref_midi,
+                                  lang_of(" ".join(ln.get("text", "") for ln in score)))
+            if pick is None:
+                warn("--source-voice auto: reference pitch unknown; keeping the defaults")
+            else:
+                v, o, why = pick
+                keep = [n for n, g in (("--voice", voice_given), ("--octave", octave_given)) if g]
+                a.voice = a.voice if voice_given else v
+                a.octave = a.octave if octave_given else o
+                print(f"source voice: {a.voice}, octave {a.octave:+d} ({why})"
+                      + (f"; you set {', '.join(keep)}: kept" if keep else ""))
+    elif a.source_voice == "auto":
+        warn("--source-voice auto ignored: needs --renderer svc")
+    if a.voice is None:
+        a.voice = VOICE
+    if a.octave is None:
+        a.octave = -1
     check_range(score, a.octave)
     expr = None
     if a.expression == "on":
@@ -155,54 +253,58 @@ def main():
           f"{' + gamaka' if expr and a.gamaka else ''}"
           f"{'' if a.renderer == 'world' else ', renderer ' + a.renderer}), wait...")
     if a.renderer == "world":                    # unchanged path (golden stays SAME)
-        dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr, onset_fix=a.onset_fix == "on")
+        dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr, onset_fix=a.onset_fix == "on",
+                           stretch_cap=a.stretch_cap)
     else:
         from lyricsmith.renderers import get_renderer
         kw = {}
         if a.renderer == "svc":
             from lyricsmith.renderers import svc as svc_mod
-            ref, info = a.svc_ref, None
-            if a.voice_name:
-                try:
-                    vref, info = svc_mod.voice_paths(a.voice_name)
-                except FileNotFoundError as e:
-                    sys.exit(str(e))
-                if a.svc_ref:
-                    warn(f"--svc-ref and --voice-name both given; using --svc-ref {a.svc_ref}")
-                    info = None
-                else:
-                    ref = vref
-                    print(f"voice {a.voice_name}: {ref} (test only unless its licence is known)")
-            if info is None and ref:
-                guess = os.path.splitext(ref)[0].removesuffix("_ref") + "_info.json"
-                info = guess if os.path.isfile(guess) else None
             from lyricsmith import pitch_gap as pg
-            ref_midi = svc_mod.ref_median_midi(info) if info else None
-            if ref_midi is None and ref and os.path.isfile(ref):
-                ref_midi = pg.wav_median_midi(ref)                     # no info.json: measure the wav
-            gap = pg.gap_report(svc_mod.song_median_midi(score, a.octave), ref_midi, a.svc_semitone,
-                                backing=a.backing)
+            ref = svc_ref
+            semitone_given = a.svc_semitone is not None
+            a.svc_semitone = a.svc_semitone or 0.0
+            song_midi = svc_mod.song_median_midi(score, a.octave)
+            gap = pg.gap_report(song_midi, ref_midi, a.svc_semitone, backing=a.backing)
             print("svc pitch gap: " + pg.describe(gap))
+            matched = False
             if a.auto_pitch and gap:
-                if a.svc_semitone:
+                if semitone_given:
                     print(f"--auto-pitch: keeping your --svc-semitone {a.svc_semitone:+g}")
                 else:
                     a.svc_semitone = float(gap["apply"])
+                    matched = True
                     print(f"--auto-pitch: using --svc-semitone {gap['apply']:+d}"
                           + (" (whole octaves: stays in key with --backing)" if a.backing else ""))
+            elif a.svc_pitch_match == "on" and not semitone_given:
+                m = pg.plan_match(song_midi, ref_midi, backing=a.backing)
+                print(pg.describe_match(m))
+                if m:
+                    a.svc_semitone, matched = float(m["convert"]), True
+                    if m["warn"]:
+                        warn("svc pitch match: " + m["warn"])
+            elif semitone_given and a.svc_pitch_match == "on":
+                print(f"svc pitch match: off (you set --svc-semitone {a.svc_semitone:+g})")
             adv = svc_mod.pitch_advice(score, a.octave, ref_midi, a.svc_semitone)
-            if adv and not a.auto_pitch:
+            if adv and not matched:
                 warn("svc pitch: " + adv)
+            from lyricsmith import clarity as cl
+            for name, hi in (("onset_blend", cl.BLEND_MAX), ("clarity_mix", cl.MIX_MAX)):
+                v, w = cl.clamp("--" + name.replace("_", "-"), getattr(a, name), hi)
+                if w:
+                    warn(w)
+                setattr(a, name, v)
             kw = dict(ref_wav=ref, engine=a.svc_engine, steps=a.svc_steps, semitone=a.svc_semitone,
+                      onset_blend=a.onset_blend, clarity_mix=a.clarity_mix,
                       server=a.svc_server, quality=a.svc_quality, cfg_rate=a.svc_cfg,
                       chunk_lines=a.svc_chunk_lines, seed=a.svc_seed, asr_retry=not a.no_asr_retry,
                       asr_max=a.svc_asr_max, fp16=a.svc_fp16 == "on", cache=not a.no_cache,
                       job_only=a.svc_job_only)
-        elif a.voice_name or a.svc_semitone:
+        elif a.voice_name or a.svc_semitone is not None:
             warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(
             score, a.voice, octave=a.octave, formant=a.formant, seed=a.seed, expr=expr,
-            onset_fix=a.onset_fix == "on", tag=a.tag)
+            onset_fix=a.onset_fix == "on", tag=a.tag, stretch_cap=a.stretch_cap)
     if expr is not None:
         print("expression:", expr.summary())
     st = vocal_chain(dry)

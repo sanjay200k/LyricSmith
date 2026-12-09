@@ -129,7 +129,7 @@ class SvcRenderer(Renderer):
     def __init__(self, ref_wav=None, engine="seed-vc", steps=None, semitone=0, workdir=None,
                  world=None, runner=None, keep_dry=True, server="auto", gate=True,
                  quality=None, cfg_rate=None, chunk_lines=None, seed=DEFAULT_SEED, asr_retry=True,
-                 asr_max=None, fp16=True, cache=True, job_only=False):
+                 asr_max=None, fp16=True, cache=True, job_only=False, onset_blend=0.0, clarity_mix=0.0):
         if engine not in ENGINES:
             raise ValueError(f"unknown SVC engine {engine!r}; choose from {', '.join(ENGINES)}")
         jb.load_env()
@@ -141,6 +141,7 @@ class SvcRenderer(Renderer):
         self.seed = DEFAULT_SEED if seed is None else int(seed)
         self.asr_retry, self.asr_max = bool(asr_retry), asr_max
         self.fp16, self.cache = bool(fp16), bool(cache)
+        self.onset_blend, self.clarity_mix = float(onset_blend or 0), float(clarity_mix or 0)   # clarity.py
         self.job_only = bool(job_only)    # write dry_world.wav + job.json, do not convert (sweeps)
         self.workdir = workdir or os.path.join(jb.ROOT, "out", "svc_work")
         self.world = world or WorldRenderer()
@@ -238,7 +239,14 @@ class SvcRenderer(Renderer):
             warn("svc: " + w)
         y, sr = jb.read_wav_mono(out_wav)
         y = jb.fit_length(jb.resample(y, sr, SR), len(dry))
-        if self.gate:
+        if self.onset_blend > 0 or self.clarity_mix > 0:
+            from lyricsmith import clarity as cl
+            spans = cl.consonant_onsets(dry, SR, score) if self.onset_blend > 0 else []
+            y = cl.clarity_mix(cl.onset_blend(y, dry, spans, self.onset_blend, SR), dry, self.clarity_mix, SR)
+            print(f"  SVC consonant protection: onset blend {self.onset_blend:g} at {len(spans)} word onsets, "
+                  f"clarity mix {self.clarity_mix:g} (WORLD > 2 kHz)")
+            if self.keep_dry:
+                jb.write_wav_mono(os.path.join(wd, "svc_clarity.wav"), y, SR)
             y = pause_gate(y, dry)
         peak = np.abs(y).max()
         if not np.isfinite(peak) or peak < 1e-6:

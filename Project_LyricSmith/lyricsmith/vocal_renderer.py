@@ -38,9 +38,10 @@ def _key(text, voice):
     return hashlib.sha1(f"{voice}|{text}".encode("utf-8")).hexdigest()[:16]
 
 
-async def _edge(text, voice, mp3):
+async def _edge(text, voice, mp3, rate=0):
     import edge_tts
-    c = edge_tts.Communicate(text, voice, boundary="WordBoundary")
+    kw = {"rate": f"{int(rate):+d}%"} if rate else {}       # rate 0: the exact old call
+    c = edge_tts.Communicate(text, voice, boundary="WordBoundary", **kw)
     audio, marks = bytearray(), []
     async for ch in c.stream():
         if ch["type"] == "audio":
@@ -50,6 +51,31 @@ async def _edge(text, voice, mp3):
     with open(mp3, "wb") as f:
         f.write(audio)
     return marks
+
+
+RATE_MIN = -50                 # stretch cap: slowest edge-tts rate asked for (%)
+
+
+def tts_for_line(text, voice, syls, stretch_cap=None):
+    """TTS for one sung line -> (audio, marks, analysis cache key). stretch_cap (e.g. 2.0, Tamil
+    preset): when the sung line is more than stretch_cap x longer than the spoken line, ask edge-tts
+    to speak slower (steps of 10 %, at most RATE_MIN) so vowels are stretched less (less smear).
+    None = the old path exactly."""
+    x, marks = tts_line(text, voice)
+    key = _key(text, voice)
+    if not stretch_cap or not marks:
+        return x, marks, key
+    sung = max(e["start_s"] + e["dur_s"] for e in syls) - min(e["start_s"] for e in syls)
+    speech = max(1e-3, marks[-1][2] - marks[0][1])
+    f = sung / speech / float(stretch_cap)
+    if f <= 1.0:
+        return x, marks, key
+    rate = -min(-RATE_MIN, int(np.ceil((1 - 1 / f) * 10)) * 10)
+    x2, m2 = tts_line(text, voice, rate)
+    if not m2:                                     # SAPI fallback has no word times: keep normal speed
+        return x, marks, key
+    print(f"  stretch cap {stretch_cap:g}x: sung {sung:.2f} s vs spoken {speech:.2f} s -> TTS rate {rate:+d} %")
+    return x2, m2, tts_key(text, voice, rate)
 
 
 def _sapi(text, wav):
@@ -69,16 +95,22 @@ def to_sr(x, sr0):
     return signal.resample_poly(x, SR // g, int(sr0) // g)
 
 
-def tts_line(text, voice):
-    """-> (audio at 44.1 kHz, marks [[word, start_s, end_s], ...] or None)."""
+def tts_key(text, voice, rate=0):
+    """cache key of a TTS line; rate 0 = the old key (old cache files stay valid)."""
+    return _key(text, voice) if not rate else _key(text, voice) + f"_r{int(rate):+d}"
+
+
+def tts_line(text, voice, rate=0):
+    """-> (audio at 44.1 kHz, marks [[word, start_s, end_s], ...] or None). rate = edge-tts speaking
+    rate in % (e.g. -30 = slower); 0 = normal."""
     import soundfile as sf
     os.makedirs(CACHE, exist_ok=True)
-    base = os.path.join(CACHE, _key(text, voice))
+    base = os.path.join(CACHE, tts_key(text, voice, rate))
     mp3, js = base + ".mp3", base + ".json"
     marks = None
     if not (os.path.exists(mp3) and os.path.exists(js)):
         try:
-            marks = asyncio.run(_edge(text, voice, mp3))
+            marks = asyncio.run(_edge(text, voice, mp3, rate))
             with open(js, "w", encoding="utf-8") as f:
                 json.dump(marks, f)
         except Exception as ex:                    # no internet etc.
@@ -601,7 +633,7 @@ def line_words(line):
     return out
 
 
-def plan_line(line, voice, octave, rng, expr=None):
+def plan_line(line, voice, octave, rng, expr=None, stretch_cap=None):
     """Everything WORLD needs for one line, plus per-syllable frame info.
     expr (--expression on): note starts humanized, phrase dynamics + release fade on the gain."""
     words = line_words(line)
@@ -610,8 +642,8 @@ def plan_line(line, voice, octave, rng, expr=None):
         it = iter(flat)
         words = [(w, [next(it) for _ in sy]) for w, sy in words]
     text = " ".join(w for w, _ in words)
-    x, marks = tts_line(text, voice)
-    f0s, sp, ap = analyse(x, _key(text, voice))
+    x, marks, akey = tts_for_line(text, voice, [e for _, sy in words for e in sy], stretch_cap)
+    f0s, sp, ap = analyse(x, akey)
     F = features(f0s, sp, ap)
     spans = snap_spans(align_words(marks, [w for w, _ in words], len(x) / SR), F["en"])
     syls = [e for _, sy in words for e in sy]
@@ -645,7 +677,7 @@ def plan_line(line, voice, octave, rng, expr=None):
     return P
 
 
-def plan_line_fix(line, voice, octave, rng, expr=None):
+def plan_line_fix(line, voice, octave, rng, expr=None, stretch_cap=None):
     """--onset-fix version of plan_line: onset consonants copied 1:1 and placed BEFORE the note
     start (lead <= 120 ms), so the vowel starts on the beat; expression 'cores' start at vowel
     onset (scoop / vibrato / drift / bridges anchor there); consonants keep their aperiodicity."""
@@ -655,8 +687,8 @@ def plan_line_fix(line, voice, octave, rng, expr=None):
         it = iter(flat)
         words = [(w, [next(it) for _ in sy]) for w, sy in words]
     text = " ".join(w for w, _ in words)
-    x, marks = tts_line(text, voice)
-    f0s, sp, ap = analyse(x, _key(text, voice))
+    x, marks, akey = tts_for_line(text, voice, [e for _, sy in words for e in sy], stretch_cap)
+    f0s, sp, ap = analyse(x, akey)
     F = features(f0s, sp, ap)
     spans = snap_spans(align_words(marks, [w for w, _ in words], len(x) / SR), F["en"])
     syls = [e for _, sy in words for e in sy]
@@ -745,10 +777,10 @@ def synth_line(P, octave, formant, rng):
     return y * gs, P["t0"], breath
 
 
-def render_line(line, voice, octave, formant, rng, expr=None, onset_fix=False):
+def render_line(line, voice, octave, formant, rng, expr=None, onset_fix=False, stretch_cap=None):
     """-> (audio, start_s, breath) for one line, ONE WORLD synthesis."""
     plan = plan_line_fix if onset_fix else plan_line
-    return synth_line(plan(line, voice, octave, rng, expr), octave, formant, rng)
+    return synth_line(plan(line, voice, octave, rng, expr, stretch_cap), octave, formant, rng)
 
 
 def breath_noise(rng, dur):
@@ -791,9 +823,11 @@ def add_phrase_breaths(out, marks, expr):
         expr.stats["breaths"] += 1
 
 
-def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None, onset_fix=False):
+def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None, onset_fix=False,
+                 stretch_cap=None):
     """Score -> dry mono voice at 44.1 kHz. expr = expression.Expr (None = no expression rules).
-    onset_fix: consonants protected + led before the beat (plan_line_fix); False = old path."""
+    onset_fix: consonants protected + led before the beat (plan_line_fix); False = old path.
+    stretch_cap: slower TTS when a line would stretch more than this (tts_for_line); None = old path."""
     rng = np.random.default_rng(seed)
     lines = [l for l in score if l["syllables"]]
     if not lines:
@@ -802,7 +836,7 @@ def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None, 
     out = np.zeros(int((end + 2.5) * SR))
     breaths, prev_end, inner = [], None, []
     for li, line in enumerate(lines):
-        y, t0, br = render_line(line, voice, octave, formant, rng, expr, onset_fix)
+        y, t0, br = render_line(line, voice, octave, formant, rng, expr, onset_fix, stretch_cap)
         if expr is not None:
             inner += xp.breath_marks(line["syllables"], expr.cfg)
         a = max(0, int(t0 * SR))

@@ -30,7 +30,8 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 - Tests: `tests\test_basic.py` (30) + `tests\test_tamil.py` (16) + `tests\test_expression.py` (18)
   + `tests\test_template.py` (21, synthetic template only) + `tests\test_onset.py` (11)
   + `tests\test_renderers.py` (17, fakes only, both venvs) + `tests\test_asr_retry.py` (9, mocked, all venvs) + `tests\test_voice_match.py` (10, synthetic, both venvs) + `tests\test_svc_cache.py` (8, all venvs)
-  + `tests\test_speed_model.py` (10, fixture db, both venvs). Test lyric set: tests\data\en_50 / tanglish_50 / ta_40. Decisions of the v3.2 work: docs\DECISIONS.md.
+  + `tests\test_speed_model.py` (10, fixture db, both venvs) + `tests\test_pitch_match.py` (9) + `tests\test_clarity.py` (7)
+  + `tests\test_tamil_preset.py` (5) (all synthetic, both venvs). Test lyric set: tests\data\en_50 / tanglish_50 / ta_40. Decisions of the v3.2 work: docs\DECISIONS.md.
 - `--renderer world|svc|svs` (default world = old call, golden SAME). Heavy models live in a separate
   `.venv_svs` (created 2026-12-08: Python 3.11, torch 2.4.1+cu121 - 2.4.0 needs libomp140 DLL that
   Windows lacks; Seed-VC clone in external\seed-vc, weights in external\seed-vc\checkpoints;
@@ -60,8 +61,9 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 | lyricsmith/main.py | sing_world CLI (main()); sing_world.py is now a thin wrapper | main |
 | lyricsmith/renderers/ | one interface for singing renderers (2026-12-08): world (render_world, unchanged), svc (WORLD vocal -> workers/svc_worker.py in .venv_svs via job.json; failure = WORLD), svs (placeholder). Licences: LICENSES_MODELS.md | get_renderer, Renderer.render_array/render, SvcRenderer, run_worker |
 | lyricsmith/svc_settings.py | SVC presets fast/balanced/best (stdlib, shared with .venv_svs) | SVC_PRESETS, resolve_svc, next_quality, group_chunks |
-| lyricsmith/pitch_gap.py | song vs reference pitch -> suggested --svc-semitone (in-key octave option) | suggest_semitone, in_key, median_f0, gap_report |
+| lyricsmith/pitch_gap.py | song vs reference pitch -> suggested --svc-semitone; plan_match (--svc-pitch-match, default on); pick_source (--source-voice auto) | suggest_semitone, in_key, median_f0, gap_report, plan_match, pick_source |
 | lyricsmith/features.py + speed_model.py | per-syllable features + numpy k-NN speed level from patterns.db (--speed-source) | syllable_features, vector, rule_level, SpeedModel, choose, level_for, evaluate |
+| lyricsmith/clarity.py + tamil_preset.py | v3.3 Tamil clarity: consonant onset blend + clarity mix after SVC; Tamil/Tanglish preset (fills untyped flags) | consonant_onsets, onset_blend, clarity_mix, detect, resolve |
 | tools/extract_patterns.py | YOUR UltraStar/.mid/.kar -> patterns.db (SQLite, git-ignored) | parse_ultrastar, parse_smf, rows_for, build_db |
 | tools/bench_svc.py, tools/doctor.py, tools/spk_pick.py | speed table (fp16/fp32 x steps); setup check OK/FIX; CAMPPlus leave-one-out ref pick (.venv_svs) | |
 | workers/svc_worker.py | runs ONLY in .venv_svs (stdlib at top); imports Seed-VC inference.py (f0-conditioned), models cached per process, one chunk per line, crossfade join; `--serve` = persistent queue worker (out\svc_work\server\queue), `--stop` | run_job, run_seedvc_lib, assemble, get_engine, serve, seedvc_cmd |
@@ -127,6 +129,11 @@ py sing_world.py ... --renderer svc [--svc-ref voices\me_ref.wav | --voice-name 
                   with --backing only whole octaves so the voice stays in key)
                  [--svc-fp16 on|off] [--no-cache] (chunk cache out\cache\svc, key = samples + ref audio +
                   settings + chunk seed) [--svc-job-only] (dry vocal + job.json only, for sweeps)
+py sing_world.py ... [--tamil-preset auto|on|off] [--stretch-cap N] [--svc-pitch-match on|off]
+                 [--source-voice auto|off] [--onset-blend 0..1] [--clarity-mix 0..0.3]
+                 (Tamil preset auto: octave 0, expression off, bpm 80, stretch cap 2, onset blend 0.4,
+                  clarity mix 0.15; typed flags win. Tamil clarity = clarity_loss vs WORLD, eval:
+                  .venv_svs\Scripts\python.exe tools\eval_svc.py --compare WORLD.wav SVC.wav --score S --asr-model medium)
 py delivery.py / sing_world.py ... [--speed-source rules|learned|auto] [--patterns-db patterns.db]
                  (default rules; learned = numpy k-NN lyricsmith\speed_model.py on patterns.db from
                   .venv311\Scripts\python.exe tools\extract_patterns.py --in FOLDER  (YOUR UltraStar/.mid/.kar))

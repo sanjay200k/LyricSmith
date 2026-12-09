@@ -513,6 +513,40 @@ date        commit   item                                                     fi
                        base > 0.85; rows base_err/loss/loss_retry/mode, report
                        mean_loss; job key asr_model. English unchanged. Fixed: the
                        worker's final stdout print crashed on cp1252 (now ascii).
+2026-12-09  (this)      v3.3 PHASE 2 - PITCH MATCH: pitch_gap.plan_match (|gap| <= 4 st  lyricsmith\pitch_gap.py
+                       no shift; else nearest octave if it lands within 4 st or with   lyricsmith\main.py
+                       --backing, else whole semitones + warning) -> job semitone      NEW tests\test_pitch_match.py (9)
+                       (Seed-VC f0 condition; content still from the unshifted WORLD
+                       vocal). --svc-pitch-match on|off (default on; explicit
+                       --svc-semitone = off; --auto-pitch keeps its old rule). No
+                       shift-back pass: it could only land within 4 st when the
+                       octave already does (docstring). --source-voice auto|off:
+                       pick_source -> TTS gender by ref centre (< MIDI 60 = male) +
+                       octave 0/-1 nearest the ref; typed --voice/--octave win.
+                       main.svc_reference() resolves ref/info/ref centre early.
+                       --voice/--octave/--svc-semitone defaults now None (resolved
+                       to en-US-GuyNeural / -1 / 0 = same old values).
+2026-12-09  (this)      v3.3 PHASE 3 - CONSONANT PROTECTION: NEW lyricsmith\clarity.py  NEW lyricsmith\clarity.py
+                       consonant_onsets (word starts sidx 0, search -80..+40 ms,      lyricsmith\renderers\svc.py
+                       vowel onset = energy >= half local peak + ZCR < 0.08, span     lyricsmith\main.py
+                       20-40 ms back to the first noisy frame, else 30 ms at start),  NEW tests\test_clarity.py (7)
+                       onset_blend (level-matched, 6 ms raised-cosine edges),
+                       clarity_mix (WORLD vocal, 4th-order Butterworth HP 2 kHz,
+                       sosfiltfilt, level-matched). SvcRenderer onset_blend /
+                       clarity_mix after fit_length, before pause_gate; result also
+                       out\svc_work\<tag>\svc_clarity.wav. Flags --onset-blend 0..1,
+                       --clarity-mix 0..0.3 (clamped + warning). 0 = input returned.
+2026-12-09  (this)      v3.3 PHASE 4 - TAMIL PRESET: NEW lyricsmith\tamil_preset.py     NEW lyricsmith\tamil_preset.py
+                       detect (Tamil script; Tanglish = >= 15 % and >= 2 words from    lyricsmith\vocal_renderer.py
+                       a common-word list), resolve fills only untyped options:        lyricsmith\renderers\world.py
+                       octave 0, expression off, bpm 80, stretch cap 2, pitch match    lyricsmith\main.py
+                       on, onset blend 0.4, clarity mix 0.15; prints "Tamil preset:    tools\check_golden.py
+                       ...". --tamil-preset auto|on|off (default auto; applies to      NEW tests\test_tamil_preset.py (5)
+                       every renderer; template keeps its own bpm). --stretch-cap N
+                       (vocal_renderer.tts_for_line: sung/spoken > N -> edge-tts rate
+                       -10..-50 %, cache key _r-20 etc.; rate 0 = old key + old call).
+                       --expression default None -> on. check_golden ARGS +
+                       --tamil-preset off: golden SAME.
 
 
 ======================================================================
@@ -791,10 +825,19 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --svc-fp16        on (default) | off (fp32 autocast; speed table out\eval\speed.md)
   --no-cache        always convert (default: reuse out\cache\svc chunks with the same key)
   --svc-job-only    write out\svc_work\<tag>\dry_world.wav + job.json, no conversion (sweeps)
+  --svc-pitch-match on|off  default on: gap > 4 st -> convert at the nearest octave (or whole
+                    semitones without backing) in the reference range (pitch_gap.plan_match);
+                    explicit --svc-semitone turns it off
+  --source-voice auto|off   default off: TTS voice (female/male) + octave nearest the reference
+  --onset-blend 0..1  WORLD consonant crossfaded in at word starts after SVC (Tamil preset 0.4)
+  --clarity-mix 0..0.3  WORLD vocal > 2 kHz under the SVC vocal (Tamil preset 0.15)
+  --tamil-preset auto|on|off  default auto (Tamil script / Tanglish): octave 0, expression off,
+                    bpm 80, stretch cap 2, pitch match on, onset blend 0.4, clarity mix 0.15
+  --stretch-cap N   sung line > N x spoken length -> slower edge-tts (to -50 %); default off
   --speed-source    rules (default) | learned | auto  (patterns.db k-NN; lyricsmith\speed_model.py)
   --patterns-db     default patterns.db (tools\extract_patterns.py --in FOLDER)
                     .env keys: SVS_PYTHON, SEEDVC_DIR, SOULX_DIR, SVC_REF_WAV (config.KEYS)
-  Tamil: use --voice ta-IN-PallaviNeural --octave 0 (range check warns, O4).
+  Tamil: use --voice ta-IN-PallaviNeural (Tamil preset sets --octave 0; range check warns, O4).
   writes: sing_world{tag}.wav (24-bit stereo 44.1k), sing_world{tag}.mp3 (if ffmpeg),
           sing_world{tag}.mid, sing_world{tag}.lrc, score{tag}.json, delivery{tag}.txt
   prints: sung range, line progress, expression counts (on), render time, sample/true peak,

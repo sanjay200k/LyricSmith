@@ -21,9 +21,11 @@ class WorldRenderer(Renderer):
             return False, "pyworld not installed (use .venv311)"
         return True, ""
 
-    def render_array(self, score, voice, octave=-1, formant=0.0, seed=1, expr=None, onset_fix=True, **_):
+    def render_array(self, score, voice, octave=-1, formant=0.0, seed=1, expr=None, onset_fix=True,
+                     stretch_cap=None, **_):
         fn = self._fn
         if fn is None:
             from lyricsmith.vocal_renderer import render_world   # imports pyworld: only when used
             fn = render_world
-        return fn(score, voice, octave, formant, seed, expr, onset_fix=onset_fix)
+        kw = {"stretch_cap": stretch_cap} if stretch_cap else {}   # unset = the exact old call
+        return fn(score, voice, octave, formant, seed, expr, onset_fix=onset_fix, **kw)
