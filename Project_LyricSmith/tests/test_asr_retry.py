@@ -132,16 +132,52 @@ def test_seed_reaches_engine_and_is_per_chunk():
     assert eng2.torch.seeds[0] == 1234 + starts[0]
 
 
-def test_tamil_uses_cer_and_higher_limit():
-    eng = FakeSeedVC()
-    ta = ["அம்மா வா", "பாடு", "நிலா"]
-    # 'அம்மா வர' vs 'அம்மா வா': 1 of 7 code points wrong -> CER 0.14 < 0.60: no retry
-    asr = scripted_asr(["அம்மா வர", "பாடு", "நிலா"])
-    res = sw.run_seedvc_lib(job(lines=ta), TMP, engine=eng, asr=asr)
-    assert res["retries"] == 0 and all(r["lang"] == "ta" and r["limit"] == 0.60 for r in res["asr"]["lines"])
-    res = sw.run_seedvc_lib(job(lines=ta, asr_max=0.1), TMP, engine=FakeSeedVC(),
+TA = ["அம்மா வா", "பாடு", "நிலா"]
+
+
+def test_tamil_uses_cer_and_clarity_loss():
+    # per Tamil line: svc transcript, then the WORLD (dry) transcript of the same span
+    # line 1: svc 'அம்மா வர' (CER 0.14) vs WORLD perfect -> loss 0.14 < 0.20: no retry
+    asr = scripted_asr(["அம்மா வர", "அம்மா வா", "பாடு", "பாடு", "நிலா", "நிலா"])
+    res = sw.run_seedvc_lib(job(lines=TA), TMP, engine=FakeSeedVC(), asr=asr)
+    rows = res["asr"]["lines"]
+    assert res["retries"] == 0 and all(r["lang"] == "ta" and r["mode"] == "loss" and r["limit"] == 0.20 for r in rows)
+    assert rows[0]["base_err"] == 0.0 and rows[0]["loss"] == rows[0]["err"] and res["asr"]["mean_loss"] is not None
+    res = sw.run_seedvc_lib(job(lines=TA, asr_max=0.1), TMP, engine=FakeSeedVC(),
                             asr=scripted_asr(["அம்மா வர", "அம்மா வா", "பாடு", "நிலா"]))
-    assert res["retries"] == 1                                               # asr_max overrides
+    assert res["retries"] == 1                       # asr_max = old absolute mode (no WORLD transcript)
+    assert "base_err" not in res["asr"]["lines"][0]
+
+
+def test_tamil_high_absolute_error_but_small_loss_is_not_retried():
+    # whisper is bad on BOTH (CER ~0.7): the old absolute rule (0.60) retried, loss rule does not
+    asr = scripted_asr(["அம்ம", "அம்ம", "பா", "பா", "நி", "நி"])
+    res = sw.run_seedvc_lib(job(lines=TA), TMP, engine=FakeSeedVC(), asr=asr)
+    assert res["retries"] == 0 and all(r["err"] > 0.4 and r["loss"] == 0.0 for r in res["asr"]["lines"])
+
+
+def test_tamil_big_loss_is_retried_and_kept_only_if_better():
+    # line 2: WORLD perfect, svc wrong -> loss 1.0 > 0.2 -> retry; retry perfect -> kept
+    asr = scripted_asr(["அம்மா வா", "அம்மா வா", "நீலம்", "பாடு", "பாடு", "நிலா", "நிலா"])
+    eng = FakeSeedVC()
+    res = sw.run_seedvc_lib(job(lines=TA), TMP, engine=eng, asr=asr)
+    row = res["asr"]["lines"][1]
+    assert res["retries"] == 1 and row["retried"] and row["kept"] and row["loss_retry"] == 0.0
+    assert eng.calls == [25, 25, 30]
+
+
+def test_tamil_bad_baseline_skips_retry():
+    # WORLD transcript itself is garbage (CER > 0.85): the metric means nothing -> no retry
+    asr = scripted_asr(["க", "zzzz", "பாடு", "பாடு", "நிலா", "நிலா"])
+    res = sw.run_seedvc_lib(job(lines=TA), TMP, engine=FakeSeedVC(), asr=asr)
+    row = res["asr"]["lines"][0]
+    assert res["retries"] == 0 and row["skip_reason"] == "baseline_bad" and row["base_err"] > 0.85
+
+
+def test_english_stays_absolute():
+    asr = scripted_asr(["la la la", "sing it cloud now", "sing it loud", "one more time"])
+    res = sw.run_seedvc_lib(job(), TMP, engine=FakeSeedVC(), asr=asr)
+    assert all("loss" not in r and r["limit"] == 0.25 for r in res["asr"]["lines"]) and res["asr"]["mean_loss"] is None
 
 
 def test_asr_missing_is_skipped_not_fatal():
@@ -150,7 +186,7 @@ def test_asr_missing_is_skipped_not_fatal():
     res = sw.run_seedvc_lib(job(), TMP, engine=FakeSeedVC(), asr=broken)    # whisper fails mid-check
     assert res["ok"] and "skipped" in res["asr"] and any("ASR check stopped" in w for w in res["warnings"])
     old = sw.default_asr
-    sw.default_asr = lambda device="cpu": (_ for _ in ()).throw(ImportError("no transformers"))
+    sw.default_asr = lambda *a, **k: (_ for _ in ()).throw(ImportError("no transformers"))
     try:
         res = sw.run_seedvc_lib(job(), TMP, engine=FakeSeedVC())
     finally:

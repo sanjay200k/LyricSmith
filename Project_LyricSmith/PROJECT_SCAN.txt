@@ -497,6 +497,22 @@ date        commit   item                                                     fi
                        learned | auto, --patterns-db (delivery + sing_world via
                        add_tamil_flags -> add_speed_flags). Fixture only: model 0.98
                        vs rules 0.74 on 42 syllables (NOT a real result). Golden SAME.
+2026-12-09  (this)      v3.3 PHASE 1 - TAMIL CLARITY METRIC: eval_svc --compare A B     tools\eval_svc.py
+                       --score S (wavs cut by score line times, or folders of         NEW tools\tts_lines.py
+                       01.wav..; CER/WER both + clarity_loss = B - A per line + mean, workers\svc_worker.py
+                       line error capped at 1.0 (whisper loops) -> out\eval\         tests\test_asr_retry.py (+4)
+                       compare_T.json), --asr-model small|medium. tools\tts_lines.py   tests\test_eval_svc.py (+4)
+                       = raw edge-tts speech per line (ASR ceiling). Measured (mean
+                       CER, tamil.txt, 8 lines): small: TTS 0.220, WORLD tamilB
+                       0.623; medium: TTS 0.121, WORLD 0.537; tamilC dry WORLD vs
+                       SVC (medium) 0.511 -> 0.667 = loss +0.156. WORLD clear by ear
+                       but > 0.4: absolute CER is not trusted for Tamil singing.
+                       Worker retry for Tamil (no --svc-asr-max): transcribes the
+                       dry WORLD line too, loss = min(err,1) - base; retry when loss
+                       > 0.20 (job asr_loss_max), skip_reason baseline_bad when
+                       base > 0.85; rows base_err/loss/loss_retry/mode, report
+                       mean_loss; job key asr_model. English unchanged. Fixed: the
+                       worker's final stdout print crashed on cp1252 (now ascii).
 
 
 ======================================================================

@@ -206,7 +206,9 @@ def assemble(pieces, n_out, sr, edge_s=0.01):
 DEFAULT_SEED = 1234
 RETRY_SEED_OFFSET = 7919          # retry at the same steps -> a different (still fixed) seed
 ASR_MAX = {"en": 0.25, "ta": 0.60}  # per-line error that triggers one clarity retry (WER en, CER ta)
-ASR = {}                          # device -> eval_svc.Models (whisper loaded once per process)
+LOSS_MAX = {"ta": 0.20}           # Tamil: retry on clarity_loss (svc CER - WORLD CER of the same line), not absolute
+BASE_BAD = 0.85                   # WORLD line already this unclear to whisper -> metric useless, no retry
+ASR = {}                          # (device, model) -> eval_svc.Models (whisper loaded once per process)
 
 
 def seed_all(torch, seed):
@@ -255,12 +257,12 @@ def tools_import():
     return eval_svc, svc_settings
 
 
-def default_asr(device="cpu"):
-    """-> transcribe(y16, lang) using whisper-small from eval_svc.Models (CPU by default: no VRAM)."""
+def default_asr(device="cpu", model="small"):
+    """-> transcribe(y16, lang) using whisper (small default) from eval_svc.Models (CPU: no VRAM)."""
     ev, _ = tools_import()
-    if device not in ASR:
-        ASR[device] = ev.Models(device=device)
-    return ASR[device].transcribe
+    if (device, model) not in ASR:
+        ASR[(device, model)] = ev.Models(device=device, asr_name=model)
+    return ASR[(device, model)].transcribe
 
 
 def splice(out, i, j, new, sr, fade_in_s=0.25, fade_out_s=0.35):
@@ -435,7 +437,7 @@ def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None, cache=No
     t0 = time.time()
     ev, ss = tools_import()
     try:
-        transcribe = asr or default_asr(job.get("asr_device", "cpu"))
+        transcribe = asr or default_asr(job.get("asr_device", "cpu"), job.get("asr_model", "small"))
     except Exception as e:                              # noqa: BLE001  (no transformers/whisper: skip)
         warns.append(f"ASR check skipped: {type(e).__name__}: {e}")
         return out, {"enabled": True, "skipped": f"{type(e).__name__}: {e}"}, [], 0.0, 0.0
@@ -449,9 +451,11 @@ def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None, cache=No
         warns.append(f"ASR check stopped: {type(e).__name__}: {e}")
         state["stopped"] = f"{type(e).__name__}: {e}"
     rows = state["rows"]
-    rep = {"enabled": True, "engine": "whisper-small", "device": job.get("asr_device", "cpu"),
+    losses = [r["loss"] for r in rows if r.get("loss") is not None]
+    rep = {"enabled": True, "engine": "whisper-" + job.get("asr_model", "small"), "device": job.get("asr_device", "cpu"),
            "retry_steps": rq["steps"], "lines": rows, "retries": state["retries"], "kept": state["kept"],
            "mean_err": round(float(np.mean([r["err"] for r in rows])), 3) if rows else None,
+           "mean_loss": round(float(np.mean(losses)), 3) if losses else None,
            "seconds": round(time.time() - t0, 1)}
     if state.get("stopped"):
         rep["skipped"] = state["stopped"]
@@ -474,7 +478,18 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
         err = metric(ref, hyp)
         row = {"line": k + 1, "text": ref, "lang": lang, "hyp": hyp, "err": round(err, 3), "limit": lim,
                "retried": False, "kept": False}
-        if err > lim:
+        base = None
+        if lang in LOSS_MAX and job.get("asr_max") is None:   # relative mode: judge vs the WORLD input
+            base = metric(ref, transcribe(to16(y[i:j], sr), lang))
+            lim = float(job.get("asr_loss_max", LOSS_MAX[lang]))
+            loss = min(err, 1.0) - base                 # cap: a hallucination loop can score CER 7+
+            row.update(base_err=round(base, 3), loss=round(loss, 3), limit=lim, mode="loss")
+            if base > BASE_BAD:
+                row["skip_reason"] = "baseline_bad"
+            want = base <= BASE_BAD and loss > lim
+        else:
+            want = err > lim
+        if want:
             st["retries"] += 1
             s_r = seed + (RETRY_SEED_OFFSET if rq["same_steps"] else 0)
             pieces, per, pa, pr = convert_ranges(eng, y, sr, [(i, j)], job, rq["steps"], s_r, warns, tmp,
@@ -487,11 +502,14 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
             hyp2 = transcribe(to16(take, sr), lang)
             err2 = metric(ref, hyp2)
             row.update(retried=True, retry_steps=rq["steps"], hyp_retry=hyp2, err_retry=round(err2, 3))
+            if base is not None:
+                row["loss_retry"] = round(min(err2, 1.0) - base, 3)
             if err2 < err:
                 st["out"] = splice(out, i, j, take, sr)
                 row["kept"] = True
                 st["kept"] += 1
-            print(f"ASR line {k + 1}: err {err:.2f} > {lim:.2f} -> retry {rq['steps']} steps: err {err2:.2f} "
+            what = f"loss {min(err, 1.0) - base:+.2f}" if base is not None else f"err {err:.2f}"
+            print(f"ASR line {k + 1}: {what} > {lim:.2f} -> retry {rq['steps']} steps: err {err2:.2f} "
                   f"({'kept' if row['kept'] else 'dropped, first take stays'})", flush=True)
         st["rows"].append(row)
 
@@ -679,7 +697,7 @@ def main(argv):
     if job.get("result_json"):
         with open(job["result_json"], "w", encoding="utf-8") as f:
             json.dump(res, f, ensure_ascii=False, indent=2)
-    print(json.dumps(res, ensure_ascii=False))
+    print(json.dumps(res, ensure_ascii=True))          # ascii: a cp1252 console cannot print Tamil
     return 0 if res.get("ok") else 1
 
 

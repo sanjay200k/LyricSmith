@@ -4,6 +4,10 @@
         --job out\\svc_work\\ta_svc\\job.json --score out\\full\\score_ta_svc.json
         --job out\\svc_work\\en_svc\\job.json --score out\\full\\score_en_svc.json
         [--extra voices\\test2_candidates\\2.wav] [--ref PATH] [--lang auto|en|ta] [--device auto|cuda|cpu]
+        [--asr-model small|medium]
+   .venv_svs\\Scripts\\python.exe tools\\eval_svc.py --compare WORLD.wav SVC.wav --score score.json --tag T
+        (A, B = wav files cut by the score's line times, or folders of 01.wav 02.wav .. one per line;
+         prints CER/WER of both and clarity_loss = B - A per line + mean -> out/eval/compare_T.json)
 
 Per --job (job.json written by renderers/svc.py) two rows are scored:
   world = job in_wav  (dry WORLD vocal, before the vocal chain)  -> baseline
@@ -33,6 +37,7 @@ SEEDVC = os.environ.get("SEEDVC_DIR") or os.path.join(ROOT, "external", "seed-vc
 CKPT = os.path.join(SEEDVC, "checkpoints")
 HF_CACHE = os.path.join(CKPT, "hf_cache")
 WHISPER = "openai/whisper-small"
+WHISPER_MODELS = {"small": "openai/whisper-small", "medium": "openai/whisper-medium"}  # medium ~1.5 GB
 SR16 = 16000
 GATE_DB = -45.0                 # same silence threshold as svc.pause_gate
 
@@ -89,6 +94,51 @@ def wer(ref_text, hyp_text):
 
 def cer(ref_text, hyp_text):
     return error_rate(norm_chars(ref_text), norm_chars(hyp_text))
+
+
+def clarity_loss(svc_err, base_err):
+    """how much clarity SVC lost vs its own WORLD input: svc error - WORLD error (same ASR, same line).
+    Tamil whisper errors are high even on clear singing, so the difference is the trustworthy part.
+    None if either is unknown; negative = SVC came out clearer."""
+    if svc_err is None or base_err is None:
+        return None
+    return round(float(svc_err) - float(base_err), 3)
+
+
+def score_line_spans(score, pre=0.25, post=0.35):
+    """score json (list of lines) -> [(start_s, end_s, plain text)] per sung line; same padding as
+    renderers/svc.line_chunks, so a whole sing_world wav can be cut into its lines."""
+    out = []
+    for ln in score:
+        syl = [s for s in ln.get("syllables", []) if "start_s" in s]
+        if not syl:
+            continue
+        a = max(0.0, min(s["start_s"] for s in syl) - pre)
+        b = max(s["start_s"] + s.get("dur_s", 0) for s in syl) + post
+        out.append((round(a, 3), round(b, 3), strip_markup(ln.get("text", ""))))
+    return out
+
+
+def mean(xs):
+    xs = [x for x in xs if x is not None]
+    return round(float(np.mean(xs)), 3) if xs else None
+
+
+ERR_CAP = 1.0     # one whisper hallucination loop can score CER 7+: cap a line at 1.0 (= all wrong)
+
+
+def compare_rows(texts, hyps_a, hyps_b, metric, cap=ERR_CAP):
+    """per-line error of A (baseline) and B (capped at `cap`) + clarity_loss; -> (rows, summary).
+    raw_a / raw_b keep the uncapped values."""
+    rows = []
+    for k, (t, ha, hb) in enumerate(zip(texts, hyps_a, hyps_b), 1):
+        ra, rb = round(metric(t, ha), 3), round(metric(t, hb), 3)
+        ea, eb = min(ra, cap), min(rb, cap)
+        rows.append({"line": k, "text": t, "hyp_a": ha, "hyp_b": hb, "err_a": ea, "err_b": eb,
+                     "raw_a": ra, "raw_b": rb, "loss": clarity_loss(eb, ea)})
+    summ = {"err_a": mean(r["err_a"] for r in rows), "err_b": mean(r["err_b"] for r in rows)}
+    summ["loss"] = clarity_loss(summ["err_b"], summ["err_a"])
+    return rows, summ
 
 
 def cosine(a, b):
@@ -155,8 +205,9 @@ def read16(path):
 
 # ---------- models (lazy, .venv_svs only) ----------
 class Models:
-    def __init__(self, device="auto"):
+    def __init__(self, device="auto", asr_name="small"):
         import torch
+        self.whisper = WHISPER_MODELS.get(asr_name, asr_name)
         self.torch = torch
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -191,9 +242,9 @@ class Models:
     def asr(self):
         if self._asr is None:
             from transformers import WhisperForConditionalGeneration, WhisperProcessor
-            proc = WhisperProcessor.from_pretrained(WHISPER, cache_dir=HF_CACHE)   # tokenizer: small download once
+            proc = WhisperProcessor.from_pretrained(self.whisper, cache_dir=HF_CACHE)   # tokenizer: small download once
             dt = self.torch.float16 if self.device.type == "cuda" else self.torch.float32
-            m = WhisperForConditionalGeneration.from_pretrained(WHISPER, cache_dir=HF_CACHE, torch_dtype=dt)
+            m = WhisperForConditionalGeneration.from_pretrained(self.whisper, cache_dir=HF_CACHE, torch_dtype=dt)
             self._asr = (proc, m.eval().to(self.device), dt)
         return self._asr
 
@@ -285,6 +336,52 @@ def eval_job(M, job_path, score_path, ref_emb, lang_opt):
     return rows, job
 
 
+def transcribe_file(M, path, spans, lang):
+    """cut a wav into the score's line spans -> one transcript per line ('' for < 0.3 s)."""
+    y, _ = read16(path)
+    return [M.transcribe(c, lang) if len(c) > 0.3 * SR16 else ""
+            for c in chunk_audio(y, [(a, b) for a, b, _ in spans])]
+
+
+def lines_dir_hyps(M, folder, n, lang):
+    """folder with 01.wav, 02.wav ... (one per lyric line, e.g. raw edge-tts speech) -> transcripts."""
+    out = []
+    for k in range(1, n + 1):
+        p = os.path.join(folder, f"{k:02d}.wav")
+        out.append(M.transcribe(read16(p)[0], lang) if os.path.isfile(p) else "")
+    return out
+
+
+def run_compare(a, M):
+    """--compare A B (+ --score; A or B may be a folder of per-line wavs) -> prints + json."""
+    with open(a.score[0], encoding="utf-8") as f:
+        spans = score_line_spans(json.load(f))
+    texts = [t for _, _, t in spans]
+    lang = lang_guess(" ".join(texts)) if a.lang == "auto" else a.lang
+    metric = cer if lang == "ta" else wer
+    hyps = []
+    for p in a.compare:
+        print(f"transcribing {p} ({M.whisper}, language={lang}) ...", flush=True)
+        hyps.append(lines_dir_hyps(M, p, len(texts), lang) if os.path.isdir(p)
+                    else transcribe_file(M, p, spans, lang))
+    rows, summ = compare_rows(texts, hyps[0], hyps[1], metric)
+    name = "CER" if lang == "ta" else "WER"
+    print(f"\n{'line':>4} {name + ' A':>7} {name + ' B':>7} {'loss':>6}  text")
+    for r in rows:
+        print(f"{r['line']:>4} {r['err_a']:>7.3f} {r['err_b']:>7.3f} {r['loss']:>+6.3f}  {r['text']}")
+        print(f"       A: {r['hyp_a']}\n       B: {r['hyp_b']}")
+    print(f"\nA = {a.compare[0]}\nB = {a.compare[1]}")
+    print(f"mean {name}: A {summ['err_a']:.3f}  B {summ['err_b']:.3f}  clarity_loss (B - A) {summ['loss']:+.3f}")
+    out = {"tag": a.tag, "date": time.strftime("%Y-%m-%d %H:%M"), "asr": M.whisper, "lang": lang,
+           "metric": name, "a": a.compare[0], "b": a.compare[1], "summary": summ, "lines": rows}
+    os.makedirs(a.out_dir, exist_ok=True)
+    p = os.path.join(a.out_dir, f"compare_{a.tag}.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=2)
+    print(f"wrote {p}")
+    return out
+
+
 def print_table(rows):
     hdr = f"{'file':32} {'kind':6} {'lang':4} {'spk_sim':>7} {'WER/CER':>9} {'pitch med st':>12} {'in 0.5 st':>9} {'dur s':>6}"
     print("\n" + hdr + "\n" + "-" * len(hdr))
@@ -312,9 +409,18 @@ def main(argv=None):
     ap.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     ap.add_argument("--tag", default="run")
     ap.add_argument("--out-dir", default=os.path.join(ROOT, "out", "eval"))
+    ap.add_argument("--asr-model", default="small", choices=sorted(WHISPER_MODELS),
+                    help="whisper size for the clarity metric (medium = better Tamil, ~1.5 GB, slower)")
+    ap.add_argument("--compare", nargs=2, metavar=("A", "B"),
+                    help="two wavs (or folders of 01.wav.. per line) cut by --score line times: CER/WER "
+                         "of both + clarity_loss = B - A (A = baseline, e.g. the WORLD render)")
     ap.add_argument("--sweep", help="folder of sweep settings (tools/sweep_svc.py): adds every */job.json "
                                     "with the single --score given")
     a = ap.parse_args(argv)
+    if a.compare:
+        if len(a.score) != 1:
+            ap.error("--compare needs exactly one --score (line times + text)")
+        return 0 if run_compare(a, Models(a.device, a.asr_model)) else 1
     if a.sweep:
         if len(a.score) != 1 or a.job:
             ap.error("--sweep needs exactly one --score and no --job")
@@ -333,7 +439,7 @@ def main(argv=None):
     if not ref or not os.path.isfile(ref):
         ap.error(f"reference wav not found: {ref}")
     t0 = time.time()
-    M = Models(a.device)
+    M = Models(a.device, a.asr_model)
     print(f"device {M.device}; reference {ref}")
     ref_emb = M.embed(read16(ref)[0])
     rows = []
@@ -355,7 +461,7 @@ def main(argv=None):
     out = {"tag": a.tag, "date": time.strftime("%Y-%m-%d %H:%M"), "reference": ref, "device": str(M.device),
            "peak_vram_mb": round(M.torch.cuda.max_memory_allocated() / 2 ** 20) if gpu else None,
            "models": {"speaker": "CAMPPlus campplus_cn_common.bin (funasr, Apache-2.0)",
-                      "asr": f"{WHISPER} (Apache-2.0)", "f0": "RMVPE rmvpe.pt (MIT)"},
+                      "asr": f"{M.whisper} (Apache-2.0)", "f0": "RMVPE rmvpe.pt (MIT)"},
            "notes": ["spk_sim uses the same encoder Seed-VC conditions on: biased toward SVC, compare only",
                      "whisper-small is weak on Tamil and singing: compare rows, not absolute values",
                      "TEST ONLY: reference voice licence unknown"],

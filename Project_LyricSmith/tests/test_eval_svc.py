@@ -78,6 +78,31 @@ def test_rows_for_gated_and_sweep_jobs():
     shutil.rmtree(d)
 
 
+def test_clarity_loss():
+    assert ev.clarity_loss(0.75, 0.62) == 0.13 and ev.clarity_loss(0.4, 0.5) == -0.1
+    assert ev.clarity_loss(None, 0.5) is None and ev.clarity_loss(0.5, None) is None
+
+
+def test_score_line_spans_and_compare_rows():
+    score = [{"text": "நிலா [slow]", "syllables": [{"start_s": 1.0, "dur_s": 0.5}, {"start_s": 1.5, "dur_s": 1.0}]},
+             {"text": "", "syllables": []},
+             {"text": "வா~~", "syllables": [{"start_s": 0.1, "dur_s": 0.4}]}]
+    sp = ev.score_line_spans(score)
+    assert sp == [(0.75, 2.85, "நிலா"), (0.0, 0.85, "வா")]           # pre 0.25 clipped at 0, post 0.35
+    rows, summ = ev.compare_rows(["நிலா", "வா"], ["நிலா", "வா"], ["நில", "வா"], ev.cer)
+    assert rows[0]["err_a"] == 0.0 and rows[0]["loss"] == rows[0]["err_b"] > 0 and rows[1]["loss"] == 0.0
+    assert summ["loss"] == ev.clarity_loss(summ["err_b"], summ["err_a"]) and summ["err_a"] == 0.0
+
+
+def test_compare_caps_hallucinated_lines():
+    rows, summ = ev.compare_rows(["வா"], ["வா" * 8], ["வா"], ev.cer)
+    assert rows[0]["raw_a"] == 7.0 and rows[0]["err_a"] == 1.0 and rows[0]["loss"] == -1.0
+
+
+def test_whisper_model_names():
+    assert ev.WHISPER_MODELS["small"] == ev.WHISPER and ev.WHISPER_MODELS["medium"].endswith("whisper-medium")
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
