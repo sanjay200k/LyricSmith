@@ -19,6 +19,9 @@ job.json (written by lyricsmith/renderers/svc.py):
   asr_retry     true: whisper-small (asr_device, default cpu) checks every line; WER > 0.25 (en) /
                 CER > 0.60 (ta) or > asr_max -> that line once more with the next preset's steps,
                 kept only if clearer. result.json: asr{lines, retries, kept}, retries
+  fp16          default true (GPU only); false = fp32 autocast
+  cache         true: reuse converted chunks from cache_dir (default out/cache/svc) when the chunk's
+                samples, ref file, settings, chunk seed, device and fp16 are the same (cache_key)
   mode          "lib" (default: models loaded once, per-chunk, VRAM measured) | "cli" (inference.py)
   result_json   where to write {"ok", "error", "seconds", "model", "chunks", "peak_vram_mb", ...}
 
@@ -110,6 +113,7 @@ class SeedVC:
         self.inf = inf
         self.real_load = inf.load_models
         self.cache = {}
+        self.want_fp16 = True                           # job "fp16": false -> fp32 autocast (inference.py:371)
         inf.load_models = self._load
 
     def _load(self, args):
@@ -145,7 +149,7 @@ class SeedVC:
                                   length_adjust=float(length_adjust), inference_cfg_rate=float(cfg_rate),
                                   f0_condition=True,
                                   auto_f0_adjust=bool(auto_f0), semi_tone_shift=int(round(semitone)),
-                                  checkpoint=None, config=None, fp16=self.on_gpu)
+                                  checkpoint=None, config=None, fp16=self.on_gpu and self.want_fp16)
         self.inf.main(args)
         wavs = glob.glob(os.path.join(out_dir, "*.wav"))
         if not wavs:
@@ -279,15 +283,63 @@ def splice(out, i, j, new, sr, fade_in_s=0.25, fade_out_s=0.35):
     return res
 
 
-def convert_ranges(eng, y, sr, ranges, job, steps0, seed, warns, tmp, label="chunk", n0=0):
+CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out", "cache", "svc")
+CACHE_VERSION = 1                 # bump when the conversion itself changes (old entries are ignored)
+
+
+def file_sha(path):
+    """sha256 of the AUDIO (decoded samples + sample rate), not the file bytes: libsndfile writes a
+    timestamped PEAK chunk into float WAVs, so the same audio saved twice has different bytes.
+    Falls back to the raw bytes if the file cannot be decoded."""
+    import hashlib
+    h = hashlib.sha256()
+    try:
+        import numpy as np
+        import soundfile as sf
+        y, sr = sf.read(path, dtype="float32", always_2d=True)
+        h.update(str(int(sr)).encode() + b":" + str(y.shape).encode())
+        h.update(np.ascontiguousarray(y).tobytes())
+        return h.hexdigest()
+    except Exception:                                   # noqa: BLE001
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+        return h.hexdigest()
+
+
+def cache_key(src, sr, ref_sha, job, steps, seed, on_gpu, fp16):
+    """sha256 over everything that changes a converted chunk: the chunk's source samples, the
+    reference voice file, steps / cfg / length / semitone / f0 flags, the chunk seed, device kind,
+    fp16, engine + model name. Same key = same output (seeded), so it can be reused."""
+    import hashlib
+    import numpy as np
+    h = hashlib.sha256()
+    h.update(np.ascontiguousarray(src, dtype=np.float32).tobytes())
+    meta = {"v": CACHE_VERSION, "sr": int(sr), "ref": ref_sha, "steps": int(steps), "seed": int(seed),
+            "cfg": float(job.get("cfg_rate", 0.7)), "len": float(job.get("length_adjust", 1.0)),
+            "semi": int(round(float(job.get("semitone", 0)))), "f0": bool(job.get("f0_condition", True)),
+            "auto_f0": bool(job.get("auto_f0_adjust", False)), "gpu": bool(on_gpu), "fp16": bool(fp16),
+            "engine": job.get("engine", "seed-vc"), "model": MODEL_NAME}
+    h.update(json.dumps(meta, sort_keys=True).encode("utf-8"))
+    return h.hexdigest()
+
+
+def convert_ranges(eng, y, sr, ranges, job, steps0, seed, warns, tmp, label="chunk", n0=0, cache=None):
     """convert sample ranges one by one (OOM: fewer steps -> shorter chunks -> CPU).
     Each chunk is seeded with seed + its start sample, so a chunk sounds the same whatever
-    order or grouping ran before it. -> (pieces [(i, j, wave)], per-chunk info, peak alloc, peak res)."""
+    order or grouping ran before it. cache = {"dir", "ref_sha", "hits", "misses", "stored"} or None:
+    a chunk with the same key is read from the cache instead of converted; only full-quality
+    results (no OOM step cut / split / CPU fallback) are stored.
+    -> (pieces [(i, j, wave)], per-chunk info, peak alloc, peak res)."""
     import numpy as np
     import soundfile as sf
     torch = eng.torch
     gpu = torch.cuda.is_available()
     semi = float(job.get("semitone", 0))
+    want16 = bool(job.get("fp16", True))
+    if hasattr(eng, "want_fp16"):
+        eng.want_fp16 = want16
     todo = list(ranges)
     pieces, per = [], []
     peak_alloc = peak_res = 0.0
@@ -295,6 +347,25 @@ def convert_ranges(eng, y, sr, ranges, job, steps0, seed, warns, tmp, label="chu
     while todo:
         i, j = todo.pop(0)
         steps, t0 = steps0, time.time()
+        key = cpath = None
+        if cache is not None:
+            key = cache_key(y[i:j], sr, cache["ref_sha"], job, steps0, seed + i, eng.on_gpu, want16 and eng.on_gpu)
+            cpath = os.path.join(cache["dir"], key[:2], key + ".wav")
+            if os.path.isfile(cpath):
+                try:
+                    c, _ = sf.read(cpath, dtype="float32")
+                    pieces.append((i, j, c))
+                    cache["hits"] += 1
+                    per.append({"chunk": n, "start_s": round(i / sr, 2), "end_s": round(j / sr, 2), "steps": steps0,
+                                "seconds": round(time.time() - t0, 2), "rtf": 0.0, "cached": True,
+                                "device": "cache", "peak_vram_mb": 0})
+                    print(f"{label} {n}: {i / sr:.2f}-{j / sr:.2f} s from cache", flush=True)
+                    n += 1
+                    continue
+                except Exception as e:                  # noqa: BLE001  (broken entry: convert again)
+                    warns.append(f"cache entry unreadable, converting again: {e}")
+            cache["misses"] += 1
+        orig, dev0 = (i, j), eng.on_gpu
         while True:
             src = os.path.join(tmp, f"c{n}.wav")
             sf.write(src, y[i:j], sr, subtype="FLOAT")
@@ -330,6 +401,14 @@ def convert_ranges(eng, y, sr, ranges, job, steps0, seed, warns, tmp, label="chu
         if csr != sr:                                   # Seed-VC SVC writes 44.1 kHz
             c = np.interp(np.arange(int(len(c) * sr / csr)) * csr / sr, np.arange(len(c)), c)
         pieces.append((i, j, c))
+        if cpath and (i, j) == orig and steps == steps0 and eng.on_gpu == dev0:
+            try:
+                os.makedirs(os.path.dirname(cpath), exist_ok=True)
+                sf.write(cpath + ".tmp.wav", np.asarray(c, dtype=np.float32), sr, subtype="FLOAT")
+                os.replace(cpath + ".tmp.wav", cpath)
+                cache["stored"] += 1
+            except OSError as e:
+                warns.append(f"cache write failed: {e}")
         pa = torch.cuda.max_memory_allocated() / 2 ** 20 if gpu and eng.on_gpu else 0.0
         pr = torch.cuda.max_memory_reserved() / 2 ** 20 if gpu and eng.on_gpu else 0.0
         peak_alloc, peak_res = max(peak_alloc, pa), max(peak_res, pr)
@@ -344,7 +423,7 @@ def convert_ranges(eng, y, sr, ranges, job, steps0, seed, warns, tmp, label="chu
     return pieces, per, peak_alloc, peak_res
 
 
-def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None):
+def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None, cache=None):
     """per lyric line: whisper transcript of the converted line vs the line text. Error above the
     limit (WER > 0.25 English, CER > 0.60 Tamil, or job asr_max) -> convert that ONE line again with
     the next higher preset (more steps, one line per chunk); keep the new take only if its error is
@@ -363,7 +442,7 @@ def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None):
     rq = ss.next_quality(steps0, int(job.get("chunk_lines", 1)))
     state = {"rows": [], "extra": [], "retries": 0, "kept": 0, "pa": 0.0, "pr": 0.0, "out": out}
     try:
-        _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, state)
+        _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, state, cache)
     except Exception as e:                              # noqa: BLE001  (ASR trouble never kills the render)
         if "out of memory" in str(e).lower():
             raise
@@ -379,7 +458,7 @@ def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None):
     return state["out"], rep, state["extra"], state["pa"], state["pr"]
 
 
-def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, st):
+def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, st, cache=None):
     for k, (text, (a, b)) in enumerate(zip(lines, sc)):
         out = st["out"]
         ref = ev.strip_markup(text or "")
@@ -399,7 +478,7 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
             st["retries"] += 1
             s_r = seed + (RETRY_SEED_OFFSET if rq["same_steps"] else 0)
             pieces, per, pa, pr = convert_ranges(eng, y, sr, [(i, j)], job, rq["steps"], s_r, warns, tmp,
-                                                 label=f"retry line {k + 1}", n0=1000 + k)
+                                                 label=f"retry line {k + 1}", n0=1000 + k, cache=cache)
             st["pa"], st["pr"] = max(st["pa"], pa), max(st["pr"], pr)
             for c in per:
                 c["retry_line"] = k + 1
@@ -436,15 +515,20 @@ def run_seedvc_lib(job, repo, engine=None, asr=None):
     y = y.mean(axis=1)
     steps0 = int(job.get("steps", 15))
     seed = int(job.get("seed", DEFAULT_SEED))
+    cache = None
+    if job.get("cache"):
+        cache = {"dir": job.get("cache_dir") or CACHE_DIR, "ref_sha": file_sha(job["ref_wav"]),
+                 "hits": 0, "misses": 0, "stored": 0}
     tmp = tempfile.mkdtemp(prefix="svcchunks_")
     try:
         pieces, per, peak_alloc, peak_res = convert_ranges(
-            eng, y, sr, plan_chunks(job.get("chunks"), len(y), sr), job, steps0, seed, warns, tmp)
+            eng, y, sr, plan_chunks(job.get("chunks"), len(y), sr), job, steps0, seed, warns, tmp, cache=cache)
         out = assemble(pieces, len(y), sr)
         conv_s = sum(c["seconds"] for c in per)
         asr_rep = {"enabled": False}
         if job.get("asr_retry"):
-            out, asr_rep, extra, pa, pr = asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=asr)
+            out, asr_rep, extra, pa, pr = asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=asr,
+                                                    cache=cache)
             per += extra
             peak_alloc, peak_res = max(peak_alloc, pa), max(peak_res, pr)
             if asr_rep.get("retries") is not None:
@@ -459,8 +543,10 @@ def run_seedvc_lib(job, repo, engine=None, asr=None):
     return {"ok": True, "model": MODEL_NAME, "device": gname, "chunks": per, "warnings": warns,
             "cfg_rate": float(job.get("cfg_rate", 0.7)), "length_adjust": float(job.get("length_adjust", 1.0)),
             "seed": seed, "asr": asr_rep, "retries": asr_rep.get("retries", 0),
+            "cache": ({k: cache[k] for k in ("dir", "hits", "misses", "stored")} if cache else {"enabled": False}),
             "peak_vram_mb": round(peak_alloc), "peak_vram_reserved_mb": round(peak_res),
-            "fp16": bool(gpu and eng.on_gpu), "load_s": load_s, "convert_s": round(conv_s, 1),
+            "fp16": bool(gpu and eng.on_gpu and job.get("fp16", True)), "load_s": load_s,
+            "convert_s": round(conv_s, 1),
             "retry_s": round(sum(c["seconds"] for c in per) - conv_s, 1),
             "audio_s": round(len(y) / sr, 2)}
 

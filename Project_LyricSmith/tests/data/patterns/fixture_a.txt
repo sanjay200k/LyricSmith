@@ -1,0 +1,24 @@
+#TITLE:Fixture A (LyricSmith test, own words)
+#ARTIST:LyricSmith
+#LANGUAGE:English
+#BPM:120
+#GAP:0
+: 0 2 5 The
+: 2 4 7  morn
+: 6 4 7 ing
+: 10 4 9  sky
+: 14 12 9  glows,
+- 28
+: 30 2 5 a
+: 32 4 7  qui
+: 36 4 9 et
+: 40 4 7  wind
+: 44 10 5  sings
+- 56
+: 58 2 4 to
+: 60 2 5  the
+: 62 4 7  ri
+: 66 4 9 ver
+: 70 12 7  bend
+: 82 4 7 ~
+E

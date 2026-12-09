@@ -456,8 +456,9 @@ def styles():
     S["toc0"] = ParagraphStyle("toc0", fontName="Body-Bold", fontSize=12.5, leading=20, textColor=blue,
                                spaceBefore=6)
     S["toc1"] = ParagraphStyle("toc1", fontName="Body-Bold", fontSize=10, leading=14, leftIndent=10,
-                               textColor=blue)
-    S["toc2"] = ParagraphStyle("toc2", fontName="Body", fontSize=8.6, leading=11.5, leftIndent=26)
+                               textColor=blue, spaceBefore=4, spaceAfter=1)          # A4: titles were cramped
+    S["toc2"] = ParagraphStyle("toc2", fontName="Body", fontSize=8.6, leading=11.5, leftIndent=26,
+                               spaceBefore=1)
     S["part"] = ParagraphStyle("part", fontName="Body-Bold", fontSize=28, leading=36, textColor=blue,
                                spaceBefore=60, spaceAfter=16)
     S["box"] = ParagraphStyle("box", fontName="Body", fontSize=10, leading=14, textColor=black)

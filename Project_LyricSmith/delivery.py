@@ -25,6 +25,7 @@ from text_frontend import tamil
 from lyricsmith.lyrics_parser import EMOTION, SOUND, parse_line, show  # noqa: F401  (moved, day 1)
 from lyricsmith.melody_generator import (BEAT_UNIT, LEVELS, PITCH_WINDOW, speed_level,  # noqa: F401
                                          squeeze_notes, NOTE_NAMES, note_name, level_summary)
+from lyricsmith import speed_model as sm
 
 SPEED = {"slow": 1.5, "fast": 0.7}          # old per-line factors (kept for reference; tags now move 1 level)
 SONG_SPEED = {"slow": 1.15, "normal": 1.0, "fast": 0.87}  # whole song (template); bpm already sets tempo
@@ -82,12 +83,14 @@ def auto_decide(words, closed, final):
 
 
 # ---------- words -> notes ----------
-def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2, heavy_coda_hold=None):
+def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2, heavy_coda_hold=None,
+                speed_model=None):
     """song_speed: None = manual markup, [slow]/[fast] line tags work.
     "slow"/"normal"/"fast" (from fit_template) = one speed for the whole
     song, and [slow]/[fast] line tags are ignored.
     wiggle: chance (0..1) that a melody note moves one scale step (0 = off).
-    heavy_coda_hold: Tamil kuril + sonorant coda may hold (None = tamil.HEAVY_CODA_HOLD)."""
+    heavy_coda_hold: Tamil kuril + sonorant coda may hold (None = tamil.HEAVY_CODA_HOLD).
+    speed_model: lyricsmith.speed_model.SpeedModel (--speed-source learned|auto) or None = rules only."""
     hch = tamil.HEAVY_CODA_HOLD if heavy_coda_hold is None else heavy_coda_hold
     rnd = random.Random(seed)
     iv = ms.SCALES[scale]; n = len(iv)
@@ -182,6 +185,9 @@ def build_score(lines, bpm, seed, scale, auto, song_speed=None, wiggle=0.2, heav
                         lastsyl = (si == len(sy) - 1)
                         final_syl = si == w["_hold"] and (r == w["rep"] - 1)   # = last syllable (English)
                         lvl = speed_level(w, is_func, final_syl, lvl_tags)
+                        if speed_model is not None:
+                            wi = next((i for i, x in enumerate(wl) if x is w), len(wl) - 1)
+                            lvl = sm.level_for(speed_model, w, wi, len(wl), s, si, len(sy), lvl, lvl_tags)
                         if tg and not tamil.holdable(tg[si], hch):
                             lvl = min(lvl, 2)                 # kuril (not held): never stretched
                         dur = LEVELS[lvl][1] * unit
@@ -261,6 +267,25 @@ def add_tamil_flags(ap):
                     help="print syllable | length | coda_type | weight | romanized per line, no audio")
     ap.add_argument("--heavy-coda-hold", action=argparse.BooleanOptionalAction, default=None,
                     help="Tamil kuril + sonorant coda may hold (default: tamil.HEAVY_CODA_HOLD = on)")
+    add_speed_flags(ap)
+
+
+def add_speed_flags(ap):
+    """--speed-source rules|learned|auto and --patterns-db (delivery + sing_world)."""
+    ap.add_argument("--speed-source", default="rules", choices=list(sm.SOURCES),
+                    help="speed level per syllable: rules (default) | learned (k-NN on patterns.db, rules "
+                         "where it has no data) | auto (learned only with >= 500 syllables in the db)")
+    ap.add_argument("--patterns-db", default=sm.DEFAULT_DB,
+                    help="patterns database from tools/extract_patterns.py (default patterns.db)")
+
+
+def speed_model_from_args(a):
+    """--speed-source + --patterns-db -> SpeedModel or None (rules); prints what it uses."""
+    m = sm.choose(getattr(a, "speed_source", "rules"), getattr(a, "patterns_db", sm.DEFAULT_DB),
+                  warn=lambda s: print("WARNING:", s))
+    if m is not None:
+        print(f"speed source {a.speed_source}: {m.summary()}")
+    return m
 
 
 if __name__ == "__main__":
@@ -279,7 +304,7 @@ if __name__ == "__main__":
     ms.utf8_console()
     lines = ms.read_lyrics(a.lyrics)
     score, report = build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
-                                heavy_coda_hold=a.heavy_coda_hold)
+                                heavy_coda_hold=a.heavy_coda_hold, speed_model=speed_model_from_args(a))
     ms.require_notes(score, a.lyrics)
     if a.dump_syllables:
         print(dump_syllables(score)); raise SystemExit

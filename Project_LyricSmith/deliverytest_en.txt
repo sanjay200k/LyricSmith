@@ -1,0 +1,25 @@
+LINE 1
+INPUT : Rain falls softly on the street,
+OUTPUT: Rain~ falls softly on the street~,
+  - Rain: emotion word -> drag x1
+  - softly: key word -> slow
+  - street: end of line -> drag x1
+
+LINE 2
+INPUT : Footsteps dance to a gentle beat.
+OUTPUT: Footsteps dance to a gentle beat~~.
+  - Footsteps: key word -> slow
+  - beat: end of line -> drag x2
+
+LINE 3
+INPUT : Lights glow warm in the evening air,
+OUTPUT: Lights glow warm in the evening air~,
+  - evening: key word -> slow
+  - air: end of line -> drag x1
+
+LINE 4
+INPUT : Love is waiting everywhere.
+OUTPUT: Love~ is waiting everywhere~~~~.
+  - Love: emotion word -> drag x1
+  - everywhere: key word -> slow; end of song -> drag x4
+

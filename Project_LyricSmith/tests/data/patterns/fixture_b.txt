@@ -1,0 +1,25 @@
+#TITLE:Fixture B (LyricSmith test, own words)
+#ARTIST:LyricSmith
+#LANGUAGE:English
+#BPM:100
+#GAP:500
+: 0 2 4 in
+: 2 2 5  the
+: 4 4 7  gar
+: 8 4 7 den
+: 12 4 9  light
+: 16 12 9  falls.
+- 30
+: 32 2 5 my
+: 34 4 7  lit
+: 38 4 5 tle
+: 42 4 4  song
+: 46 4 5  goes
+: 50 10 7  home
+- 62
+: 64 2 4 and
+: 66 4 5  the
+: 70 4 7  stars
+: 74 4 9  will
+: 78 14 9  stay
+E

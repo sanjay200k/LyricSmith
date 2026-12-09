@@ -30,19 +30,78 @@ if ROOT not in sys.path:
 from lyricsmith.svc_settings import setting_name, group_chunks  # noqa: E402  (stdlib-only module)
 
 
+PRESET_SET = "s15_c0.9_k2,s25_c0.9_k2,s30_c0.9_k1,s15_c0.7_k1"   # fast, balanced, best, old default
+DEFAULT_S_PER_LINE = {15: 26.0, 20: 33.0, 25: 40.0, 30: 74.0}    # 2026-12-09 sweep (GTX 1650), k2 ~ k1
+
+
 def grid(steps=STEPS, cfgs=CFGS, chunk=CHUNK):
     return [(s, c, k) for k in chunk for s in steps for c in cfgs]
 
 
-def make_job(base, steps, cfg, k, out_dir):
+def song_id(song):
+    """--song NAME (folder under out/svc_work) or a lyrics file path -> NAME / file stem."""
+    if song.lower().endswith(".txt") or os.path.isfile(song):
+        return os.path.splitext(os.path.basename(song))[0]
+    return song
+
+
+def parse_seeds(seeds):
+    return [int(s) for s in seeds.split(",") if s.strip()] if seeds else []
+
+
+def run_dir_name(name, seed=None):
+    return f"{name}_seed{seed}" if seed is not None else name
+
+
+def guess_voice(path):
+    """voice + octave for a test lyric file: Tamil letters -> ta-IN-PallaviNeural 0, 'tanglish' in the
+    name -> en-IN-PrabhatNeural -1, else en-US-GuyNeural -1 (the voices used for en_svc / ta_svc)."""
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
+    if any("஀" <= ch <= "௿" for ch in text):
+        return "ta-IN-PallaviNeural", 0
+    if "tanglish" in os.path.basename(path).lower():
+        return "en-IN-PrabhatNeural", -1
+    return "en-US-GuyNeural", -1
+
+
+def estimate_s(n_lines, settings, n_seeds, s_per_line=None, load_s=130.0):
+    """rough run time: lines x s/line(steps) per setting and seed + one model load."""
+    spl = s_per_line or DEFAULT_S_PER_LINE
+    per = 0.0
+    for s, _c, _k in settings:
+        near = min(spl, key=lambda x: abs(x - s))
+        per += n_lines * spl[near] * s / near
+    return load_s + per * max(1, n_seeds)
+
+
+def measured_s_per_line():
+    """s per line by steps from out/eval/speed.json (fp16 rows) if the benchmark ran, else None."""
+    p = os.path.join(EVAL, "speed.json")
+    if not os.path.isfile(p):
+        return None
+    rows = [r for r in load_json(p).get("rows", []) if r.get("precision") == "fp16"]
+    return {int(r["steps"]): float(r["s_per_line"]) for r in rows} or None
+
+
+def make_job(base, steps, cfg, k, out_dir, seed=None):
+    """one sweep job from the song's base job. Per-line chunks come from base score_chunks (new
+    renderer jobs, already grouped in base chunks) or base chunks (old jobs: one per line).
+    No ASR retry and no cache: the sweep measures plain conversions."""
     j = {key: base[key] for key in ("task", "engine", "in_wav", "ref_wav", "f0_condition", "auto_f0_adjust",
-                                    "semitone", "sr_hint") if key in base}
-    j.update({"steps": int(steps), "cfg_rate": float(cfg), "length_adjust": 1.0,
-              "chunks": group_chunks(base.get("chunks"), k), "score_chunks": base.get("chunks"),
-              "setting": {"name": setting_name(steps, cfg, k), "steps": int(steps), "cfg_rate": float(cfg),
-                          "chunk_lines": int(k), "length_adjust": 1.0},
+                                    "semitone", "sr_hint", "lines") if key in base}
+    lines = base.get("score_chunks") or base.get("chunks")
+    st = {"name": setting_name(steps, cfg, k), "steps": int(steps), "cfg_rate": float(cfg),
+          "chunk_lines": int(k), "length_adjust": 1.0}
+    if seed is not None:
+        st.update(seed=int(seed), run=run_dir_name(st["name"], seed))
+    j.update({"steps": int(steps), "cfg_rate": float(cfg), "length_adjust": 1.0, "chunk_lines": int(k),
+              "chunks": group_chunks(lines, k), "score_chunks": lines, "setting": st,
+              "asr_retry": False, "cache": False,
               "out_wav": os.path.join(out_dir, "svc_out.wav"),
               "result_json": os.path.join(out_dir, "result.json")})
+    if seed is not None:
+        j["seed"] = int(seed)
     return j
 
 
@@ -75,20 +134,58 @@ def pick(only):
 
 
 # ---------- run (.venv_svs) ----------
+def cmd_prep(a):
+    """(.venv311) lyrics file -> out/full/score_<id>.json + out/svc_work/<id>/{dry_world.wav, job.json}
+    via sing_world --renderer svc --svc-job-only (WORLD render only, no conversion). Then prints the
+    run command and an estimated time, and stops."""
+    import subprocess
+    src = os.path.abspath(a.song)
+    if not os.path.isfile(src):
+        raise SystemExit(f"prep needs a lyrics file: {a.song} not found")
+    sid = song_id(a.song)
+    voice, octave = guess_voice(src)
+    voice, octave = a.voice or voice, octave if a.octave is None else a.octave
+    full = os.path.join(ROOT, "out", "full")
+    os.makedirs(full, exist_ok=True)
+    py311 = os.path.join(ROOT, ".venv311", "Scripts", "python.exe")
+    cmd = [py311 if os.path.isfile(py311) else sys.executable, os.path.join(ROOT, "sing_world.py"),
+           "--lyrics", src, "--voice", voice, "--octave", str(octave), "--renderer", "svc",
+           "--voice-name", a.voice_name, "--svc-job-only", "--tag", "_" + sid]
+    print("prep:", " ".join(cmd), flush=True)
+    p = subprocess.run(cmd, cwd=full)
+    jp = os.path.join(WORK, sid, "job.json")
+    if p.returncode != 0 or not os.path.isfile(jp):
+        raise SystemExit(f"prep failed (exit {p.returncode}); no {jp}")
+    n_lines = len(load_json(jp).get("score_chunks") or [])
+    settings, seeds = pick(a.only or PRESET_SET), parse_seeds(a.seeds or "1,2,3")
+    est = estimate_s(n_lines, settings, len(seeds), measured_s_per_line())
+    print(f"\nprep done: {jp} ({n_lines} lines), score out\\full\\score_{sid}.json")
+    print(f"next (NOT started; about {est / 60:.0f} min on the GTX 1650 for {len(settings)} settings x "
+          f"{len(seeds)} seeds x {n_lines} lines):")
+    print(f"  .venv_svs\\Scripts\\python.exe tools\\sweep_svc.py run --song {sid} --only {','.join(setting_name(*s) for s in settings)} --seeds {','.join(map(str, seeds))}")
+    print(f"  .venv311\\Scripts\\python.exe tools\\sweep_svc.py gate --song {sid}")
+    print(f"  .venv_svs\\Scripts\\python.exe tools\\eval_svc.py --tag sweep_{sid} --sweep out\\sweep\\{sid} "
+          f"--score out\\full\\score_{sid}.json")
+    print(f"  .venv311\\Scripts\\python.exe tools\\sweep_svc.py report --song {sid}")
+    return 0
+
+
 def cmd_run(a):
     sys.path.insert(0, os.path.join(ROOT, "workers"))
     import svc_worker as sw
+    a.song = song_id(a.song)
     base = load_json(os.path.join(WORK, a.song, "job.json"))
     root = os.path.join(SWEEP, a.song)
-    todo = pick(a.only)
+    seeds = parse_seeds(a.seeds) or [None]
+    todo = [(s, c, k, sd) for (s, c, k) in pick(a.only) for sd in seeds]
     t_all, n_done = time.time(), 0
-    for n, (s, c, k) in enumerate(todo, 1):
-        name = setting_name(s, c, k)
+    for n, (s, c, k, sd) in enumerate(todo, 1):
+        name = run_dir_name(setting_name(s, c, k), sd)
         d = os.path.join(root, name)
         if done(d):
             print(f"[{n}/{len(todo)}] {name}: done before, skip", flush=True); continue
         os.makedirs(d, exist_ok=True)
-        job = make_job(base, s, c, k, d)
+        job = make_job(base, s, c, k, d, seed=sd)
         save_json(os.path.join(d, "job.json"), job)
         print(f"[{n}/{len(todo)}] {name}: {len(job['chunks'])} chunks ...", flush=True)
         res = sw.run_job(job)
@@ -107,7 +204,7 @@ def cmd_gate(a):
     import numpy as np
     import soundfile as sf
     from lyricsmith.renderers.svc import pause_gate
-    root = os.path.join(SWEEP, a.song)
+    root = os.path.join(SWEEP, song_id(a.song))
     for name in sorted(os.listdir(root)):
         d = os.path.join(root, name)
         jp = os.path.join(d, "job.json")
@@ -138,7 +235,7 @@ def collect(ev, song_root):
             world = r; continue
         if not st:
             continue
-        e = by.setdefault(st["name"], dict(st))
+        e = by.setdefault(st.get("run", st["name"]), dict(st))
         e["err_name"] = r["err_name"]
         if r["kind"] == "svc":
             e["err_raw"], e["spk_raw"] = r["err"], r["spk_sim"]
@@ -151,8 +248,58 @@ def collect(ev, song_root):
         e.setdefault("err", e.get("err_raw")); e.setdefault("spk", e.get("spk_raw"))
         rp = os.path.join(song_root, name, "result.json")
         e["convert_s"] = load_json(rp).get("convert_s") if os.path.isfile(rp) else None
+        jp = os.path.join(song_root, name, "job.json")
+        n_lines = len(load_json(jp).get("score_chunks") or []) if os.path.isfile(jp) else 0
+        e["s_per_line"] = round(e["convert_s"] / n_lines, 1) if e["convert_s"] and n_lines else None
         e["passes"] = e["err"] is not None and e["err"] <= MAX_ERR and e["spk"] >= MIN_SPK
     return by, world, ceiling
+
+
+def mean_sd(vals):
+    """-> (mean, sample SD) of the non-None values; SD None with fewer than 2 values."""
+    v = [float(x) for x in vals if x is not None]
+    if not v:
+        return None, None
+    m = sum(v) / len(v)
+    sd = (sum((x - m) ** 2 for x in v) / (len(v) - 1)) ** 0.5 if len(v) > 1 else None
+    return m, sd
+
+
+def group_seeds(rows):
+    """per-run rows (one per seed) -> one row per setting with mean +- SD of err, speaker, s/line."""
+    groups = {}
+    for e in rows:
+        groups.setdefault(e["name"], []).append(e)
+    out = []
+    for name, g in groups.items():
+        r = {k: g[0][k] for k in ("name", "steps", "cfg_rate", "chunk_lines", "err_name") if k in g[0]}
+        r["seeds"] = sorted(x.get("seed") for x in g if x.get("seed") is not None)
+        for key in ("err", "spk", "s_per_line", "convert_s"):
+            r[key], r[key + "_sd"] = mean_sd([x.get(key) for x in g])
+        r["passes"] = r["err"] is not None and r["err"] <= MAX_ERR and (r["spk"] or 0) >= MIN_SPK
+        r["n"] = len(g)
+        out.append(r)
+    return out
+
+
+def pm(m, sd, nd=3):
+    if m is None:
+        return "-"
+    return f"{m:.{nd}f}" + (f" ± {sd:.{nd}f}" if sd is not None else "")
+
+
+def seed_table(ranked, world):
+    name = ranked[0]["err_name"] if ranked else "WER"
+    en = name == "WER"
+    out = [f"| # | setting | seeds | {name} mean ± SD | speaker mean ± SD | s / line mean ± SD | close match |",
+           "|---|---|---|---|---|---|---|"]
+    for i, e in enumerate(ranked, 1):
+        ok = ("PASS" if e["passes"] else "no") if en else "n/a (CER)"
+        out.append(f"| {i} | {e['name']} | {','.join(map(str, e['seeds'])) or e['n']} | {pm(e['err'], e['err_sd'])} | "
+                   f"{pm(e['spk'], e['spk_sd'])} | {pm(e['s_per_line'], e['s_per_line_sd'], 1)} | {ok} |")
+    if world:
+        out.append(f"| - | dry WORLD (base) | - | {world['err']:.3f} | {world['spk_sim']:.3f} | - | - |")
+    return out
 
 
 def rank(rows):
@@ -182,9 +329,27 @@ def table(ranked, world, ceiling):
 
 
 def cmd_report(a):
+    a.song = song_id(a.song)
     tag = a.tag or f"sweep_{a.song}"
     ev = load_json(os.path.join(EVAL, f"eval_{tag}.json"))
     by, world, ceiling = collect(ev, os.path.join(SWEEP, a.song))
+    if any(e.get("seed") is not None for e in by.values()):      # seeds: mean +- SD per setting
+        ranked = rank(group_seeds(list(by.values())))
+        lines = [f"# Seed-VC sweep: {a.song} ({ev.get('date')}), mean ± SD over seeds", "",
+                 f"Rank: clarity (gated {ranked[0]['err_name'] if ranked else 'WER'} mean) -> speaker -> time. "
+                 f"Close match on the means: WER <= {MAX_ERR} and speaker >= {MIN_SPK}. s / line = Seed-VC "
+                 "convert time / lyric lines (models already loaded). SD = sample standard deviation.", ""]
+        lines += seed_table(ranked, world)
+        lines += ["", "## Best 3 (means)"]
+        for i, e in enumerate(ranked[:3], 1):
+            lines.append(f"{i}. {e['name']}: {e['err_name']} {pm(e['err'], e['err_sd'])}, speaker "
+                         f"{pm(e['spk'], e['spk_sd'])}, {pm(e['s_per_line'], e['s_per_line_sd'], 1)} s per line")
+        print("\n".join(lines))
+        p = os.path.join(EVAL, f"sweep_{a.song}.md")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        print(f"\nwrote {p}")
+        return 0
     ranked = rank(list(by.values()))
     lines = [f"# Seed-VC sweep: {a.song} ({ev.get('date')})", "",
              f"Rank: clarity (gated {ranked[0]['err_name'] if ranked else 'WER'}) -> speaker -> time. "
@@ -210,12 +375,20 @@ def main(argv=None):
         except (AttributeError, ValueError):
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=["run", "gate", "report"])
-    ap.add_argument("--song", default="en_svc", help="folder name under out/svc_work (has job.json)")
-    ap.add_argument("--only", help="comma list of settings, e.g. s15_c0.5_k1,s30_c0.7_k2")
+    ap.add_argument("step", choices=["prep", "run", "gate", "report"])
+    ap.add_argument("--song", default="en_svc",
+                    help="folder name under out/svc_work (has job.json), or a lyrics file (prep; later steps "
+                         "use its file name without .txt)")
+    ap.add_argument("--only", help="comma list of settings, e.g. s15_c0.5_k1,s30_c0.7_k2 (prep default: the 3 "
+                                   "presets + the old default)")
+    ap.add_argument("--seeds", help="comma list, e.g. 1,2,3: every setting once per seed (<setting>_seedN)")
     ap.add_argument("--tag", help="eval tag for report (default sweep_<song>)")
+    ap.add_argument("--voice", help="prep: edge voice (default by language: en-US-GuyNeural, "
+                                    "en-IN-PrabhatNeural for tanglish files, ta-IN-PallaviNeural)")
+    ap.add_argument("--octave", type=int, help="prep: --octave for sing_world (default -1 English, 0 Tamil)")
+    ap.add_argument("--voice-name", default="test2", help="prep: voices/NAME_ref.wav (default test2)")
     a = ap.parse_args(argv)
-    return {"run": cmd_run, "gate": cmd_gate, "report": cmd_report}[a.step](a)
+    return {"prep": cmd_prep, "run": cmd_run, "gate": cmd_gate, "report": cmd_report}[a.step](a)
 
 
 if __name__ == "__main__":

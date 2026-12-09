@@ -1,0 +1,583 @@
+[
+  {
+    "id": 0,
+    "role": "male_solo",
+    "text": "Rain falls softly on the street,",
+    "syllables": [
+      {
+        "t": "rain",
+        "note": 64,
+        "style": "hold",
+        "word": "Rain",
+        "wid": 1,
+        "sidx": 0,
+        "nsy": 1,
+        "wiggled": true,
+        "speed": 3,
+        "vib_cents": 35,
+        "vib_delay": 0.35,
+        "detune_cents": -5.7,
+        "dur_s": 0.562,
+        "vol_db": -11.0,
+        "tricks": [
+          "drag x1 -> level 3"
+        ],
+        "start_s": 0.0
+      },
+      {
+        "t": "falls",
+        "note": 65,
+        "style": "normal",
+        "word": "falls",
+        "wid": 2,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 2,
+        "glide_from": 64,
+        "detune_cents": 4.0,
+        "dur_s": 0.375,
+        "vol_db": -11.0,
+        "tricks": [
+          "portamento"
+        ],
+        "start_s": 0.562
+      },
+      {
+        "t": "soft",
+        "note": 69,
+        "style": "normal",
+        "word": "softly",
+        "wid": 3,
+        "sidx": 0,
+        "nsy": 2,
+        "speed": 3,
+        "glide_from": 65,
+        "detune_cents": -0.8,
+        "dur_s": 0.562,
+        "vol_db": -11.0,
+        "tricks": [
+          "slow",
+          "portamento"
+        ],
+        "start_s": 0.937
+      },
+      {
+        "t": "ly",
+        "note": 67,
+        "style": "normal",
+        "word": "softly",
+        "wid": 3,
+        "sidx": 1,
+        "nsy": 2,
+        "speed": 3,
+        "detune_cents": 3.1,
+        "dur_s": 0.562,
+        "vol_db": -14.0,
+        "tricks": [],
+        "start_s": 1.499
+      },
+      {
+        "t": "on",
+        "note": 67,
+        "style": "normal",
+        "word": "on",
+        "wid": 4,
+        "sidx": 0,
+        "nsy": 1,
+        "gate": 0.75,
+        "speed": 1,
+        "detune_cents": -6.0,
+        "dur_s": 0.188,
+        "vol_db": -17.0,
+        "tricks": [],
+        "start_s": 2.061
+      },
+      {
+        "t": "the",
+        "note": 67,
+        "style": "normal",
+        "word": "the",
+        "wid": 5,
+        "sidx": 0,
+        "nsy": 1,
+        "gate": 0.75,
+        "speed": 1,
+        "detune_cents": -0.7,
+        "dur_s": 0.188,
+        "vol_db": -17.0,
+        "tricks": [],
+        "start_s": 2.249
+      },
+      {
+        "t": "street",
+        "note": 69,
+        "style": "hold",
+        "word": "street",
+        "wid": 6,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 3,
+        "vib_cents": 35,
+        "vib_delay": 0.35,
+        "detune_cents": 2.7,
+        "dur_s": 0.562,
+        "vol_db": -11.0,
+        "tricks": [
+          "drag x1 -> level 3"
+        ],
+        "start_s": 2.437
+      }
+    ],
+    "schema": 2
+  },
+  {
+    "id": 1,
+    "role": "male_solo",
+    "text": "Footsteps dance to a gentle beat.",
+    "syllables": [
+      {
+        "t": "foot",
+        "note": 65,
+        "style": "normal",
+        "word": "Footsteps",
+        "wid": 7,
+        "sidx": 0,
+        "nsy": 2,
+        "speed": 3,
+        "detune_cents": 2.7,
+        "dur_s": 0.562,
+        "vol_db": -9.3,
+        "tricks": [
+          "slow"
+        ],
+        "start_s": 3.374
+      },
+      {
+        "t": "steps",
+        "note": 65,
+        "style": "normal",
+        "word": "Footsteps",
+        "wid": 7,
+        "sidx": 1,
+        "nsy": 2,
+        "speed": 3,
+        "detune_cents": 0.3,
+        "dur_s": 0.562,
+        "vol_db": -12.3,
+        "tricks": [],
+        "start_s": 3.936
+      },
+      {
+        "t": "dance",
+        "note": 67,
+        "style": "normal",
+        "word": "dance",
+        "wid": 8,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 2,
+        "detune_cents": 3.2,
+        "dur_s": 0.375,
+        "vol_db": -9.3,
+        "tricks": [],
+        "start_s": 4.498
+      },
+      {
+        "t": "to",
+        "note": 65,
+        "style": "normal",
+        "word": "to",
+        "wid": 9,
+        "sidx": 0,
+        "nsy": 1,
+        "wiggled": true,
+        "gate": 0.75,
+        "speed": 1,
+        "detune_cents": 5.3,
+        "dur_s": 0.188,
+        "vol_db": -15.3,
+        "tricks": [],
+        "start_s": 4.873
+      },
+      {
+        "t": "a",
+        "note": 67,
+        "style": "normal",
+        "word": "a",
+        "wid": 10,
+        "sidx": 0,
+        "nsy": 1,
+        "gate": 0.75,
+        "speed": 1,
+        "detune_cents": 0.6,
+        "dur_s": 0.188,
+        "vol_db": -15.3,
+        "tricks": [],
+        "start_s": 5.061
+      },
+      {
+        "t": "gen",
+        "note": 67,
+        "style": "normal",
+        "word": "gentle",
+        "wid": 11,
+        "sidx": 0,
+        "nsy": 2,
+        "wiggled": true,
+        "speed": 2,
+        "detune_cents": -1.9,
+        "dur_s": 0.375,
+        "vol_db": -9.3,
+        "tricks": [],
+        "start_s": 5.249
+      },
+      {
+        "t": "tle",
+        "note": 65,
+        "style": "normal",
+        "word": "gentle",
+        "wid": 11,
+        "sidx": 1,
+        "nsy": 2,
+        "speed": 2,
+        "glide_from": 67,
+        "detune_cents": 2.1,
+        "dur_s": 0.375,
+        "vol_db": -12.3,
+        "tricks": [
+          "portamento"
+        ],
+        "start_s": 5.624
+      },
+      {
+        "t": "beat",
+        "note": 64,
+        "style": "hold",
+        "word": "beat",
+        "wid": 12,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 4,
+        "vib_cents": 35,
+        "vib_delay": 0.35,
+        "shape": "swell",
+        "detune_cents": 3.1,
+        "dur_s": 0.938,
+        "vol_db": -9.3,
+        "tricks": [
+          "drag x2 -> level 4"
+        ],
+        "start_s": 5.999
+      }
+    ],
+    "schema": 2
+  },
+  {
+    "id": 2,
+    "role": "male_solo",
+    "text": "Lights glow warm in the evening air,",
+    "syllables": [
+      {
+        "t": "lights",
+        "note": 65,
+        "style": "normal",
+        "word": "Lights",
+        "wid": 13,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 2,
+        "detune_cents": 0.0,
+        "dur_s": 0.375,
+        "vol_db": -7.7,
+        "tricks": [],
+        "start_s": 8.362
+      },
+      {
+        "t": "glow",
+        "note": 65,
+        "style": "normal",
+        "word": "glow",
+        "wid": 14,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 2,
+        "detune_cents": 5.6,
+        "dur_s": 0.375,
+        "vol_db": -7.7,
+        "tricks": [],
+        "start_s": 8.737
+      },
+      {
+        "t": "warm",
+        "note": 67,
+        "style": "normal",
+        "word": "warm",
+        "wid": 15,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 2,
+        "detune_cents": 0.1,
+        "dur_s": 0.375,
+        "vol_db": -7.7,
+        "tricks": [],
+        "start_s": 9.112
+      },
+      {
+        "t": "in",
+        "note": 69,
+        "style": "normal",
+        "word": "in",
+        "wid": 16,
+        "sidx": 0,
+        "nsy": 1,
+        "gate": 0.75,
+        "speed": 1,
+        "detune_cents": 4.9,
+        "dur_s": 0.188,
+        "vol_db": -13.7,
+        "tricks": [],
+        "start_s": 9.487
+      },
+      {
+        "t": "the",
+        "note": 69,
+        "style": "normal",
+        "word": "the",
+        "wid": 17,
+        "sidx": 0,
+        "nsy": 1,
+        "gate": 0.75,
+        "speed": 1,
+        "detune_cents": -3.7,
+        "dur_s": 0.188,
+        "vol_db": -13.7,
+        "tricks": [],
+        "start_s": 9.675
+      },
+      {
+        "t": "e",
+        "note": 70,
+        "style": "normal",
+        "word": "evening",
+        "wid": 18,
+        "sidx": 0,
+        "nsy": 3,
+        "wiggled": true,
+        "speed": 3,
+        "glide_from": 69,
+        "detune_cents": -2.6,
+        "dur_s": 0.562,
+        "vol_db": -7.7,
+        "tricks": [
+          "slow",
+          "portamento"
+        ],
+        "start_s": 9.863
+      },
+      {
+        "t": "ve",
+        "note": 69,
+        "style": "normal",
+        "word": "evening",
+        "wid": 18,
+        "sidx": 1,
+        "nsy": 3,
+        "wiggled": true,
+        "speed": 3,
+        "detune_cents": 5.7,
+        "dur_s": 0.562,
+        "vol_db": -10.7,
+        "tricks": [],
+        "start_s": 10.425
+      },
+      {
+        "t": "ning",
+        "note": 67,
+        "style": "normal",
+        "word": "evening",
+        "wid": 18,
+        "sidx": 2,
+        "nsy": 3,
+        "speed": 3,
+        "glide_from": 69,
+        "detune_cents": -0.0,
+        "dur_s": 0.562,
+        "vol_db": -10.7,
+        "tricks": [
+          "portamento"
+        ],
+        "start_s": 10.987
+      },
+      {
+        "t": "air",
+        "note": 69,
+        "style": "hold",
+        "word": "air",
+        "wid": 19,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 3,
+        "vib_cents": 35,
+        "vib_delay": 0.35,
+        "detune_cents": 5.3,
+        "dur_s": 0.562,
+        "vol_db": -7.7,
+        "tricks": [
+          "drag x1 -> level 3"
+        ],
+        "start_s": 11.549
+      }
+    ],
+    "schema": 2
+  },
+  {
+    "id": 3,
+    "role": "male_solo",
+    "text": "Love is waiting everywhere.",
+    "syllables": [
+      {
+        "t": "love",
+        "note": 65,
+        "style": "hold",
+        "word": "Love",
+        "wid": 20,
+        "sidx": 0,
+        "nsy": 1,
+        "speed": 3,
+        "vib_cents": 35,
+        "vib_delay": 0.35,
+        "detune_cents": 3.3,
+        "dur_s": 0.562,
+        "vol_db": -6.0,
+        "tricks": [
+          "drag x1 -> level 3"
+        ],
+        "start_s": 12.486
+      },
+      {
+        "t": "is",
+        "note": 67,
+        "style": "normal",
+        "word": "is",
+        "wid": 21,
+        "sidx": 0,
+        "nsy": 1,
+        "gate": 0.75,
+        "speed": 1,
+        "glide_from": 65,
+        "detune_cents": 2.9,
+        "dur_s": 0.188,
+        "vol_db": -12.0,
+        "tricks": [
+          "portamento"
+        ],
+        "start_s": 13.048
+      },
+      {
+        "t": "wai",
+        "note": 69,
+        "style": "normal",
+        "word": "waiting",
+        "wid": 22,
+        "sidx": 0,
+        "nsy": 2,
+        "speed": 2,
+        "detune_cents": -5.0,
+        "dur_s": 0.375,
+        "vol_db": -6.0,
+        "tricks": [],
+        "start_s": 13.236
+      },
+      {
+        "t": "ting",
+        "note": 69,
+        "style": "normal",
+        "word": "waiting",
+        "wid": 22,
+        "sidx": 1,
+        "nsy": 2,
+        "speed": 2,
+        "detune_cents": 2.0,
+        "dur_s": 0.375,
+        "vol_db": -9.0,
+        "tricks": [],
+        "start_s": 13.611
+      },
+      {
+        "t": "e",
+        "note": 69,
+        "style": "normal",
+        "word": "everywhere",
+        "wid": 23,
+        "sidx": 0,
+        "nsy": 4,
+        "speed": 3,
+        "detune_cents": -4.7,
+        "dur_s": 0.562,
+        "vol_db": -6.0,
+        "tricks": [
+          "slow"
+        ],
+        "start_s": 13.986
+      },
+      {
+        "t": "ve",
+        "note": 67,
+        "style": "normal",
+        "word": "everywhere",
+        "wid": 23,
+        "sidx": 1,
+        "nsy": 4,
+        "speed": 3,
+        "glide_from": 69,
+        "detune_cents": -4.0,
+        "dur_s": 0.562,
+        "vol_db": -9.0,
+        "tricks": [
+          "portamento"
+        ],
+        "start_s": 14.548
+      },
+      {
+        "t": "ry",
+        "note": 65,
+        "style": "normal",
+        "word": "everywhere",
+        "wid": 23,
+        "sidx": 2,
+        "nsy": 4,
+        "speed": 3,
+        "glide_from": 67,
+        "detune_cents": 4.1,
+        "dur_s": 0.562,
+        "vol_db": -9.0,
+        "tricks": [
+          "portamento"
+        ],
+        "start_s": 15.11
+      },
+      {
+        "t": "where",
+        "note": 64,
+        "style": "hold",
+        "word": "everywhere",
+        "wid": 23,
+        "sidx": 3,
+        "nsy": 4,
+        "speed": 4,
+        "vib_cents": 45,
+        "vib_delay": 0.35,
+        "shape": "fade",
+        "detune_cents": -1.6,
+        "dur_s": 0.938,
+        "vol_db": -9.0,
+        "tricks": [
+          "drag x4 -> level 4",
+          "fade_out"
+        ],
+        "start_s": 15.672
+      }
+    ],
+    "schema": 2
+  }
+]

@@ -318,7 +318,7 @@ Line 2 is the hardest line in every version. Lines 3 and 4 were heard perfectly 
 
 | Problem you see | Why | Fix |
 |---|---|---|
-| "No such file" or "can't open file ... sing_world.py" | PowerShell is in the wrong folder | The prompt must end with `Project_LyricSmith>`. Type `cd "F:\AI automation\LyricSmith\LyricSmith\MainFIle\LyricSmith\Project_LyricSmith"`. In `out\full` use the `..\..\` paths of A9 |
+| "No such file" or "can't open file ... sing_world.py" | PowerShell is in the wrong folder | The prompt must end with `Project_LyricSmith>`. Go there with the `cd` command in the box below this table. In `out\full` use the `..\..\` paths of A9 |
 | "can't open file" for your lyrics or voice | The file is not where the command looks | Put lyrics in `songs\` and voice files in `input_voice_data\`, and type the name exactly (with `.txt` / `.wav`) |
 | `start out\full\*.wav` does nothing or fails | `start` needs one exact file name, no `*` | `start out\full\sing_world_my.wav` |
 | "py is not recognized" / wrong packages | `py` is the Windows launcher; it does not use the project's packages | Inside the project always use `.venv311\Scripts\python.exe` (or `.venv_svs\Scripts\python.exe` where A9 says so). Use `py` only to make a new venv |
@@ -328,6 +328,12 @@ Line 2 is the hardest line in every version. Lines 3 and 4 were heard perfectly 
 | A long run stopped halfway | Windows went to sleep | Settings -> Power: never sleep while plugged in, during long runs |
 | The old song still plays | The new run failed, so the old file is still there | Read the last lines of the output for an error; use a new `--tag` (e.g. `_my2`) so old and new never mix |
 | A warning "--renderer svc: ...; using the WORLD vocal" | Voice conversion was not available or failed | You still get the older voice. Check that `.venv_svs` exists and that the voice name is right |
+
+The `cd` command for the first row (one line; the folder path has spaces, so keep the quotes):
+
+```
+cd "F:\AI automation\LyricSmith\LyricSmith\MainFIle\LyricSmith\Project_LyricSmith"
+```
 
 ## A13. FAQ
 

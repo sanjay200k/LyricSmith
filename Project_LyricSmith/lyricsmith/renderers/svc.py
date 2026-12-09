@@ -129,7 +129,7 @@ class SvcRenderer(Renderer):
     def __init__(self, ref_wav=None, engine="seed-vc", steps=None, semitone=0, workdir=None,
                  world=None, runner=None, keep_dry=True, server="auto", gate=True,
                  quality=None, cfg_rate=None, chunk_lines=None, seed=DEFAULT_SEED, asr_retry=True,
-                 asr_max=None):
+                 asr_max=None, fp16=True, cache=True, job_only=False):
         if engine not in ENGINES:
             raise ValueError(f"unknown SVC engine {engine!r}; choose from {', '.join(ENGINES)}")
         jb.load_env()
@@ -140,6 +140,8 @@ class SvcRenderer(Renderer):
         self.engine, self.semitone = engine, float(semitone)
         self.seed = DEFAULT_SEED if seed is None else int(seed)
         self.asr_retry, self.asr_max = bool(asr_retry), asr_max
+        self.fp16, self.cache = bool(fp16), bool(cache)
+        self.job_only = bool(job_only)    # write dry_world.wav + job.json, do not convert (sweeps)
         self.workdir = workdir or os.path.join(jb.ROOT, "out", "svc_work")
         self.world = world or WorldRenderer()
         self.real_runner = runner is None
@@ -168,6 +170,7 @@ class SvcRenderer(Renderer):
              "steps": self.steps, "cfg_rate": self.cfg_rate, "length_adjust": 1.0,
              "chunk_lines": self.chunk_lines, "sr_hint": SR, "seed": self.seed,
              "asr_retry": self.asr_retry, "asr_max": self.asr_max, "asr_device": "cpu",
+             "fp16": self.fp16, "cache": self.cache,
              "setting": {"name": self.setting["name"], "quality": self.setting["quality"],
                          "steps": self.steps, "cfg_rate": self.cfg_rate,
                          "chunk_lines": self.chunk_lines, "length_adjust": 1.0}}
@@ -194,6 +197,16 @@ class SvcRenderer(Renderer):
         print(f"SVC ({self.engine}, {self.setting['quality']} = {self.setting['name']}: {self.steps} steps, "
               f"cfg {self.cfg_rate}, {self.chunk_lines} line(s)/chunk) on the WORLD vocal, wait...")
         chunks, lines = line_chunks(score, len(dry) / SR, texts=True)
+        if self.job_only:
+            import json
+            jp = os.path.join(wd, "job.json")
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump(dict(self.job(in_wav, out_wav, chunks, lines), result_json=os.path.join(wd, "result.json")),
+                          f, ensure_ascii=False, indent=2)
+            print(f"SVC job only: wrote {jp} (dry WORLD vocal + {len(chunks)} line chunks); no conversion, "
+                  f"the song uses the WORLD vocal")
+            self.last = {"ok": True, "job_only": True, "job_json": jp}
+            return dry
         res = self.runner("svc_worker.py", self.job(in_wav, out_wav, chunks, lines), wd)
         self.last = res
         if not res.get("ok") or not os.path.isfile(out_wav):
@@ -217,6 +230,10 @@ class SvcRenderer(Renderer):
                   f"{asr.get('kept', 0)} kept, {asr.get('seconds')} s; seed {res.get('seed')}")
         elif asr.get("skipped"):
             print(f"  SVC clarity check skipped: {asr['skipped']}")
+        ca = res.get("cache") or {}
+        if "hits" in ca:
+            print(f"  SVC cache: {ca['hits']} chunk(s) reused, {ca['misses']} converted, {ca['stored']} stored "
+                  f"({ca.get('dir')})")
         for w in res.get("warnings", []):
             warn("svc: " + w)
         y, sr = jb.read_wav_mono(out_wav)

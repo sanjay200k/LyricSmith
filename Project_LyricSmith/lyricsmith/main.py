@@ -73,6 +73,15 @@ def main():
                      help="SVC classifier-free guidance rate 0..1 (default: from --svc-quality = 0.9; old 0.7)")
     ap_.add_argument("--svc-chunk-lines", type=int, default=None,
                      help="lyric lines per SVC chunk (default: from --svc-quality, balanced = 2; old 1)")
+    ap_.add_argument("--svc-fp16", default="on", choices=["on", "off"],
+                     help="with --renderer svc: half precision on the GPU (default on; off = fp32, see "
+                          "out/eval/speed.md)")
+    ap_.add_argument("--no-cache", action="store_true",
+                     help="with --renderer svc: always convert; default reuses converted line chunks from "
+                          "out/cache/svc when the line audio, reference voice and settings are the same")
+    ap_.add_argument("--svc-job-only", action="store_true",
+                     help="with --renderer svc: write out/svc_work/<tag>/dry_world.wav + job.json and stop "
+                          "before the conversion (the song itself uses the WORLD vocal); for tools/sweep_svc.py")
     ap_.add_argument("--auto-pitch", action="store_true",
                      help="with --renderer svc: apply the suggested --svc-semitone (song centre -> reference "
                           "voice centre); with --backing only whole octaves, so the voice stays in key")
@@ -122,7 +131,8 @@ def main():
             a.bpm = 80
         lines = ms.read_lyrics(a.lyrics)
         score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
-                                       heavy_coda_hold=a.heavy_coda_hold)
+                                       heavy_coda_hold=a.heavy_coda_hold,
+                                       speed_model=dv.speed_model_from_args(a))
     ms.require_notes(score, a.lyrics)
     if a.dump_syllables:
         print(dv.dump_syllables(score)); sys.exit()
@@ -186,7 +196,8 @@ def main():
             kw = dict(ref_wav=ref, engine=a.svc_engine, steps=a.svc_steps, semitone=a.svc_semitone,
                       server=a.svc_server, quality=a.svc_quality, cfg_rate=a.svc_cfg,
                       chunk_lines=a.svc_chunk_lines, seed=a.svc_seed, asr_retry=not a.no_asr_retry,
-                      asr_max=a.svc_asr_max)
+                      asr_max=a.svc_asr_max, fp16=a.svc_fp16 == "on", cache=not a.no_cache,
+                      job_only=a.svc_job_only)
         elif a.voice_name or a.svc_semitone:
             warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(

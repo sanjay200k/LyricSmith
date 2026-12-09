@@ -459,6 +459,44 @@ date        commit   item                                                     fi
                        sing_world --renderer svc always prints "svc pitch gap: ...";
                        NEW --auto-pitch applies it (with --backing: in-key octave
                        value; an explicit --svc-semitone wins). Golden SAME.
+2026-12-09  (this)      v3.2 PHASE 4 - SPEED: job fp16 (default true; false = fp32       workers\svc_worker.py
+                       autocast, SeedVC.want_fp16 -> args.fp16, inference.py:371;    lyricsmith\renderers\svc.py
+                       models are NOT reloaded). Chunk cache: cache_key = sha256 of   lyricsmith\main.py
+                       chunk samples + ref AUDIO hash (file_sha decodes: libsndfile  NEW tools\bench_svc.py
+                       float WAVs carry a timestamped PEAK chunk) + steps/cfg/len/    NEW tests\test_svc_cache.py (8,
+                       semitone/f0 flags/chunk seed/gpu/fp16/engine/model, v1 ->          mocked, all venvs)
+                       out\cache\svc\<2>\<key>.wav; only full-quality takes stored
+                       (no OOM cut/split/CPU); retries cached too. result.json
+                       cache{dir,hits,misses,stored}; cached chunks "cached": true.
+                       Flags --svc-fp16 on|off, --no-cache (renders cache by default;
+                       sweep/bench jobs set cache false). tools\bench_svc.py
+                       (.venv_svs): fp16/fp32 x steps on one song job, WER + speaker
+                       on CPU after each run -> out\eval\speed.md/json.
+                       Numbers: section 10 "SVC SPEED".
+2026-12-09  (this)      v3.2 PHASE 5 - TEST SET: tests\data\en_50.txt (50 words),        NEW tests\data\en_50.txt
+                       tanglish_50.txt (50), ta_40.txt (40), own words. sing_world     NEW tests\data\tanglish_50.txt
+                       --svc-job-only (renderer writes dry_world.wav + job.json,       NEW tests\data\ta_40.txt
+                       no conversion). sweep_svc: prep step (.venv311; --song FILE ->  tools\sweep_svc.py
+                       id = file stem, voice by language, prints run command + time    lyricsmith\renderers\svc.py
+                       estimate, does NOT start), run --seeds 1,2,3 (<setting>_seedN,  tests\test_sweep_svc.py (+5)
+                       job seed; sweep jobs asr_retry/cache off; score_chunks from
+                       new base jobs), report mean ± SD of WER/CER, speaker, s/line
+                       (convert_s / lines) per setting when runs have seeds.
+2026-12-09  (this)      v3.2 PHASE 6 - SPEED MODEL v0: tools\extract_patterns.py        NEW tools\extract_patterns.py
+                       (stdlib: UltraStar #BPM/:*FRG/-, '~' melisma joined; SMF own   NEW lyricsmith\features.py
+                       reader: tempo, notes, FF05/FF01 lyrics, KAR '/' '\' lines,      NEW lyricsmith\speed_model.py
+                       melody = channel matching most lyric ticks) -> SQLite songs +   delivery.py (hook + flags)
+                       syllables; level from duration / song median (< 0.7 / 1.25 /   lyricsmith\main.py
+                       2.0). features.py: n_syl, vowel_long, pos, line_end, punct,     NEW tests\test_speed_model.py (10)
+                       lang, last_syl, func (weighted vector, rule_level baseline).    NEW tests\data\patterns\fixture_a/b.txt
+                       speed_model.py: numpy k-NN k 7, tie -> rule; choose(rules|
+                       learned|auto, auto needs >= 500 rows); level_for keeps repeats
+                       + [slow]/[fast] tags as rules; evaluate = leave-one-song-out.
+                       build_score(speed_model=None) hook after speed_level
+                       (delivery.py ~:186). Flags --speed-source rules (default) |
+                       learned | auto, --patterns-db (delivery + sing_world via
+                       add_tamil_flags -> add_speed_flags). Fixture only: model 0.98
+                       vs rules 0.74 on 42 syllables (NOT a real result). Golden SAME.
 
 
 ======================================================================
@@ -734,6 +772,11 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --svc-asr-max X   per-line error limit for the retry (default 0.25 WER en / 0.60 CER ta)
   --auto-pitch      apply the printed pitch-gap suggestion as --svc-semitone (with --backing
                     only whole octaves = stays in key); explicit --svc-semitone wins
+  --svc-fp16        on (default) | off (fp32 autocast; speed table out\eval\speed.md)
+  --no-cache        always convert (default: reuse out\cache\svc chunks with the same key)
+  --svc-job-only    write out\svc_work\<tag>\dry_world.wav + job.json, no conversion (sweeps)
+  --speed-source    rules (default) | learned | auto  (patterns.db k-NN; lyricsmith\speed_model.py)
+  --patterns-db     default patterns.db (tools\extract_patterns.py --in FOLDER)
                     .env keys: SVS_PYTHON, SEEDVC_DIR, SOULX_DIR, SVC_REF_WAV (config.KEYS)
   Tamil: use --voice ta-IN-PallaviNeural --octave 0 (range check warns, O4).
   writes: sing_world{tag}.wav (24-bit stereo 44.1k), sing_world{tag}.mp3 (if ffmpeg),

@@ -62,6 +62,54 @@ def test_collect_rank_rule():
     shutil.rmtree(d)
 
 
+def test_song_id_seeds_and_voice_guess():
+    data = os.path.join(os.path.dirname(HERE), "tests", "data")
+    assert sv.song_id("en_svc") == "en_svc" and sv.song_id(r"tests\data\en_50.txt") == "en_50"
+    assert sv.parse_seeds("1, 2,3") == [1, 2, 3] and sv.parse_seeds(None) == []
+    assert sv.run_dir_name("s25_c0.9_k2", 2) == "s25_c0.9_k2_seed2" and sv.run_dir_name("x") == "x"
+    assert sv.guess_voice(os.path.join(data, "ta_40.txt")) == ("ta-IN-PallaviNeural", 0)
+    assert sv.guess_voice(os.path.join(data, "tanglish_50.txt")) == ("en-IN-PrabhatNeural", -1)
+    assert sv.guess_voice(os.path.join(data, "en_50.txt")) == ("en-US-GuyNeural", -1)
+
+
+def test_make_job_new_base_and_seed():
+    base = {"engine": "seed-vc", "in_wav": "d.wav", "ref_wav": "r.wav", "chunks": [[0, 2], [2, 3]],
+            "score_chunks": [[0, 1], [1, 2], [2, 3]], "lines": ["a", "b", "c"], "asr_retry": True, "cache": True}
+    j = sv.make_job(base, 30, 0.9, 1, "D", seed=3)
+    assert j["chunks"] == [[0, 1], [1, 2], [2, 3]] and j["score_chunks"] == base["score_chunks"]
+    assert j["seed"] == 3 and j["setting"]["run"] == "s30_c0.9_k1_seed3" and j["lines"] == ["a", "b", "c"]
+    assert j["asr_retry"] is False and j["cache"] is False            # sweeps measure plain conversions
+
+
+def test_group_seeds_mean_sd():
+    rows = [{"name": "s25_c0.9_k2", "steps": 25, "cfg_rate": 0.9, "chunk_lines": 2, "err_name": "WER", "seed": s,
+             "err": e, "spk": p, "s_per_line": t, "convert_s": t * 7}
+            for s, e, p, t in ((1, 0.10, 0.70, 40.0), (2, 0.14, 0.72, 42.0), (3, 0.12, 0.74, 41.0))]
+    g = sv.group_seeds(rows)
+    assert len(g) == 1 and g[0]["seeds"] == [1, 2, 3] and g[0]["n"] == 3
+    assert abs(g[0]["err"] - 0.12) < 1e-9 and abs(g[0]["err_sd"] - 0.02) < 1e-9
+    assert abs(g[0]["spk"] - 0.72) < 1e-9 and abs(g[0]["s_per_line"] - 41.0) < 1e-9 and g[0]["passes"]
+    assert sv.mean_sd([1.0]) == (1.0, None) and sv.mean_sd([None]) == (None, None)
+    t = sv.seed_table(g, None)
+    assert "0.120 ± 0.020" in t[2] and "41.0 ± 1.0" in t[2] and "1,2,3" in t[2]
+
+
+def test_estimate_time():
+    s = sv.estimate_s(10, [(25, 0.9, 2)], 3, {25: 40.0}, load_s=0)
+    assert s == 10 * 40.0 * 3
+    assert sv.estimate_s(10, [(20, 0.9, 2)], 1, {15: 30.0, 25: 40.0}, load_s=0) > 0
+
+
+def test_test_set_word_counts():
+    data = os.path.join(os.path.dirname(HERE), "tests", "data")
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+    import eval_svc as ev
+    for name, want in (("en_50.txt", 50), ("tanglish_50.txt", 50), ("ta_40.txt", 40)):
+        with open(os.path.join(data, name), encoding="utf-8") as f:
+            words = [w for ln in f for w in ev.strip_markup(ln).split()]
+        assert len(words) == want, (name, len(words))
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
