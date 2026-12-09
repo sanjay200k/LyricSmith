@@ -150,7 +150,8 @@ def cmd_prep(a):
     py311 = os.path.join(ROOT, ".venv311", "Scripts", "python.exe")
     cmd = [py311 if os.path.isfile(py311) else sys.executable, os.path.join(ROOT, "sing_world.py"),
            "--lyrics", src, "--voice", voice, "--octave", str(octave), "--renderer", "svc",
-           "--voice-name", a.voice_name, "--svc-job-only", "--tag", "_" + sid]
+           "--voice-name", a.voice_name, "--svc-job-only", "--tag", "_" + sid, "--out-dir", full,
+           "--tamil-preset", "off", "--svc-pitch-match", "off"]      # same WORLD input as the v3.2 sweeps
     print("prep:", " ".join(cmd), flush=True)
     p = subprocess.run(cmd, cwd=full)
     jp = os.path.join(WORK, sid, "job.json")

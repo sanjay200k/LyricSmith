@@ -13,7 +13,7 @@ GOLDEN = os.path.join(ROOT, "golden")
 LYRICS = os.path.join(ROOT, "tests", "data", "tamil_one.txt")
 ARGS = ["--lyrics", LYRICS, "--voice", "ta-IN-PallaviNeural", "--octave", "0",
         "--seed", "1", "--backing", "--onset-fix", "off", "--tag", "_golden",
-        "--tamil-preset", "off"]   # golden = old path (no Tamil preset)
+        "--tamil-preset", "off", "--out-dir", "."]   # golden = old path, outputs in the temp cwd
 HASHED = ["sing_world_golden.wav", "sing_world_golden.mid", "sing_world_golden.lrc",
           "delivery_golden.txt"]
 

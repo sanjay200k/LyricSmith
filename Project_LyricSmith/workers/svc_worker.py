@@ -456,13 +456,18 @@ def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None, cache=No
            "retry_steps": rq["steps"], "lines": rows, "retries": state["retries"], "kept": state["kept"],
            "mean_err": round(float(np.mean([r["err"] for r in rows])), 3) if rows else None,
            "mean_loss": round(float(np.mean(losses)), 3) if losses else None,
+           "budget_s": job.get("retry_budget_s"), "budget_hit": bool(state.get("budget_hit")),
            "seconds": round(time.time() - t0, 1)}
     if state.get("stopped"):
         rep["skipped"] = state["stopped"]
     return state["out"], rep, state["extra"], state["pa"], state["pr"]
 
 
-def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, st, cache=None):
+def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, st, cache=None,
+               clock=None):
+    clock = clock or time.time
+    budget = job.get("retry_budget_s")              # total seconds all retries may use (None = no cap)
+    spent = 0.0
     for k, (text, (a, b)) in enumerate(zip(lines, sc)):
         out = st["out"]
         ref = ev.strip_markup(text or "")
@@ -489,7 +494,12 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
             want = base <= BASE_BAD and loss > lim
         else:
             want = err > lim
+        if want and budget is not None and spent >= float(budget):
+            row["skip_reason"] = "budget"
+            st["budget_hit"] = True
+            want = False
         if want:
+            t_r = clock()
             st["retries"] += 1
             s_r = seed + (RETRY_SEED_OFFSET if rq["same_steps"] else 0)
             pieces, per, pa, pr = convert_ranges(eng, y, sr, [(i, j)], job, rq["steps"], s_r, warns, tmp,
@@ -509,6 +519,7 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
                 row["kept"] = True
                 st["kept"] += 1
             what = f"loss {min(err, 1.0) - base:+.2f}" if base is not None else f"err {err:.2f}"
+            spent += clock() - t_r
             print(f"ASR line {k + 1}: {what} > {lim:.2f} -> retry {rq['steps']} steps: err {err2:.2f} "
                   f"({'kept' if row['kept'] else 'dropped, first take stays'})", flush=True)
         st["rows"].append(row)

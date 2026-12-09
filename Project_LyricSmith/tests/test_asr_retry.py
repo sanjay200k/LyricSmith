@@ -180,6 +180,17 @@ def test_english_stays_absolute():
     assert all("loss" not in r and r["limit"] == 0.25 for r in res["asr"]["lines"]) and res["asr"]["mean_loss"] is None
 
 
+def test_retry_budget_stops_retries():
+    # budget 0: no retry at all, every bad line marked "budget"
+    res = sw.run_seedvc_lib(job(retry_budget_s=0), TMP, engine=FakeSeedVC(), asr=scripted_asr(["x", "y", "z"]))
+    assert res["retries"] == 0 and all(r["skip_reason"] == "budget" for r in res["asr"]["lines"])
+    assert res["asr"]["budget_hit"] is True and res["asr"]["budget_s"] == 0
+    # big budget: retries happen as before
+    res = sw.run_seedvc_lib(job(retry_budget_s=1e6), TMP, engine=FakeSeedVC(),
+                            asr=scripted_asr(["la la la", "sing it cloud now", "sing it loud", "one more time"]))
+    assert res["retries"] == 1 and res["asr"]["budget_hit"] is False
+
+
 def test_asr_missing_is_skipped_not_fatal():
     def broken(y16, lang):
         raise ImportError("no transformers")
@@ -215,7 +226,7 @@ def test_renderer_job_has_seed_and_asr_keys():
     assert j["seed"] == 1234 and j["asr_retry"] is True and j["asr_max"] is None and j["asr_device"] == "cpu"
     r = svc.SvcRenderer(ref_wav=ref, world=w, runner=lambda *a: {}, seed=5, asr_retry=False, asr_max=0.4)
     j = r.job("a.wav", "b.wav")
-    assert (j["seed"], j["asr_retry"], j["asr_max"]) == (5, False, 0.4)
+    assert (j["seed"], j["asr_retry"], j["asr_max"]) == (5, False, 0.4) and j["retry_budget_s"] == 180.0
 
 
 if __name__ == "__main__":

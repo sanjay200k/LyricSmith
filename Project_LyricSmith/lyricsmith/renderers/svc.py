@@ -129,7 +129,8 @@ class SvcRenderer(Renderer):
     def __init__(self, ref_wav=None, engine="seed-vc", steps=None, semitone=0, workdir=None,
                  world=None, runner=None, keep_dry=True, server="auto", gate=True,
                  quality=None, cfg_rate=None, chunk_lines=None, seed=DEFAULT_SEED, asr_retry=True,
-                 asr_max=None, fp16=True, cache=True, job_only=False, onset_blend=0.0, clarity_mix=0.0):
+                 asr_max=None, fp16=True, cache=True, job_only=False, onset_blend=0.0, clarity_mix=0.0,
+                 retry_budget_s=180.0):
         if engine not in ENGINES:
             raise ValueError(f"unknown SVC engine {engine!r}; choose from {', '.join(ENGINES)}")
         jb.load_env()
@@ -142,6 +143,7 @@ class SvcRenderer(Renderer):
         self.asr_retry, self.asr_max = bool(asr_retry), asr_max
         self.fp16, self.cache = bool(fp16), bool(cache)
         self.onset_blend, self.clarity_mix = float(onset_blend or 0), float(clarity_mix or 0)   # clarity.py
+        self.retry_budget_s = None if retry_budget_s is None else float(retry_budget_s)
         self.job_only = bool(job_only)    # write dry_world.wav + job.json, do not convert (sweeps)
         self.workdir = workdir or os.path.join(jb.ROOT, "out", "svc_work")
         self.world = world or WorldRenderer()
@@ -171,6 +173,7 @@ class SvcRenderer(Renderer):
              "steps": self.steps, "cfg_rate": self.cfg_rate, "length_adjust": 1.0,
              "chunk_lines": self.chunk_lines, "sr_hint": SR, "seed": self.seed,
              "asr_retry": self.asr_retry, "asr_max": self.asr_max, "asr_device": "cpu",
+             "retry_budget_s": self.retry_budget_s,
              "fp16": self.fp16, "cache": self.cache,
              "setting": {"name": self.setting["name"], "quality": self.setting["quality"],
                          "steps": self.steps, "cfg_rate": self.cfg_rate,

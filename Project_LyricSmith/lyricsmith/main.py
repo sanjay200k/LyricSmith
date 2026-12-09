@@ -160,6 +160,12 @@ def main():
     ap_.add_argument("--clarity-mix", type=float, default=None,
                      help="with --renderer svc: 0..0.3, WORLD vocal high-passed above 2 kHz mixed under "
                           "the SVC vocal for articulation (default 0.15 Tamil, 0 English)")
+    ap_.add_argument("--out-dir", default=None,
+                     help="folder for every output (score, delivery, wav/mp3/mid/lrc); default "
+                          "out\\<tag>\\ in the project folder (out\\run\\ without --tag); '.' = current folder")
+    ap_.add_argument("--svc-retry-budget-s", type=float, default=180.0,
+                     help="with --renderer svc: stop clarity retries once they used this many seconds in "
+                          "total (default 180; 0 = no retries)")
     ap_.add_argument("--tamil-preset", default="auto", choices=["auto", "on", "off"],
                      help="auto (default) = Tamil script or Tanglish lyrics get: octave 0, expression off, "
                           "bpm 80, stretch cap 2x, svc pitch match on, onset blend 0.4, clarity mix 0.15. "
@@ -187,6 +193,19 @@ def main():
         a.formant = float(np.clip(a.formant, -0.15, 0.15)); warn(f"--formant clipped to {a.formant}")
     a.wiggle = float(np.clip(a.wiggle, 0.0, 1.0))
     apply_preset(a)
+    od = a.out_dir or os.path.join(ROOT, "out", a.tag.strip("_") or "run")
+    os.makedirs(od, exist_ok=True)
+    P = lambda name: os.path.join(od, name)                                  # noqa: E731
+    svc_ref = svc_info = ref_midi = None
+    if a.renderer == "svc":
+        svc_ref, svc_info, ref_midi = svc_reference(a)
+        if not svc_ref or not os.path.isfile(svc_ref):
+            bar = "!" * 78
+            print(f"{bar}\n!! WARNING: --renderer svc WITHOUT a reference voice"
+                  f"{' (' + svc_ref + ' not found)' if svc_ref else ''}.\n"
+                  f"!! The song will use the plain WORLD vocal. Give --voice-name NAME, --svc-ref WAV\n"
+                  f"!! or SVC_REF_WAV in .env.\n{bar}", flush=True)
+            warn("--renderer svc without a reference voice: WORLD vocal used")
     T0 = time.time()
     fit_text = None
     if a.template:
@@ -210,15 +229,13 @@ def main():
     ms.require_notes(score, a.lyrics)
     if a.dump_syllables:
         print(dv.dump_syllables(score)); sys.exit()
-    with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
+    with open(P(f"score{a.tag}.json"), "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False, indent=2)
-    with open(f"delivery{a.tag}.txt", "w", encoding="utf-8") as f:
+    with open(P(f"delivery{a.tag}.txt"), "w", encoding="utf-8") as f:
         for r in report:
             f.write(f"LINE {r['line']}\nINPUT : {r['input']}\nOUTPUT: {r['output']}\n")
             f.write("\n".join(f"  - {x}" for x in r["why"]) + "\n\n")
-    svc_ref = svc_info = ref_midi = None
     if a.renderer == "svc":
-        svc_ref, svc_info, ref_midi = svc_reference(a)
         if a.source_voice == "auto":
             from lyricsmith import pitch_gap as pg
             from lyricsmith.features import lang_of
@@ -299,7 +316,7 @@ def main():
                       server=a.svc_server, quality=a.svc_quality, cfg_rate=a.svc_cfg,
                       chunk_lines=a.svc_chunk_lines, seed=a.svc_seed, asr_retry=not a.no_asr_retry,
                       asr_max=a.svc_asr_max, fp16=a.svc_fp16 == "on", cache=not a.no_cache,
-                      job_only=a.svc_job_only)
+                      job_only=a.svc_job_only, retry_budget_s=a.svc_retry_budget_s)
         elif a.voice_name or a.svc_semitone is not None:
             warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(
@@ -313,17 +330,18 @@ def main():
         back, names = ms.backing_audio(score, a.bpm, a.scale, st.shape[1], a.beat, sr=SR)
         print("chords per bar:", " ".join(names))
     out = master(st, back)
-    wav = f"sing_world{a.tag}.wav"
+    wav = P(f"sing_world{a.tag}.wav")
     write_wav24(wav, out)
     mp3 = write_mp3(wav)
-    mid = ex.write_midi(f"sing_world{a.tag}.mid", score, a.bpm, a.octave)
-    lrc = ex.write_lrc(f"sing_world{a.tag}.lrc", score, os.path.basename(a.lyrics))
+    mid = ex.write_midi(P(f"sing_world{a.tag}.mid"), score, a.bpm, a.octave)
+    lrc = ex.write_lrc(P(f"sing_world{a.tag}.lrc"), score, os.path.basename(a.lyrics))
     print(f"render time {time.time() - T0:.1f} s | sample peak {20 * np.log10(np.abs(out).max()):.1f} dBFS"
           f" | true peak {true_peak_db(out):.1f} dBTP | {lufs(out):.1f} LUFS")
     if WARN:
         print("fallbacks/warnings:", *WARN, sep="\n  - ")
-    print("wrote", *[os.path.abspath(p) for p in (wav, mp3, mid, lrc, f"score{a.tag}.json",
-                                                  f"delivery{a.tag}.txt") if p], sep="\n  ")
+    print("wrote", *[os.path.abspath(p) for p in (wav, mp3, mid, lrc, P(f"score{a.tag}.json"),
+                                                  P(f"delivery{a.tag}.txt")) if p], sep="\n  ")
+    print(f'\nlisten: start "{os.path.abspath(wav)}"')
 
 
 if __name__ == "__main__":

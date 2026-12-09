@@ -83,7 +83,7 @@ Imports: old scripts -> lyricsmith.* (re-exports); delivery -> make_song, tamil;
 Inside lyricsmith/ only lyricsmith.* (+ expression in vocal_renderer; main.py also uses make_song/delivery/export, where build_score still lives).
 audio_mixer has no pyworld, so make_song/delivery still run in the old .venv (3.14).
 Not split yet (several jobs each; split later with a golden check): delivery.build_score, make_song.annotate, delivery.auto_decide.
-Outputs are written to the **current folder** as `score{tag}.json`, `preview{tag}.wav`,
+sing_world outputs go to `out\<tag>\` (`--out-dir`, '.' = old behaviour); other scripts write to the **current folder** as `score{tag}.json`, `preview{tag}.wav`,
 `delivery{tag}.txt/.json`, `sing{tag}.wav`, `plan{tag}.json`, `marked{tag}.txt`, `fit{tag}.txt`.
 Without `--tag` they overwrite `score.json` / `preview.wav`.
 
