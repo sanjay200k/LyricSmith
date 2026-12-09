@@ -40,15 +40,15 @@ plan_from_markup*.json
 *.mid
 *.lrc
 preview*.wav
-.idea/
 .pytest_cache/
-.env
-out/
 reference_song/
-voices/
-*.wav
-*.mp3
 !golden/score.json
+
+# local IDE/MCP connector config (no secrets, machine-specific)
+.mcp.json
+
+# pattern databases built from local song files (Phase 6)
+*.db
 
 # --renderer svc/svs: heavy venv, cloned model repos, model weights (never commit)
 .venv_svs/

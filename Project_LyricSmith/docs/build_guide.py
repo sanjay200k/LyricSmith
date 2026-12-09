@@ -26,7 +26,12 @@ MD = os.path.join(HERE, "LyricSmith_Guide.md")
 PDF = os.path.join(HERE, "LyricSmith_Guide.pdf")
 IMG = os.path.join(HERE, "img")
 EVAL = os.path.join(ROOT, "out", "eval")
-GUIDE_VERSION = "3.0"   # raise when the guide changes (cover + footer)
+GUIDE_VERSION = "3.1"   # raise when the guide changes (cover + footer)
+H1_SIZE = 18            # chapter title size; check_headings() fails the build if a title would wrap
+LONG_CMD = 95           # code lines longer than this get a "copy from the .md" note
+MAX_IMG_H = 430         # points; keeps a picture + its text on one page
+# Placeholders that must never reach the PDF (check_placeholders fails the build).
+PLACEHOLDER = re.compile(r"\[\[[^\]]*\]\]|\bTBD\b|\bTODO:|\bFIXME:|<placeholder>", re.I)
 
 BLUE = "#1F4E9A"        # headings, boxes, table headers
 LIGHT = "#E9EFF9"       # light blue fill (code blocks, table stripes)
@@ -271,9 +276,9 @@ def draw_plain():
 
     # roadmap: done / now / next / later
     cols = [("Done", ["Lyrics -> sung song", "Tamil syllables + holds", "Human touches\n(scoop, vibrato, breath)",
-                      "Song skeleton templates", "Voice conversion (SVC)", "Measuring tools"]),
-            ("Now", ["SVC tuning\n(settings sweep)", "Pick a default\nsetting", "Clearer words\nafter SVC"]),
-            ("Next", ["Your own voice as\nthe singer", "Train SVC on\none voice", "Listener tests"]),
+                      "Song skeleton templates", "Voice conversion (SVC)", "Measuring tools +\n24-setting sweep"]),
+            ("Now", ["Pick the default\nsetting (owner)", "Clearer words\nafter SVC", "Tamil check\nby a listener"]),
+            ("Next", ["Your own voice as\nthe singer", "Train SVC on\none voice", "Listener tests\n(ratings)"]),
             ("Later", ["Learn slow / fast / hold\nfrom song patterns", "Better Tamil +\nTanglish",
                        "A real singing model\n(sings from notes)", "One command:\nlyrics in, song out"])]
     fig, ax = plt.subplots(figsize=(11, 5.6), dpi=170)
@@ -302,53 +307,34 @@ def draw_plain():
 
 
 def draw_scores(plt):
-    """Bar chart: voice match / clear words / melody kept; before vs SVC first setting vs best setting."""
+    """A5 bar chart, English song: SVC first setting vs best sweep setting vs the real singer (ceiling).
+    Numbers from out/eval/eval_sweep_en_svc.json (gated = after the pause gate)."""
     import numpy as np
-    panels = []
-    for song, lang in (("en_svc", "English song"), ("ta_svc", "Tamil song")):
-        rows, world, ceiling = sweep_summary(f"sweep_{song}")
-        first = next((r for r in rows if r["name"] == "s15_c0.7_k1"), None)
-        best = rows[0] if rows else None
-        if world is None:                                   # fall back to the first full-song eval
-            full = load_eval("full") or {"rows": []}
-            world = next((r for r in full["rows"] if r["kind"] == "world" and song in r["file"]), None)
-            svc = next((r for r in full["rows"] if r["kind"] == "svc" and song in r["file"]), None)
-            ceiling = max([r["spk_sim"] for r in full["rows"] if r["kind"] == "extra"] or [0]) or None
-            if svc:
-                first = {"name": "s15_c0.7_k1", "err": svc["err"], "spk": svc["spk_sim"],
-                         "err_name": svc["err_name"], "pitch_in": svc["pitch"]["within_pct"]}
-        if world is None:
-            continue
-        series = [("Talking voice (before SVC)", world["spk_sim"], world["err"], 100.0)]
-        if first:
-            series.append(("SVC, first setting", first["spk"], first["err"], first.get("pitch_in") or 0))
-        if best and best is not first:
-            series.append((f"SVC, best setting ({best['name']})", best["spk"], best["err"],
-                           best.get("pitch_in") or 0))
-        panels.append((lang, world["err_name"], series, ceiling))
-    plt.rcParams.update({"font.size": 10})
-    fig, axes = plt.subplots(1, max(1, len(panels)), figsize=(11, 4.4), dpi=170, squeeze=False)
-    shades = [BLACK, "#7FA3D9", BLUE]
-    for ax, (lang, err_name, series, ceiling) in zip(axes[0], panels):
+    rows, world, ceiling = sweep_summary("sweep_en_svc")
+    first = next((r for r in rows if r["name"] == "s15_c0.7_k1"), None)
+    best = rows[0] if rows else None
+    fig, ax = plt.subplots(figsize=(10, 3.9), dpi=170)
+    if not (first and best):
+        ax.text(0.5, 0.5, "no sweep data yet (out/eval/eval_sweep_en_svc.json)", ha="center"); ax.axis("off")
+    else:
         cats = ["voice match", "clear words", "melody kept"]
-        x = np.arange(len(cats))
-        w = 0.8 / len(series)
-        for i, (lab, spk, err, pin) in enumerate(series):
-            vals = [spk, max(0.0, 1 - err), pin / 100]
-            bars = ax.bar(x + (i - (len(series) - 1) / 2) * w, vals, w, label=lab,
-                          color="white" if i == 0 else shades[i], edgecolor=BLUE if i else BLACK,
-                          hatch="//" if i == 0 else None)
-            for b, v in zip(bars, vals):
-                ax.text(b.get_x() + b.get_width() / 2, v + 0.015, f"{v:.2f}", ha="center", fontsize=7.5)
-        if ceiling:
-            ax.plot([-0.45, 0.45], [ceiling, ceiling], color=BLUE, ls="--", lw=1)
-            ax.text(-0.45, ceiling + 0.03, f"real singer {ceiling:.2f}", fontsize=7.5, color=BLUE)
-        ax.set_xticks(x); ax.set_xticklabels(cats)
-        ax.set_ylim(0, 1.12); ax.set_title(lang, color=BLUE, weight="bold")
+        series = [(f"first setting ({first['name']})", [first["spk"], 1 - first["err"], first["pitch_in"] / 100],
+                   "#9DB8E3"),
+                  (f"best setting ({best['name']})", [best["spk"], 1 - best["err"], best["pitch_in"] / 100], BLUE),
+                  ("real singer (only voice match measured)", [ceiling or 0, None, None], "white")]
+        x = np.arange(len(cats)); w = 0.26
+        for i, (lab, vals, col) in enumerate(series):
+            xs = [x[k] + (i - 1) * w for k, v in enumerate(vals) if v is not None]
+            vs = [max(0.0, v) for v in vals if v is not None]
+            bars = ax.bar(xs, vs, w, label=lab, color=col, edgecolor=BLUE if i < 2 else BLACK,
+                          hatch="//" if i == 2 else None)
+            for bb, v in zip(bars, vs):
+                ax.text(bb.get_x() + bb.get_width() / 2, v + 0.015, f"{v:.2f}", ha="center", fontsize=8.5)
+        ax.set_xticks(x); ax.set_xticklabels(cats, fontsize=11)
+        ax.set_ylim(0, 1.12)
         ax.spines[["top", "right"]].set_visible(False)
-        ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.1), frameon=False)
-    fig.suptitle("Higher is better (1.0 = perfect). 'clear words' = 1 - error rate", fontsize=10)
-    fig.tight_layout()
+        ax.legend(fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=3, frameon=False)
+        ax.set_title("English test song: higher is better (1.0 = perfect)", color=BLUE, weight="bold")
     fig.savefig(os.path.join(IMG, "scores.png"), facecolor="white", bbox_inches="tight")
     plt.close(fig)
 
@@ -453,10 +439,12 @@ def styles():
     S["body"] = ParagraphStyle("body", fontName="Body", fontSize=10, leading=14, spaceAfter=5,
                                textColor=black)
     S["bullet"] = ParagraphStyle("bullet", parent=S["body"], leftIndent=14, bulletIndent=3, spaceAfter=2)
-    S["h1"] = ParagraphStyle("h1", fontName="Body-Bold", fontSize=20, leading=26, textColor=blue,
-                             spaceBefore=4, spaceAfter=10)
+    S["h1"] = ParagraphStyle("h1", fontName="Body-Bold", fontSize=H1_SIZE, leading=H1_SIZE + 6,
+                             textColor=blue, spaceBefore=4, spaceAfter=10, keepWithNext=1)
     S["h2"] = ParagraphStyle("h2", fontName="Body-Bold", fontSize=13, leading=18, textColor=blue,
-                             spaceBefore=10, spaceAfter=6)
+                             spaceBefore=10, spaceAfter=6, keepWithNext=1)
+    S["note"] = ParagraphStyle("note", fontName="Body", fontSize=8, leading=10, textColor=blue,
+                               spaceBefore=-6, spaceAfter=8)
     S["cell"] = ParagraphStyle("cell", fontName="Body", fontSize=8.5, leading=11, textColor=black)
     S["cellsmall"] = ParagraphStyle("cellsmall", parent=S["cell"], fontSize=7.2, leading=9.2)
     S["head"] = ParagraphStyle("head", fontName="Body-Bold", fontSize=8.5, leading=11,
@@ -492,19 +480,59 @@ def has_tamil(t):
     return bool(TAMIL.search(t))
 
 
-def inline(t, tamil=False):
+def inline(t, tamil=False, link=True):
     """Markdown inline -> ReportLab markup. tamil=True: no font switches inside a word
     (code is shown in the Tamil font); words with letters the Tamil font lacks (ā ṭ ṇ ...)
     are set whole in the mono font."""
     t = t.replace("\\|", "|")
+    t = re.sub(r"\*\*(.+?)\*\*", "\x01\\1\x02", t)       # bold may contain `code`: mark it first
     out = []
     for p in re.split(r"(`[^`]+`)", t):
         if p.startswith("`") and p.endswith("`") and len(p) > 1:
             out.append(esc(p[1:-1]) if tamil else f'<font face="Mono">{esc(p[1:-1])}</font>')
         else:
-            out.append(re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc(p)))
-    s = "".join(out)
+            out.append(linkify(esc(p)) if link else esc(p))
+    s = "".join(out).replace("\x01", "<b>").replace("\x02", "</b>")
     return fix_missing(s) if tamil else s
+
+
+# ---------------------------------------------------------------- cross-links
+ANCHORS = set()          # heading numbers: "A5", "11", "11.9", "5.3b" (filled by collect_anchors)
+HEAD_NUM = re.compile(r"^(A\d{1,2}|\d{1,2}(?:\.\d{1,2}[a-z]?)?)\.?\s")
+LINK_TOKEN = re.compile(r"(?<![\w.#])(A\d{1,2}|\d{1,2}\.\d{1,2}[a-z]?|\d{1,2})(?![\w.%-]|\.\d)")
+LINK_CUE = re.compile(r"(chapters?|sections?|see|Part [AB]|\(|, | and | or | - )\s*$", re.I)
+
+
+def collect_anchors(md_text):
+    for ln in md_text.splitlines():
+        m = re.match(r"#{2,3} (.*)", ln.strip())
+        if m:
+            h = HEAD_NUM.match(m.group(1))
+            if h:
+                ANCHORS.add(h.group(1))
+
+
+def anchor_of(title):
+    h = HEAD_NUM.match(title)
+    return "s_" + h.group(1) if h else None
+
+
+def linkify(s):
+    """'chapter 11', 'see 4.28', '(11.9)', '(4.28, 4.29)', 'A9' -> internal links to the heading.
+    Plain integers only after the word chapter / chapters."""
+    def rep(m):
+        tok = m.group(1)
+        if tok not in ANCHORS:
+            return tok
+        before = s[max(0, m.start() - 14):m.start()]
+        if tok.isdigit():
+            ok = re.search(r"chapters?\s*$|chapters? [\d, and-]+$", before, re.I)
+        else:
+            ok = tok.startswith("A") or LINK_CUE.search(before) or re.search(r"\d,\s*$", before)
+        if not ok or "<font" in before:
+            return tok
+        return f'<a href="#s_{tok}" color="{BLUE}">{tok}</a>'
+    return LINK_TOKEN.sub(rep, s)
 
 
 def fix_missing(s):
@@ -518,10 +546,10 @@ def fix_missing(s):
     return "".join(one(x) for x in re.split(r"(\s+|<br/>)", s))
 
 
-def para(md_text, S, key, **kw):
+def para(md_text, S, key, link=True, **kw):
     from reportlab.platypus import Paragraph
     ta = has_tamil(md_text)
-    return Paragraph(inline(md_text, ta), S[key + "_ta" if ta else key], **kw)
+    return Paragraph(inline(md_text, ta, link), S[key + "_ta" if ta else key], **kw)
 
 
 def split_row(line):
@@ -551,10 +579,13 @@ def make_table(rows, S, avail):
     tot = sum(w)
     widths = [avail * x / tot for x in w]
     if rows[0][0].startswith("Function (line)"):        # section 4 function tables
-        widths = [avail * f for f in (0.20, 0.17, 0.13, 0.27, 0.23)]
+        widths = [avail * f for f in (0.19, 0.16, 0.12, 0.26, 0.27)]
     data = []
+    func_table = rows[0][0].startswith("Function (line)")
     for k, r in enumerate(rows):
         r = (r + [""] * ncol)[:ncol]
+        if func_table and k:          # long call-site paths: allow a line break after "/"
+            r[-1] = r[-1].replace("/", "/ ")
         data.append([para(c, S, hk if k == 0 else ck) for c in r])
     t = Table(data, colWidths=widths, repeatRows=1, hAlign="LEFT")
     st = [("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(BLUE)),
@@ -603,13 +634,17 @@ def md_to_flowables(text, S, avail):
             ta = has_tamil(txt)
             body = esc(txt).replace("\n", "<br/>").replace("  ", "&nbsp; ")
             out.append(Paragraph(fix_missing(body) if ta else body, S["code_ta" if ta else "code"]))
+            if any(len(b) > LONG_CMD for b in buf):
+                out.append(Paragraph("Long line(s) above wrap in the PDF: copy them from "
+                                     "<font face='Mono'>docs\\LyricSmith_Guide.md</font>.", S["note"]))
             i = j + 1; continue
         if s.startswith("# "):
             flush()
             if title_seen:                # "# PART ...": part title page
                 if out:
                     out.append(PageBreak())
-                out.append(para(s[2:], S, "part")); out[-1]._toc = (0, s[2:])
+                out.append(para(s[2:], S, "part", link=False)); out[-1]._toc = (0, s[2:])
+                out[-1]._anchor = "part_" + s[2:].split()[1] if len(s.split()) > 2 else None
                 out.append(HRFlowable(width="100%", thickness=2, color=colors.HexColor(BLUE),
                                       spaceAfter=14))
                 first_h2 = False          # part page + its intro text stay alone: next ## breaks
@@ -620,11 +655,13 @@ def md_to_flowables(text, S, avail):
             if not first_h2:
                 out.append(PageBreak())
             first_h2 = False
-            out.append(para(s[3:], S, "h1")); out[-1]._toc = (1, s[3:])
+            out.append(para(s[3:], S, "h1", link=False)); out[-1]._toc = (1, s[3:])
+            out[-1]._anchor = anchor_of(s[3:])
             i += 1; continue
         if s.startswith("### "):
             flush()
-            out.append(para(s[4:], S, "h2")); out[-1]._toc = (2, s[4:])
+            out.append(para(s[4:], S, "h2", link=False)); out[-1]._toc = (2, s[4:])
+            out[-1]._anchor = anchor_of(s[4:])
             i += 1; continue
         if s.startswith(">"):
             flush(); buf = []
@@ -639,8 +676,8 @@ def md_to_flowables(text, S, avail):
             from reportlab.lib.utils import ImageReader
             iw, ih = ImageReader(p).getSize()
             w = avail; h = w * ih / iw
-            if h > 600:
-                h = 600; w = h * iw / ih
+            if h > MAX_IMG_H:
+                h = MAX_IMG_H; w = h * iw / ih
             out.append(Image(p, width=w, height=h)); out.append(Spacer(1, 8))
             i += 1; continue
         if s.startswith("|"):
@@ -668,7 +705,30 @@ def md_to_flowables(text, S, avail):
     return out
 
 
-# ---------------------------------------------------------------- 4. document
+# ---------------------------------------------------------------- 4. checks
+def check_placeholders(md_text):
+    """Fail the build if a placeholder ([[...]], TBD, TODO:, FIXME:, <placeholder>) is left in the .md."""
+    bad = [(n, ln.strip()) for n, ln in enumerate(md_text.splitlines(), 1) if PLACEHOLDER.search(ln)]
+    if bad:
+        for n, ln in bad:
+            print(f"PLACEHOLDER line {n}: {ln[:100]}")
+        sys.exit(f"build stopped: {len(bad)} placeholder(s) left in {MD}")
+    print("placeholder check: OK (none left)")
+
+
+def check_headings(md_text, avail):
+    """Fail the build if a chapter title (## ...) would wrap onto two lines."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    long = [ln[3:] for ln in md_text.splitlines() if ln.startswith("## ")
+            and stringWidth(ln[3:], "Body-Bold", H1_SIZE) > avail]
+    if long:
+        for t in long:
+            print(f"TITLE TOO LONG: {t}")
+        sys.exit("build stopped: shorten the chapter titles above")
+    print("heading check: OK (every chapter title fits on one line)")
+
+
+# ---------------------------------------------------------------- 5. document
 def git_version():
     try:
         h = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
@@ -688,12 +748,17 @@ def build():
                                     PageBreak, NextPageTemplate, HRFlowable)
     from reportlab.platypus.tableofcontents import TableOfContents
 
+    with open(MD, encoding="utf-8") as f:
+        md_text = f.read()
+    check_placeholders(md_text)
     draw_all()
     setup_fonts()
     S = styles()
     W, H = A4
     margin = 18 * mm
     avail = W - 2 * margin
+    check_headings(md_text, avail)
+    collect_anchors(md_text)
     h, branch = git_version()
     today = datetime.date.today().isoformat()
 
@@ -702,10 +767,10 @@ def build():
             toc = getattr(f, "_toc", None)
             if toc:
                 level, text = toc
-                key = f"h{id(f)}"
+                key = getattr(f, "_anchor", None) or f"h{id(f)}"
                 self.canv.bookmarkPage(key)
                 self.canv.addOutlineEntry(text, key, level=level, closed=level > 1)
-                self.notify("TOCEntry", (level, inline(text), self.page, key))
+                self.notify("TOCEntry", (level, inline(text, link=False), self.page, key))
 
     def footer(canv, doc):
         canv.saveState()
@@ -753,8 +818,7 @@ def build():
     toc.levelStyles = [S["toc0"], S["toc1"], S["toc2"]]
     toc.dotsMinLevel = 0
     story += [toc, PageBreak()]
-    with open(MD, encoding="utf-8") as f:
-        story += md_to_flowables(f.read(), S, avail)
+    story += md_to_flowables(md_text, S, avail)
     doc.multiBuild(story)
     print("wrote", PDF)
     try:
