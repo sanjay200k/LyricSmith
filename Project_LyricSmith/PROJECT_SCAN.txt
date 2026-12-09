@@ -337,6 +337,82 @@ date        commit   item                                                     fi
                        (.venv). Reuses audio_mixer.lufs/true_peak_db and
                        renderers.job.write_wav_mono/resample. --demucs reuses
                        template_engine.analyze.split_vocals (no install, CPU).
+2026-12-08  (this)      SEED-VC INSTALL (SVC test, step 4): .venv_svs (Py 3.11.9,     requirements-svs.txt (pinned, 95)
+                       torch 2.4.1+cu121; 2.4.0 failed: fbgemm.dll needs            LICENSES_MODELS.md
+                       libomp140.x86_64.dll). Seed-VC shallow clone external\        workers\svc_worker.py
+                       seed-vc (GPL-3.0); 5 models in external\seed-vc\checkpoints   (all git-ignored: .venv_svs\,
+                       (2.37 GB: DiT f0 44k GPL-3.0 tag / test only, whisper-small    external\)
+                       Apache-2.0, BigVGAN 44k MIT, RMVPE MIT, CAMPPlus Apache-2.0).
+                       Worker mode "lib" (default): imports inference.py, models
+                       loaded once, ONE CHUNK PER LYRIC LINE, peak VRAM from torch;
+                       OOM -> steps/2 (min 5) -> halve chunk (> 4 s) -> CPU + warn.
+                       Default Seed-VC dir = external\seed-vc. Old "cli" mode kept.
+2026-12-08  (this)      VOICE NAME (step 5): --voice-name NAME (= voices\NAME_ref.wav; lyricsmith\main.py
+                       --svc-ref wins), --svc-semitone N (Seed-VC --semi-tone-       lyricsmith\renderers\svc.py
+                       shift, verified in its inference.py), --svc-steps default    NEW tests\test_svc_voice.py (9,
+                       30 -> 15. Pitch advice: ref median MIDI (NAME_info.json) vs    mocked Seed-VC, both venvs)
+                       song median (+12*octave); > 5 st -> WARN + suggested shift.
+                       svc.line_chunks(): one [start,end] per line (+0.25/-0.35 s).
+2026-12-08  (this)      A/B TEST (step 6), out\ab\ (git-ignored, TEST ONLY: voice      no code change
+                       test2 licence unknown): en = mine.txt line 1 (GuyNeural,
+                       oct -1), ta = samples\poc_ta.txt (PallaviNeural, oct 0),
+                       seed 1. SVC: 1 chunk/line, 15 steps, fp16, peak VRAM 2340 MB
+                       alloc / 2432 MB reserved, ~120 s model load + RTF 15-18
+                       (~65 s conversion per 4 s line) on the GTX 1650. Melody kept:
+                       median f0 diff world->svc -0.05 st (en), -0.02 st (ta).
+                       Tamil: svc pitch WARN ref 56.2 vs song 65.0 -> -9 st hint.
+2026-12-08  (this)      PERSISTENT SVC WORKER + SMOOTH JOINS + FULL SONGS:            workers\svc_worker.py
+                       - worker: models cached per process (get_engine, preload ->   lyricsmith\renderers\job.py
+                         per-line times = conversion only), result has load_s,       lyricsmith\renderers\svc.py
+                         convert_s, rtf per line. `--serve [--idle-min 30]` =        lyricsmith\main.py
+                         queue worker (out\svc_work\server: alive.json heartbeat     tests\test_svc_voice.py (12)
+                         every 2 s, queue\*.json tickets -> same job.json/result.json CLAUDE.md
+                         contract), `--stop`. Client job.run_worker(server=auto|
+                         start|off): auto = use a live server, start = launch one
+                         detached (CREATE_NO_WINDOW + new group + breakaway; NOT
+                         DETACHED_PROCESS: the venv launcher child died at once),
+                         server gone/timeout = error -> WORLD vocal (fallback kept).
+                       - NEW flag --svc-server auto|start|off (default auto).
+                       - joins: line_chunks no longer merges close lines (gap=None);
+                         worker assemble(): overlapping line chunks get an equal-
+                         power (sin/cos) crossfade over exactly the overlap, 10 ms
+                         edges elsewhere. svc.pause_gate(): where the WORLD vocal is
+                         < -45 dB for >= 150 ms the SVC vocal is silenced (30 ms ramp).
+                       - full songs out\full\ (TEST ONLY, voice test2 licence
+                         unknown): ta = songs\ta_amma.txt (Pallavi, oct 0), en =
+                         mine.txt (Guy, oct -1), seed 1, 4 lines each. Server load
+                         78 s once; ta 4 lines 183.7 s (41-59 s/line, RTF 13-16),
+                         en 4 lines 179.3 s (41-47 s/line, RTF 10-12); peak VRAM
+                         2353 MB alloc / 2560 MB reserved. Melody world->svc median
+                         0.00 st (91 % / 95 % frames within 0.5 st); silent frames
+                         agree 99 % (en) / 97 % (ta).
+2026-12-08  (this)      SVC METRICS (SVC quality, step 0): tools\eval_svc.py, runs in  NEW tools\eval_svc.py
+                       .venv_svs. Per job.json: world row (in_wav = dry WORLD) +      NEW tests\test_eval_svc.py (9,
+                       svc row (out_wav = Seed-VC before gate/chain); --extra WAV =       pure helpers, all venvs)
+                       speaker only. spk_sim = CAMPPlus cosine ref vs file (loud
+                       frames >= -45 dB; fbank recipe of Seed-VC inference.py:318;
+                       biased toward SVC: same encoder conditions Seed-VC).
+                       WER (en) / CER (ta, NFC, no spaces) = whisper-small per line
+                       chunk vs score text with markup stripped; own Levenshtein
+                       (no jiwer). pitch = RMVPE svc vs world: median st + % within
+                       0.5 st. -> out\eval\eval_<tag>.json. Models from external\
+                       seed-vc\checkpoints; whisper tokenizer files (4.4 MB) were
+                       downloaded once into the same hf_cache. No renderer change,
+                       golden SAME. Numbers: section 10 "SVC METRICS".
+2026-12-09  (this)      SVC SETTINGS SWEEP (clarity vs speaker, step 1):              NEW tools\sweep_svc.py
+                       worker job keys cfg_rate (default 0.7) + length_adjust        NEW tests\test_sweep_svc.py (5)
+                       (default 1.0) -> Seed-VC --inference-cfg-rate/--length-adjust;  workers\svc_worker.py
+                       defaults = old values, renders unchanged; result.json echoes   tools\eval_svc.py
+                       them. tools\sweep_svc.py run (.venv_svs, models once, resume)  tests\test_svc_voice.py (+2)
+                       steps 15/25/30 x cfg 0.3/0.5/0.7/0.9 x 1|2 lines per chunk      tests\test_eval_svc.py (+1)
+                       -> out\sweep\<song>\<setting>\; gate (.venv311, pause_gate ->
+                       svc_gated.wav); report (rank gated WER/CER -> speaker -> time,
+                       close match WER<=0.18 & spk>=0.65 -> out\eval\sweep_<song>.md).
+                       eval_svc: svc_gated row when job has gated_wav; --sweep DIR;
+                       transcribes per LINE (job score_chunks) even for 2-line chunks;
+                       per-file memo (dry WORLD scored once). length-adjust kept 1.0
+                       (other values move our timing). Golden SAME.
+                       Numbers: section 10 "SVC SWEEP".
 
 
 ======================================================================
@@ -360,6 +436,11 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   requirements-template.txt  analyze-only extras for .venv311 (torch CPU, demucs, librosa, torchcrepe)
   tools\check_golden.py      golden check: SAME / DIFFERENT (--make rewrites golden\); runs --onset-fix off
   tools\debug_onsets.py      onset diagnosis: per-syllable table + out\debug_onsets\WORD.png (matplotlib, .venv311)
+  tools\eval_svc.py          SVC metrics (.venv_svs): CAMPPlus speaker sim, whisper WER/CER, RMVPE pitch kept
+                             -> out\eval\eval_<tag>.json; pure helpers tested in tests\test_eval_svc.py
+                             (+ svc_gated row if job has gated_wav; --sweep DIR = all */job.json)
+  tools\sweep_svc.py         Seed-VC settings sweep: run (.venv_svs) / gate (.venv311) / report;
+                             out\sweep\<song>\s{steps}_c{cfg}_k{lines}\; tests\test_sweep_svc.py
   golden\                    score.json + hashes.json + README.md (reference run, TRK; no audio)
   expression.py       13713  303 lines  phase A expression rules (pitch parts, timing, gain, breaths)
   expression.json      1195             expression settings (CONFIG, TRK; clamped to expression.LIMITS)
@@ -1257,6 +1338,16 @@ eval_voice.py (sing.txt, bpm 80, seed 1, en-US-GuyNeural, BS.1770 meter, 99 note
  Pitch error = median |sung - target| in the middle 30-85 % of each note.
  Held-note steadiness (scratch, FIX_REPORT): envelope change base 4.56 -> fix 3.68 dB/20 ms.
 
+SVC METRICS (2026-12-08, tools\eval_svc.py --tag full, out\full renders, ref voices\test2_ref.wav
+ = test2_candidates\3.wav, Seed-VC 15 steps, line chunks; TEST ONLY)
+ file                     kind   spk_sim  WER/CER   pitch med  in 0.5 st
+ ta_svc/dry_world.wav     world  0.356    CER 0.63  base       base
+ ta_svc/svc_out.wav       svc    0.557    CER 0.86  0.00 st    98.4 %
+ en_svc/dry_world.wav     world  0.402    WER 0.13  base       base
+ en_svc/svc_out.wav       svc    0.733    WER 0.30  0.00 st    94.2 %
+ ceiling (same singer, other piece): candidates\1.wav 0.845, candidates\2.wav 0.939
+ Read: SVC moves the voice toward the ref (+0.20 ta, +0.33 en) but words get less clear
+ (CER +0.23, WER +0.17). whisper-small is weak on Tamil: compare rows only. 143 s, 976 MB VRAM.
 TESTS (2026-12-07, after expression phase A)
  .venv311 : test_basic 30/30, test_tamil 16/16, test_expression 18/18
 EXPRESSION A/B (2026-12-07, out\ab_expr, tamil_listen5, PallaviNeural, --octave -1, bpm 80, seed 1)

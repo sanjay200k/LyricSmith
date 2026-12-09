@@ -85,13 +85,104 @@ def fit_length(y, n):
     return y[:n] if len(y) >= n else np.concatenate([y, np.zeros(n - len(y))])
 
 
+# ---------- persistent worker (svc_worker.py --serve) ----------
+SERVER_DIR = os.path.join(ROOT, "out", "svc_work", "server")
+STALE_S = 15.0                    # same as svc_worker.STALE_S
+
+
+def server_state(server_dir=SERVER_DIR):
+    """alive.json of a running svc server (fresh heartbeat), else None."""
+    try:
+        with open(os.path.join(server_dir, "alive.json"), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return st if time.time() - float(st.get("beat", 0)) < STALE_S else None
+
+
+def start_server(py, worker="svc_worker.py", server_dir=SERVER_DIR, wait_s=900, idle_min=30):
+    """start `worker --serve` detached (keeps running after this render) and wait until its
+    models are loaded. -> alive.json dict or None."""
+    st = server_state(server_dir)
+    if st:
+        return st
+    os.makedirs(server_dir, exist_ok=True)
+    log = open(os.path.join(server_dir, "server.log"), "a", encoding="utf-8")
+    cmd = [py, "-u", os.path.join(WORKERS, worker), "--serve", "--idle-min", str(idle_min)]
+    kw = dict(stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    if os.name == "nt":
+        # hidden console (NOT DETACHED_PROCESS: the venv launcher's child dies without a console);
+        # break away from the caller's job object so the server outlives this render if allowed
+        base = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        try:
+            subprocess.Popen(cmd, creationflags=base | 0x01000000, **kw)     # CREATE_BREAKAWAY_FROM_JOB
+        except OSError:
+            subprocess.Popen(cmd, creationflags=base, **kw)
+    else:
+        subprocess.Popen(cmd, start_new_session=True, **kw)
+    print(f"svc server starting (models load once, stays {idle_min} min after the last job)...")
+    t0 = time.time()
+    while time.time() - t0 < wait_s:
+        st = server_state(server_dir)
+        if st and st.get("ready"):
+            print(f"svc server ready after {time.time() - t0:.0f} s (pid {st.get('pid')})")
+            return st
+        time.sleep(1.0)
+    return None
+
+
+def run_on_server(job, workdir, timeout=1800, server_dir=SERVER_DIR):
+    """hand job.json to the running server; same result dict as run_worker. None = no server."""
+    if not server_state(server_dir):
+        return None
+    os.makedirs(workdir, exist_ok=True)
+    job = dict(job, result_json=os.path.join(workdir, "result.json"))
+    if os.path.exists(job["result_json"]):
+        os.remove(job["result_json"])
+    jp = os.path.join(workdir, "job.json")
+    with open(jp, "w", encoding="utf-8") as f:
+        json.dump(job, f, ensure_ascii=False, indent=2)
+    qdir = os.path.join(server_dir, "queue")
+    os.makedirs(qdir, exist_ok=True)
+    tp = os.path.join(qdir, f"{time.time():.6f}_{os.getpid()}.json")
+    with open(tp + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"job": os.path.abspath(jp)}, f)
+    os.replace(tp + ".tmp", tp)
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if os.path.exists(job["result_json"]):
+            try:
+                with open(job["result_json"], encoding="utf-8") as f:
+                    res = json.load(f)
+                res.setdefault("seconds", round(time.time() - t0, 1))
+                return res
+            except ValueError:
+                pass                                         # being written
+        if not server_state(server_dir):
+            if os.path.exists(tp):
+                os.remove(tp)
+            return {"ok": False, "error": "svc server stopped before the job finished"}
+        time.sleep(0.3)
+    if os.path.exists(tp):
+        os.remove(tp)
+    return {"ok": False, "error": f"svc server: no result after {timeout} s"}
+
+
 # ---------- running a worker ----------
-def run_worker(worker, job, workdir, timeout=1800):
+def run_worker(worker, job, workdir, timeout=1800, server="auto"):
     """Write job.json in workdir, run the worker with the heavy venv's python, return result dict.
+    server: "auto" = use a running svc server if there is one; "start" = start one if needed
+    (it stays alive between renders); "off" = always a one-shot process.
     Never raises for worker failures: returns {"ok": False, "error": ...} instead."""
     py = job.get("python") or svs_python()
     if not py:
         return {"ok": False, "error": "SVS_PYTHON not set and .venv_svs not found"}
+    if worker == "svc_worker.py" and server != "off":
+        if server == "start":
+            start_server(py, worker)
+        res = run_on_server(job, workdir, timeout)
+        if res is not None:
+            return res
     os.makedirs(workdir, exist_ok=True)
     job = dict(job, result_json=os.path.join(workdir, "result.json"))
     jp = os.path.join(workdir, "job.json")

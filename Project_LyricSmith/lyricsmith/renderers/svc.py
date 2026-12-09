@@ -24,13 +24,108 @@ from lyricsmith.renderers.world import WorldRenderer
 from lyricsmith.renderers import job as jb
 
 ENGINES = ("seed-vc", "soulx")
+VOICES_DIR = os.path.join(jb.ROOT, "voices")
+FAR_ST = 5.0                     # warn when reference and song pitch centres differ more than this
+
+
+def voice_paths(name, voices_dir=None):
+    """--voice-name NAME -> (voices/NAME_ref.wav, voices/NAME_info.json). Raises if the ref is missing."""
+    d = voices_dir or VOICES_DIR
+    ref, info = os.path.join(d, f"{name}_ref.wav"), os.path.join(d, f"{name}_info.json")
+    if not os.path.isfile(ref):
+        have = sorted(f[:-8] for f in os.listdir(d) if f.endswith("_ref.wav")) if os.path.isdir(d) else []
+        raise FileNotFoundError(f"--voice-name {name}: {ref} not found (make it with tools/prepare_voice.py)"
+                                f"; voices here: {', '.join(have) or 'none'}")
+    return ref, info
+
+
+def ref_median_midi(info_path):
+    """median MIDI of the reference segment from prepare_voice's NAME_info.json (None if unknown)."""
+    try:
+        import json
+        with open(info_path, encoding="utf-8") as f:
+            j = json.load(f)
+    except (OSError, ValueError):
+        return None
+    for k in ("pitch_range_ref", "pitch_range_all"):
+        m = (j.get(k) or {}).get("median_midi")
+        if m is not None:
+            return float(m)
+    return None
+
+
+def song_median_midi(score, octave=0):
+    """median sung MIDI note of the score after the --octave shift."""
+    notes = [s["note"] for ln in score for s in ln.get("syllables", []) if s.get("note") is not None]
+    return float(np.median(notes)) + 12 * octave if notes else None
+
+
+def pitch_advice(score, octave, ref_midi, semitone=0.0, far=FAR_ST):
+    """-> warning text or None. Seed-VC keeps the song's f0 (+ --svc-semitone), so a song far from
+    the reference voice's own range makes it sing outside its comfort zone."""
+    song = song_median_midi(score, octave)
+    if song is None or ref_midi is None:
+        return None
+    gap = ref_midi - (song + semitone)
+    if abs(gap) <= far:
+        return None
+    hint = f"--svc-semitone {int(round(gap + semitone)):+d}"
+    if abs(gap) >= 9:
+        hint += f" (or --octave {octave + int(round(gap / 12)):+d})"
+    return (f"reference voice centre MIDI {ref_midi:.1f} vs song centre {song + semitone:.1f} "
+            f"({gap:+.1f} st). Suggest {hint}")
+
+
+def line_chunks(score, total_s, pre=0.25, post=0.35, gap=None):
+    """one [start_s, end_s] per lyric line (padding for onsets/release). Overlapping chunks stay
+    separate: the worker crossfades them over the overlap. gap=N (old behaviour) merges chunks
+    that come closer than N seconds."""
+    out = []
+    for ln in score:
+        syl = [s for s in ln.get("syllables", []) if "start_s" in s]
+        if not syl:
+            continue
+        a = max(0.0, min(s["start_s"] for s in syl) - pre)
+        b = min(total_s, max(s["start_s"] + s.get("dur_s", 0) for s in syl) + post)
+        if out and gap is not None and a < out[-1][1] + gap:
+            out[-1][1] = max(out[-1][1], b)
+        elif b > a:
+            out.append([round(a, 3), round(b, 3)])
+    return out
+
+
+def pause_gate(y, dry, sr=SR, thr_db=-45.0, min_s=0.15, ramp_s=0.03, hop_s=0.01):
+    """keep the pauses of the plan: where the WORLD vocal is silent for >= min_s, the converted
+    vocal is silenced too (30 ms ramps), so SVC noise/breath artefacts do not fill the pauses."""
+    hop = int(hop_s * sr)
+    n = int(np.ceil(len(dry) / hop))
+    pad = np.concatenate([dry, np.zeros(n * hop - len(dry))])
+    rms = np.sqrt((pad.reshape(n, hop) ** 2).mean(axis=1))
+    ref = rms.max() + 1e-12
+    quiet = 20 * np.log10(rms / ref + 1e-12) < thr_db
+    keep = np.ones(n)
+    k = 0
+    while k < n:
+        if quiet[k]:
+            e = k
+            while e < n and quiet[e]:
+                e += 1
+            if (e - k) * hop_s >= min_s:
+                keep[k:e] = 0.0
+            k = e
+        else:
+            k += 1
+    r = max(1, int(ramp_s / hop_s))
+    keep = np.convolve(keep, np.ones(r) / r, mode="same")
+    g = np.repeat(keep, hop)[:len(y)]
+    return y[:len(g)] * g if len(g) >= len(y) else y * np.concatenate([g, np.ones(len(y) - len(g))])
 
 
 class SvcRenderer(Renderer):
     name = "svc"
 
     def __init__(self, ref_wav=None, engine="seed-vc", steps=30, semitone=0, workdir=None,
-                 world=None, runner=None, keep_dry=True):
+                 world=None, runner=None, keep_dry=True, server="auto", gate=True):
         if engine not in ENGINES:
             raise ValueError(f"unknown SVC engine {engine!r}; choose from {', '.join(ENGINES)}")
         jb.load_env()
@@ -38,12 +133,15 @@ class SvcRenderer(Renderer):
         self.engine, self.steps, self.semitone = engine, int(steps), float(semitone)
         self.workdir = workdir or os.path.join(jb.ROOT, "out", "svc_work")
         self.world = world or WorldRenderer()
-        self.runner = runner or jb.run_worker
+        self.real_runner = runner is None
+        self.server = server
+        self.runner = runner or (lambda w, j, d: jb.run_worker(w, j, d, server=self.server))
+        self.gate = gate
         self.keep_dry = keep_dry
         self.last = {}                    # last result (tests / reports)
 
     def available(self):
-        if self.runner is jb.run_worker and not jb.svs_python():
+        if self.real_runner and not jb.svs_python():
             return False, "no SVC venv: set SVS_PYTHON or create .venv_svs"
         if not self.ref_wav:
             return False, "no reference voice: pass --svc-ref or set SVC_REF_WAV"
@@ -51,12 +149,15 @@ class SvcRenderer(Renderer):
             return False, f"reference voice not found: {self.ref_wav}"
         return True, ""
 
-    def job(self, in_wav, out_wav):
+    def job(self, in_wav, out_wav, chunks=None):
         """The job.json contract read by workers/svc_worker.py."""
-        return {"task": "svc", "engine": self.engine, "in_wav": os.path.abspath(in_wav),
-                "out_wav": os.path.abspath(out_wav), "ref_wav": os.path.abspath(self.ref_wav),
-                "f0_condition": True, "auto_f0_adjust": False, "semitone": self.semitone,
-                "steps": self.steps, "sr_hint": SR}
+        j = {"task": "svc", "engine": self.engine, "in_wav": os.path.abspath(in_wav),
+             "out_wav": os.path.abspath(out_wav), "ref_wav": os.path.abspath(self.ref_wav),
+             "f0_condition": True, "auto_f0_adjust": False, "semitone": self.semitone,
+             "steps": self.steps, "sr_hint": SR}
+        if chunks:
+            j["chunks"] = chunks
+        return j
 
     def render_array(self, score, voice, tag="", **opts):
         dry = self.world.render_array(score, voice, **opts)
@@ -72,13 +173,28 @@ class SvcRenderer(Renderer):
             os.remove(out_wav)                                   # never reuse an old result
         jb.write_wav_mono(in_wav, dry, SR)
         print(f"SVC ({self.engine}, {self.steps} steps) on the WORLD vocal, wait...")
-        res = self.runner("svc_worker.py", self.job(in_wav, out_wav), wd)
+        chunks = line_chunks(score, len(dry) / SR)
+        res = self.runner("svc_worker.py", self.job(in_wav, out_wav, chunks), wd)
         self.last = res
         if not res.get("ok") or not os.path.isfile(out_wav):
             warn(f"--renderer svc failed ({res.get('error', 'no output')}); using the WORLD vocal")
             return dry
+        for c in res.get("chunks", []):
+            print(f"  SVC line {c['chunk'] + 1}: {c['start_s']}-{c['end_s']} s, {c['steps']} steps, "
+                  f"{c['seconds']} s{' (RTF ' + str(c['rtf']) + ')' if 'rtf' in c else ''}, {c['device']}, "
+                  f"peak VRAM {c['peak_vram_mb']} MB")
+        if "convert_s" in res:
+            print(f"  SVC total: model load {res.get('load_s')} s{' (server: already loaded)' if res.get('server') and not res.get('load_s') else ''}"
+                  f", {len(res.get('chunks', []))} lines converted in {res['convert_s']} s, job {res.get('seconds')} s")
+        if "peak_vram_mb" in res:
+            print(f"  SVC peak VRAM {res['peak_vram_mb']} MB allocated / {res.get('peak_vram_reserved_mb')} MB "
+                  f"reserved on {res.get('device')} (fp16 {res.get('fp16')})")
+        for w in res.get("warnings", []):
+            warn("svc: " + w)
         y, sr = jb.read_wav_mono(out_wav)
         y = jb.fit_length(jb.resample(y, sr, SR), len(dry))
+        if self.gate:
+            y = pause_gate(y, dry)
         peak = np.abs(y).max()
         if not np.isfinite(peak) or peak < 1e-6:
             warn("--renderer svc: converted vocal is silent/invalid; using the WORLD vocal")

@@ -1,6 +1,8 @@
 """SVC worker: runs inside the heavy venv (.venv_svs), NOT inside .venv311 / .venv.
 
-    <.venv_svs python> workers/svc_worker.py job.json
+    <.venv_svs python> workers/svc_worker.py job.json            one job, then exit
+    <.venv_svs python> workers/svc_worker.py --serve [--idle-min 30]   keep models loaded (queue)
+    <.venv_svs python> workers/svc_worker.py --stop                     ask the server to exit
 
 job.json (written by lyricsmith/renderers/svc.py):
   engine        "seed-vc" (wired) | "soulx" (not wired yet)
@@ -8,8 +10,12 @@ job.json (written by lyricsmith/renderers/svc.py):
   ref_wav       recording of the target voice (YOUR voice, 1-30 s)
   out_wav       where to write the converted vocal
   f0_condition  true (singing mode: keep the source melody)
-  auto_f0_adjust false, semitone 0, steps (diffusion steps, 30-50 for singing)
-  result_json   where to write {"ok", "error", "seconds", "model", "cmd"}
+  auto_f0_adjust false, semitone 0, steps (diffusion steps; 10-15 on a 4 GB GPU)
+  cfg_rate      optional, Seed-VC --inference-cfg-rate (default 0.7)
+  length_adjust optional, Seed-VC --length-adjust (default 1.0 = keep our timing; keep it 1.0)
+  chunks        optional [[start_s, end_s], ...] (one per lyric line); converted one by one
+  mode          "lib" (default: models loaded once, per-chunk, VRAM measured) | "cli" (inference.py)
+  result_json   where to write {"ok", "error", "seconds", "model", "chunks", "peak_vram_mb", ...}
 
 Seed-VC flags are copied from its README (github.com/Plachtaa/seed-vc, GPL-3.0). We call
 its inference.py as a separate process, so no Seed-VC code is copied into LyricSmith.
@@ -17,6 +23,9 @@ The Seed-VC checkout folder comes from job["engine_dir"] or env SEEDVC_DIR.
 This file uses only the standard library so tests can import it from any venv.
 """
 import glob, json, os, shutil, subprocess, sys, tempfile, time
+
+# default Seed-VC checkout (git-ignored): <project>/external/seed-vc
+DEFAULT_SEEDVC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "external", "seed-vc")
 
 
 def seedvc_cmd(job, python, out_dir):
@@ -26,8 +35,8 @@ def seedvc_cmd(job, python, out_dir):
             "--target", job["ref_wav"],
             "--output", out_dir,
             "--diffusion-steps", str(int(job.get("steps", 30))),
-            "--length-adjust", "1.0",                       # keep our timing exactly
-            "--inference-cfg-rate", "0.7",
+            "--length-adjust", str(float(job.get("length_adjust", 1.0))),   # 1.0 keeps our timing exactly
+            "--inference-cfg-rate", str(float(job.get("cfg_rate", 0.7))),
             "--f0-condition", "True" if job.get("f0_condition", True) else "False",
             "--auto-f0-adjust", "True" if job.get("auto_f0_adjust", False) else "False",
             "--semi-tone-shift", str(int(round(float(job.get("semitone", 0))))),
@@ -35,9 +44,11 @@ def seedvc_cmd(job, python, out_dir):
 
 
 def run_seedvc(job):
-    repo = job.get("engine_dir") or os.environ.get("SEEDVC_DIR")
+    repo = job.get("engine_dir") or os.environ.get("SEEDVC_DIR") or DEFAULT_SEEDVC
     if not repo or not os.path.isfile(os.path.join(repo, "inference.py")):
         return {"ok": False, "error": f"Seed-VC not found (engine_dir/SEEDVC_DIR = {repo!r})"}
+    if job.get("mode", "lib") == "lib":
+        return run_seedvc_lib(job, repo)
     out_dir = tempfile.mkdtemp(prefix="seedvc_")
     cmd = seedvc_cmd(job, sys.executable, out_dir)
     p = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -49,6 +60,222 @@ def run_seedvc(job):
     shutil.copyfile(wavs[-1], job["out_wav"])
     shutil.rmtree(out_dir, ignore_errors=True)
     return {"ok": True, "cmd": cmd, "model": "seed-vc seed-uvit-whisper-base (auto)"}
+
+
+# ---------- in-process Seed-VC (mode "lib", default) ----------
+# Imports Seed-VC's own inference.py (GPL-3.0; nothing copied), loads the models ONCE and calls
+# its main() per chunk (one chunk per lyric line). Out of memory: fewer steps -> shorter chunks
+# -> CPU (with a warning). Peak VRAM from torch.cuda.max_memory_allocated/reserved.
+MODEL_NAME = "seed-vc DiT_seed_v2_uvit_whisper_base_f0_44k (v1 SVC, 44.1 kHz, f0-conditioned)"
+
+
+def plan_chunks(chunks, n_samples, sr):
+    """[[start_s, end_s], ...] -> sample ranges inside the file; none = one chunk (whole file)."""
+    out = []
+    for a, b in (chunks or [[0, n_samples / sr]]):
+        i, j = max(0, int(a * sr)), min(n_samples, int(b * sr))
+        if j - i > int(0.2 * sr):
+            out.append((i, j))
+    return out or [(0, n_samples)]
+
+
+def halves(y, i, j, sr):
+    """split [i, j) at the quietest 20 ms frame in its middle third."""
+    h = int(0.02 * sr)
+    a, b = i + (j - i) // 3, i + 2 * (j - i) // 3
+    best, k = None, (i + j) // 2
+    for s in range(a, max(a + 1, b - h), h):
+        e = sum(float(v) * float(v) for v in y[s:s + h:4])
+        if best is None or e < best:
+            best, k = e, s + h // 2
+    return [(i, k), (k, j)]
+
+
+class SeedVC:
+    """Seed-VC models loaded once (per device). Works only inside .venv_svs."""
+
+    def __init__(self, repo):
+        import torch                                    # heavy imports only here
+        self.torch = torch
+        self.repo = os.path.abspath(repo)
+        os.chdir(self.repo)                             # Seed-VC uses ./checkpoints (HF cache)
+        if self.repo not in sys.path:
+            sys.path.insert(0, self.repo)
+        import inference as inf
+        self.inf = inf
+        self.real_load = inf.load_models
+        self.cache = {}
+        inf.load_models = self._load
+
+    def _load(self, args):
+        k = (str(self.inf.device), bool(args.f0_condition))
+        if k not in self.cache:
+            self.cache.clear()
+            if self.torch.cuda.is_available():
+                self.torch.cuda.empty_cache()
+            self.cache[k] = self.real_load(args)
+        self.inf.fp16 = args.fp16
+        return self.cache[k]
+
+    def preload(self):
+        """load the singing (f0) models now, so per-line times are conversion only."""
+        import argparse
+        self._load(argparse.Namespace(f0_condition=True, checkpoint=None, config=None, fp16=self.on_gpu))
+
+    def use_cpu(self):
+        self.cache.clear()
+        if self.torch.cuda.is_available():
+            self.torch.cuda.empty_cache()
+        self.inf.device = self.torch.device("cpu")
+
+    @property
+    def on_gpu(self):
+        return self.inf.device.type == "cuda"
+
+    def convert(self, src_wav, ref_wav, steps, semitone, auto_f0=False, cfg_rate=0.7, length_adjust=1.0):
+        """-> path of the converted wav (44.1 kHz)."""
+        import argparse
+        out_dir = tempfile.mkdtemp(prefix="seedvc_")
+        args = argparse.Namespace(source=src_wav, target=ref_wav, output=out_dir, diffusion_steps=int(steps),
+                                  length_adjust=float(length_adjust), inference_cfg_rate=float(cfg_rate),
+                                  f0_condition=True,
+                                  auto_f0_adjust=bool(auto_f0), semi_tone_shift=int(round(semitone)),
+                                  checkpoint=None, config=None, fp16=self.on_gpu)
+        self.inf.main(args)
+        wavs = glob.glob(os.path.join(out_dir, "*.wav"))
+        if not wavs:
+            raise RuntimeError("Seed-VC wrote no wav")
+        return wavs[0], out_dir
+
+
+ENGINE = {}                       # repo -> SeedVC, kept for the life of the process (serve mode)
+
+
+def get_engine(repo):
+    """-> (SeedVC with models loaded, load seconds; 0 when already loaded in this process)."""
+    key = os.path.abspath(repo)
+    if key in ENGINE:
+        return ENGINE[key], 0.0
+    t0 = time.time()
+    eng = SeedVC(repo)
+    eng.preload()
+    ENGINE[key] = eng
+    return eng, round(time.time() - t0, 1)
+
+
+def fade_curve(n, rising):
+    """equal-power fade (sin/cos): two different takes crossfaded keep the same loudness."""
+    import numpy as np
+    x = (np.arange(n, dtype=np.float64) + 0.5) / max(n, 1)
+    return np.sin(0.5 * np.pi * x) if rising else np.cos(0.5 * np.pi * x)
+
+
+def assemble(pieces, n_out, sr, edge_s=0.01):
+    """pieces [(i, j, wave)] -> one track. Where two line chunks overlap, the earlier one fades out
+    and the later one fades in over exactly the overlap (equal-power crossfade). Elsewhere 10 ms
+    edges; samples outside every chunk stay 0 (pauses from the plan are kept)."""
+    import numpy as np
+    out = np.zeros(n_out, dtype=np.float64)
+    pieces = sorted(pieces, key=lambda p: p[0])
+    edge = max(1, int(edge_s * sr))
+    for k, (i, j, c) in enumerate(pieces):
+        c = np.asarray(c, dtype=np.float64)[:j - i]
+        if len(c) < j - i:
+            c = np.concatenate([c, np.zeros(j - i - len(c))])
+        ov_in = max(0, pieces[k - 1][1] - i) if k else 0
+        ov_out = max(0, j - pieces[k + 1][0]) if k + 1 < len(pieces) else 0
+        fi = min(ov_in or edge, len(c) // 2)
+        fo = min(ov_out or edge, len(c) - fi)
+        if fi:
+            c[:fi] *= fade_curve(fi, True)
+        if fo:
+            c[len(c) - fo:] *= fade_curve(fo, False)
+        out[i:j] += c
+    return out
+
+
+def run_seedvc_lib(job, repo, engine=None):
+    import numpy as np
+    import soundfile as sf
+    t_all = time.time()
+    warns, per, pieces = [], [], []
+    if engine is not None:
+        eng, load_s = engine, 0.0
+    else:
+        eng, load_s = get_engine(repo)
+    torch = eng.torch
+    gpu = torch.cuda.is_available()
+    if gpu:
+        torch.cuda.reset_peak_memory_stats()
+    else:
+        warns.append("CUDA not available: Seed-VC runs on CPU (slow)")
+    y, sr = sf.read(job["in_wav"], dtype="float32", always_2d=True)
+    y = y.mean(axis=1)
+    steps0 = int(job.get("steps", 15))
+    semi = float(job.get("semitone", 0))
+    todo = list(plan_chunks(job.get("chunks"), len(y), sr))
+    tmp = tempfile.mkdtemp(prefix="svcchunks_")
+    peak_alloc = peak_res = 0.0
+    n = 0
+    while todo:
+        i, j = todo.pop(0)
+        steps, t0 = steps0, time.time()
+        while True:
+            src = os.path.join(tmp, f"c{n}.wav")
+            sf.write(src, y[i:j], sr, subtype="FLOAT")
+            try:
+                if gpu and eng.on_gpu:
+                    torch.cuda.reset_peak_memory_stats()
+                wav, od = eng.convert(src, job["ref_wav"], steps, semi, job.get("auto_f0_adjust", False),
+                                      float(job.get("cfg_rate", 0.7)), float(job.get("length_adjust", 1.0)))
+                break
+            except Exception as e:                      # noqa: BLE001
+                oom = "out of memory" in str(e).lower() or type(e).__name__ == "OutOfMemoryError"
+                if not oom:
+                    raise
+                if gpu:
+                    torch.cuda.empty_cache()
+                if steps > 5:
+                    steps = max(5, steps // 2)
+                    warns.append(f"chunk {n}: out of memory -> {steps} steps")
+                elif (j - i) > 4 * sr:
+                    a, b = halves(y, i, j, sr)
+                    todo[:0] = [b]
+                    i, j = a
+                    warns.append(f"chunk {n}: out of memory -> shorter chunks")
+                elif eng.on_gpu:
+                    eng.use_cpu()
+                    warns.append("out of memory on GPU -> CPU (slow)")
+                else:
+                    raise
+        c, csr = sf.read(wav, dtype="float32", always_2d=True)
+        c = c.mean(axis=1)
+        shutil.rmtree(od, ignore_errors=True)
+        if csr != sr:                                   # Seed-VC SVC writes 44.1 kHz
+            c = np.interp(np.arange(int(len(c) * sr / csr)) * csr / sr, np.arange(len(c)), c)
+        pieces.append((i, j, c))
+        pa = torch.cuda.max_memory_allocated() / 2 ** 20 if gpu and eng.on_gpu else 0.0
+        pr = torch.cuda.max_memory_reserved() / 2 ** 20 if gpu and eng.on_gpu else 0.0
+        peak_alloc, peak_res = max(peak_alloc, pa), max(peak_res, pr)
+        dur = (j - i) / sr
+        sec = time.time() - t0
+        per.append({"chunk": n, "start_s": round(i / sr, 2), "end_s": round(j / sr, 2), "steps": steps,
+                    "seconds": round(sec, 1), "rtf": round(sec / max(dur, 1e-3), 2),
+                    "device": "cuda" if eng.on_gpu else "cpu", "peak_vram_mb": round(pa)})
+        print(f"chunk {n}: {i / sr:.2f}-{j / sr:.2f} s, {steps} steps, {sec:.1f} s (RTF {sec / max(dur, 1e-3):.1f}), "
+              f"{per[-1]['device']}, peak VRAM {pa:.0f} MB", flush=True)
+        n += 1
+    shutil.rmtree(tmp, ignore_errors=True)
+    sf.write(job["out_wav"], assemble(pieces, len(y), sr).astype(np.float32), sr, subtype="FLOAT")
+    gname = torch.cuda.get_device_name(0) if gpu else "cpu"
+    conv_s = sum(c["seconds"] for c in per)
+    print(f"Seed-VC: load {load_s} s, {len(per)} line chunks in {conv_s:.1f} s, total {time.time() - t_all:.1f} s",
+          flush=True)
+    return {"ok": True, "model": MODEL_NAME, "device": gname, "chunks": per, "warnings": warns,
+            "cfg_rate": float(job.get("cfg_rate", 0.7)), "length_adjust": float(job.get("length_adjust", 1.0)),
+            "peak_vram_mb": round(peak_alloc), "peak_vram_reserved_mb": round(peak_res),
+            "fp16": bool(gpu and eng.on_gpu), "load_s": load_s, "convert_s": round(conv_s, 1),
+            "audio_s": round(len(y) / sr, 2)}
 
 
 def run_soulx(job):
@@ -79,7 +306,98 @@ def run_job(job):
     return res
 
 
+# ---------- persistent worker (serve mode) ----------
+# One process keeps the models in memory between renders. Same file contract: LyricSmith writes
+# job.json as always, then drops a ticket {"job": <path>} in SERVER_DIR/queue/. The server runs the
+# job and writes job["result_json"]. alive.json is refreshed every 2 s (heartbeat thread), so a
+# client sees at once when the server is gone and falls back to a one-shot worker.
+SERVER_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out", "svc_work", "server")
+BEAT_S = 2.0
+STALE_S = 15.0
+
+
+def server_state(server_dir=SERVER_DIR):
+    """-> alive.json dict if the server's heartbeat is fresh, else None."""
+    try:
+        with open(os.path.join(server_dir, "alive.json"), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return st if time.time() - float(st.get("beat", 0)) < STALE_S else None
+
+
+def write_json_atomic(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def serve(server_dir=SERVER_DIR, idle_min=30.0, preload=True, run=None, poll_s=0.3):
+    """run jobs from server_dir/queue until idle for idle_min minutes or a 'stop' file appears."""
+    import threading
+    qdir = os.path.join(server_dir, "queue")
+    os.makedirs(qdir, exist_ok=True)
+    state = {"pid": os.getpid(), "started": time.time(), "ready": False, "jobs": 0, "busy": False}
+    stop_ev = threading.Event()
+
+    def beat():
+        while not stop_ev.is_set():
+            write_json_atomic(os.path.join(server_dir, "alive.json"), dict(state, beat=time.time()))
+            stop_ev.wait(BEAT_S)
+    th = threading.Thread(target=beat, daemon=True)
+    th.start()
+    try:
+        if preload:
+            repo = os.environ.get("SEEDVC_DIR") or DEFAULT_SEEDVC
+            _, ls = get_engine(repo)
+            print(f"server: models loaded in {ls} s", flush=True)
+        state["ready"] = True
+        last = time.time()
+        stop_p = os.path.join(server_dir, "stop")
+        while True:
+            if os.path.exists(stop_p):
+                os.remove(stop_p); print("server: stop file", flush=True); break
+            tickets = sorted(glob.glob(os.path.join(qdir, "*.json")))
+            if not tickets:
+                if time.time() - last > idle_min * 60:
+                    print("server: idle, exit", flush=True); break
+                time.sleep(poll_s); continue
+            tp = tickets[0]
+            try:
+                with open(tp, encoding="utf-8") as f:
+                    jp = json.load(f)["job"]
+                with open(jp, encoding="utf-8") as f:
+                    job = json.load(f)
+            except (OSError, ValueError, KeyError) as e:
+                print(f"server: bad ticket {tp}: {e}", flush=True); os.remove(tp); continue
+            state["busy"] = True
+            res = (run or run_job)(job)
+            res["server"] = True
+            if job.get("result_json"):
+                write_json_atomic(job["result_json"], res)
+            os.remove(tp)
+            state["busy"], state["jobs"] = False, state["jobs"] + 1
+            last = time.time()
+    finally:
+        stop_ev.set()
+        th.join(timeout=5)
+        try:
+            os.remove(os.path.join(server_dir, "alive.json"))
+        except OSError:
+            pass
+    return 0
+
+
 def main(argv):
+    if len(argv) >= 2 and argv[1] == "--serve":
+        idle = float(argv[argv.index("--idle-min") + 1]) if "--idle-min" in argv else 30.0
+        return serve(idle_min=idle)
+    if len(argv) >= 2 and argv[1] == "--stop":
+        os.makedirs(SERVER_DIR, exist_ok=True)
+        open(os.path.join(SERVER_DIR, "stop"), "w").close()
+        print("stop requested" if server_state() else "no server running")
+        return 0
     if len(argv) != 2:
         print(__doc__); return 2
     with open(argv[1], encoding="utf-8") as f:

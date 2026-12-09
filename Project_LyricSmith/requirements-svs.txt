@@ -1,14 +1,109 @@
-# .venv_svs: heavy venv for --renderer svc (separate from .venv311 / .venv). NOT installed yet.
-# Pins are written here AFTER the POC install works (pip freeze), like requirements.txt.
+# .venv_svs: heavy venv for --renderer svc (separate from .venv311 / .venv). Installed 2026-12-08.
+# Python 3.11.9 Windows, GTX 1650 4 GB. torch 2.4.1+cu121 (2.4.0 fails: fbgemm.dll needs
+# libomp140.x86_64.dll, not on Windows without the VS OpenMP runtime; 2.4.1 drops that need).
+# Only what Seed-VC v1 inference.py needs (no gradio/GUI/eval packages from its requirements.txt).
 #
-# Planned install (needs the user's OK: torch CUDA is ~2.5-3 GB):
-#   py -3.11 -m venv .venv_svs          (Seed-VC suggests Python 3.10; 3.10 is not installed here,
-#                                         3.11 is tried first and checked against its requirements.txt)
-#   $env:PIP_CACHE_DIR="F:\pipcache"; $env:HF_HOME="F:\hf"      (C: has only ~20 GB free)
-#   .venv_svs\Scripts\python.exe -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
-#   git clone https://github.com/Plachtaa/seed-vc external\seed-vc
-#   .venv_svs\Scripts\python.exe -m pip install -r external\seed-vc\requirements.txt
-#   .env:  SVS_PYTHON=...\.venv_svs\Scripts\python.exe   SEEDVC_DIR=...\external\seed-vc
-#          SVC_REF_WAV=...\voices\me_ref.wav             (your own voice, 10-30 s)
-#
-# Licences: see LICENSES_MODELS.md
+#   py -3.11 -m venv .venv_svs
+#   $env:PIP_CACHE_DIR="F:\pipcache"
+#   .venv_svs\Scripts\python.exe -m pip install -r requirements-svs.txt
+#   git clone --depth 1 https://github.com/Plachtaa/seed-vc external\seed-vc
+#   (models, ~2.4 GB, download on the first svc run into external\seed-vc\checkpoints)
+# The worker finds external\seed-vc by default (SEEDVC_DIR in .env overrides).
+# Licences: see LICENSES_MODELS.md (Seed-VC weights: test only until checked).
+--extra-index-url https://download.pytorch.org/whl/cu121
+
+absl-py==2.5.1
+argbind==0.3.9
+asttokens==3.0.2
+audioread==3.1.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+cloudpickle==3.1.3
+colorama==0.4.6
+contourpy==1.3.3
+cycler==0.12.1
+decorator==5.3.2
+descript-audio-codec==1.0.0
+descript-audiotools==0.7.2
+docstring_parser==0.18.0
+einops==0.8.0
+executing==2.3.0
+ffmpy==1.0.0
+filelock==4.2.4
+fire==0.7.1
+flatten-dict==0.6.0
+fonttools==4.69.1
+fsspec==2026.9.0
+grpcio==1.86.0
+huggingface_hub==0.36.2
+idna==3.21
+importlib_resources==7.1.0
+ipython==9.19.1
+ipython_pygments_lexers==1.2.0
+jedi==0.20.1
+Jinja2==3.1.6
+joblib==1.6.0
+julius==0.2.8
+kiwisolver==1.5.1
+lazy-loader==0.6
+librosa==0.10.2
+llvmlite==0.50.0
+Markdown==3.11.4
+markdown-it-py==4.3.0
+markdown2==2.5.6
+MarkupSafe==3.0.3
+matplotlib==3.11.2
+matplotlib-inline==0.2.2
+mdurl==0.1.2
+mpmath==1.3.0
+msgpack==1.2.4
+munch==4.0.0
+narwhals==2.30.0
+networkx==3.6.1
+numba==0.68.1
+numpy==1.26.4
+packaging==26.4
+parso==0.8.7
+pillow==13.0.0
+platformdirs==4.14.9
+pooch==1.9.0
+prompt_toolkit==3.0.53
+protobuf==3.19.6
+psutil==7.2.2
+pure_eval==0.2.4
+pycparser==3.12
+Pygments==2.21.0
+pyloudnorm==0.2.0
+pyparsing==3.3.3
+pystoi==0.4.1
+python-dateutil==4.0.0
+python-dotenv==1.2.4
+PyYAML==6.0.4
+randomname==0.2.1
+regex==2026.12.6
+requests==2.34.2
+rich==15.0.0
+safetensors==0.8.0
+scikit-learn==1.9.1
+scipy==1.13.1
+soundfile==0.12.1
+soxr==1.2.0
+stack-data==0.6.3
+sympy==1.14.0
+tensorboard==2.20.0
+tensorboard-data-server==0.7.2
+termcolor==3.4.0
+threadpoolctl==3.8.0
+tokenizers==0.20.3
+torch==2.4.1+cu121
+torch-stoi==0.2.3
+torchaudio==2.4.1+cu121
+tqdm==4.70.1
+traitlets==5.16.1
+transformers==4.46.3
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.0
+wcwidth==0.9.6
+Werkzeug==3.1.9

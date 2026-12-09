@@ -31,7 +31,9 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   + `tests\test_template.py` (21, synthetic template only) + `tests\test_onset.py` (11)
   + `tests\test_renderers.py` (13, fakes only, both venvs).
 - `--renderer world|svc|svs` (default world = old call, golden SAME). Heavy models live in a separate
-  `.venv_svs` (not created yet; torch never goes into .venv311/.venv). Root cause of the robotic voice =
+  `.venv_svs` (created 2026-12-08: Python 3.11, torch 2.4.1+cu121 - 2.4.0 needs libomp140 DLL that
+  Windows lacks; Seed-VC clone in external\seed-vc, weights in external\seed-vc\checkpoints;
+  torch never goes into .venv311/.venv). + `tests\test_svc_voice.py` (14, mocked Seed-VC, both venvs) + `tests\test_eval_svc.py` (10, both venvs) + `tests\test_sweep_svc.py` (5, all venvs). Root cause of the robotic voice =
   TTS spectral envelope kept by WORLD (PROJECT_SCAN O1).
 - `--onset-fix on|off` (sing_world, default on): consonant copied 1:1 before the beat, vowel on
   the beat. render_world(onset_fix=False) = old path; check_golden runs with it off.
@@ -56,13 +58,14 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 | lyricsmith/audio_mixer.py | backing, vocal chain, LUFS/true peak/limiter, master, wav/mp3 writers; SR 44100 + PREVIEW_SR 22050 (= make_song.SR); warn/WARN | backing_audio, vocal_chain, lufs, limit, master, write_wav24, write_wav |
 | lyricsmith/main.py | sing_world CLI (main()); sing_world.py is now a thin wrapper | main |
 | lyricsmith/renderers/ | one interface for singing renderers (2026-12-08): world (render_world, unchanged), svc (WORLD vocal -> workers/svc_worker.py in .venv_svs via job.json; failure = WORLD), svs (placeholder). Licences: LICENSES_MODELS.md | get_renderer, Renderer.render_array/render, SvcRenderer, run_worker |
-| workers/svc_worker.py | runs ONLY in .venv_svs (stdlib at top); calls Seed-VC inference.py (f0-conditioned) | run_job, seedvc_cmd |
+| workers/svc_worker.py | runs ONLY in .venv_svs (stdlib at top); imports Seed-VC inference.py (f0-conditioned), models cached per process, one chunk per line, crossfade join; `--serve` = persistent queue worker (out\svc_work\server\queue), `--stop` | run_job, run_seedvc_lib, assemble, get_engine, serve, seedvc_cmd |
 | make_song.py | annotate (15 singer tricks) + sine voice + CLI; re-exports moved names | annotate, voice_audio, utf8_console |
 | delivery.py | auto rules + build_score (main score builder, NOT split yet) + CLI; re-exports moved names | auto_decide, build_score, dump_syllables, add_tamil_flags |
 | sing_voice.py | ONE voice per song: edge says each line once, cut by WordBoundary times (sapi/espeak per word); equal word RMS, 15 ms crossfades, one pitch centre; pitch-shift + time-stretch to score; caps: stretch 3x (then vowel loop), shift +-4 st; WORLD shifter if pyworld | pick_voice, edge_line, word_spans, split_by_silence, rms_norm, synth_all, est_f0, hold_vowel, shift_stretch, world_shift_stretch, render_sung |
 | fit_template.py | templates (from templates.json, built-in fallback); feature-based auto pick with reason; fit lyrics; markup -> plan | WEIGHTS, load_templates, song_features, score_template, reason, choose, fit_line, fit_song, markup_to_plan |
 | text_frontend/tamil.py | shim -> lyricsmith/tamil_prosody.py | |
 | tools/prepare_voice.py | singer file (input_voice_data/) -> voices/NAME_ref.wav (best 10-30 s, mono 44.1k, -20 LUFS) + NAME_candidates/1..3.wav + NAME_full.wav + NAME_info.json (licence "unknown - test only"); music check (score >= 0.45 = music; --demucs uses the Demucs already in .venv311). Tests: tests\test_prepare_voice.py (9, synthetic, both venvs) | load_audio, music_check, pick_segments, prepare |
+| tools/eval_svc.py | SVC metrics, runs in .venv_svs: per job.json a world row (dry WORLD) + svc row (Seed-VC out); CAMPPlus speaker cosine vs ref (biased toward SVC), whisper-small WER (en) / CER (ta) vs score text, RMVPE pitch kept (median st, % within 0.5 st) -> out\eval\eval_TAG.json. Tests: tests\test_eval_svc.py (9, pure helpers, all venvs) | strip_markup, wer, cer, pitch_stats, Models, eval_job |
 | tools/check_golden.py + golden/ | refactor guard: renders tests/data/tamil_one.txt, compares score.json + sha256 of wav/mid/lrc/delivery -> SAME/DIFFERENT (`--make` rewrites golden) | |
 | expression.py + expression.json | phase A expression for sing_world (--expression on): scoop, drift, jitter, late vibrato, glide inside a word, release, phrase breaths, dynamics, humanize, gamaka v0; numbers in the json, clamped to LIMITS; own rng [seed, 0xE5] | load_config, Expr, phrases, humanize, pitch_parts, glide_span, gain_db_parts, breath_marks, breath_clip |
 | templates.json | editable templates + profiles + 8 mood word lists | |
@@ -107,10 +110,27 @@ py fit_template.py --list
 py fit_template.py --lyrics sing.txt [--template auto|ballad|...] [--sing] --tag _f1
 py fit_template.py --markup-to-plan marked_f1.txt      (writes plan_from_markup.json)
 .venv311\Scripts\python.exe -m lyricsmith.main ...      (same flags as sing_world.py)
-py sing_world.py ... --renderer svc [--svc-ref voices\me_ref.wav] [--svc-engine seed-vc|soulx] [--svc-steps 30]
+py sing_world.py ... --renderer svc [--svc-ref voices\me_ref.wav | --voice-name NAME] [--svc-semitone N]
+                 [--svc-engine seed-vc|soulx] [--svc-steps 15]
+                 [--svc-server auto|start|off]
+                 (--voice-name = voices\NAME_ref.wav; warns + suggests a shift if the ref's pitch centre
+                  is > 5 st from the song's. Worker converts ONE CHUNK PER LINE, models loaded once,
+                  prints time per line + total + peak VRAM; OOM -> fewer steps -> shorter chunks -> CPU.
+                  Line chunks overlap and are joined with an equal-power crossfade; pauses where the
+                  WORLD vocal is silent >= 150 ms are silenced in the SVC vocal (pause_gate).
+                  --svc-server start = keep a worker alive (models stay loaded ~80-120 s saved per
+                  render, exits 30 min after the last job; state out\svc_work\server\alive.json;
+                  stop: .venv_svs\Scripts\python.exe workers\svc_worker.py --stop). auto = use it if running)
                  (.env: SVS_PYTHON, SEEDVC_DIR, SVC_REF_WAV; missing setup = warning + WORLD vocal)
 .venv311\Scripts\python.exe tools\check_golden.py      (SAME / DIFFERENT; run after every refactor step)
 .venv311\Scripts\python.exe tools\prepare_voice.py --in input_voice_data\FILE --name NAME [--demucs]
+.venv_svs\Scripts\python.exe tools\eval_svc.py --tag T --job out\svc_work\X\job.json --score out\full\score_X.json
+                 [--job .. --score ..] [--extra voices\NAME_candidates\2.wav] [--ref WAV] [--lang auto|en|ta]
+                 (stop the SVC server first to free VRAM) [--sweep out\sweep\SONG = every setting's job.json]
+.venv_svs\Scripts\python.exe tools\sweep_svc.py run --song en_svc [--only s15_c0.5_k1,...]   (steps x cfg x lines/chunk)
+.venv311\Scripts\python.exe tools\sweep_svc.py gate --song en_svc     (pause gate -> svc_gated.wav)
+.venv311\Scripts\python.exe tools\sweep_svc.py report --song en_svc   (rank -> out\eval\sweep_en_svc.md)
+                 (worker job keys cfg_rate / length_adjust; defaults 0.7 / 1.0 = old behaviour)
 .venv311\Scripts\python.exe -m lyricsmith.template_engine.analyze refs\X.wav -o templates\X.template.json
 .venv311\Scripts\python.exe -m lyricsmith.template_engine.fit --template templates\X.template.json --lyrics songs\my.txt -o score.json
 .venv311\Scripts\python.exe sing_world.py --lyrics my.txt --template templates\X.template.json [--layout compact|full]

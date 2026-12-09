@@ -62,7 +62,17 @@ def main():
     ap_.add_argument("--svc-ref", help="with --renderer svc: 10-30 s WAV of the target voice (your own); "
                                        "default SVC_REF_WAV from .env")
     ap_.add_argument("--svc-engine", default="seed-vc", choices=["seed-vc", "soulx"])
-    ap_.add_argument("--svc-steps", type=int, default=30, help="SVC diffusion steps (30-50 for singing)")
+    ap_.add_argument("--svc-steps", type=int, default=15,
+                     help="SVC diffusion steps (default 15 for a 4 GB GPU; 30-50 = slower, maybe cleaner)")
+    ap_.add_argument("--voice-name", help="with --renderer svc: shortcut for --svc-ref voices/NAME_ref.wav "
+                                          "(made by tools/prepare_voice.py); --svc-ref wins if both")
+    ap_.add_argument("--svc-semitone", type=float, default=0.0,
+                     help="with --renderer svc: shift the converted melody by N semitones "
+                          "(Seed-VC --semi-tone-shift; rounded to whole semitones)")
+    ap_.add_argument("--svc-server", default="auto", choices=["auto", "start", "off"],
+                     help="with --renderer svc: auto = use a running SVC server (models already loaded) "
+                          "if there is one; start = start one if needed, it stays loaded 30 min after "
+                          "the last job (stop: workers/svc_worker.py --stop); off = one-shot process")
     dv.add_tamil_flags(ap_)
     a = ap_.parse_args()
     ms.utf8_console()
@@ -117,7 +127,32 @@ def main():
         dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr, onset_fix=a.onset_fix == "on")
     else:
         from lyricsmith.renderers import get_renderer
-        kw = dict(ref_wav=a.svc_ref, engine=a.svc_engine, steps=a.svc_steps) if a.renderer == "svc" else {}
+        kw = {}
+        if a.renderer == "svc":
+            from lyricsmith.renderers import svc as svc_mod
+            ref, info = a.svc_ref, None
+            if a.voice_name:
+                try:
+                    vref, info = svc_mod.voice_paths(a.voice_name)
+                except FileNotFoundError as e:
+                    sys.exit(str(e))
+                if a.svc_ref:
+                    warn(f"--svc-ref and --voice-name both given; using --svc-ref {a.svc_ref}")
+                    info = None
+                else:
+                    ref = vref
+                    print(f"voice {a.voice_name}: {ref} (test only unless its licence is known)")
+            if info is None and ref:
+                guess = os.path.splitext(ref)[0].removesuffix("_ref") + "_info.json"
+                info = guess if os.path.isfile(guess) else None
+            adv = svc_mod.pitch_advice(score, a.octave, svc_mod.ref_median_midi(info) if info else None,
+                                       a.svc_semitone)
+            if adv:
+                warn("svc pitch: " + adv)
+            kw = dict(ref_wav=ref, engine=a.svc_engine, steps=a.svc_steps, semitone=a.svc_semitone,
+                      server=a.svc_server)
+        elif a.voice_name or a.svc_semitone:
+            warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(
             score, a.voice, octave=a.octave, formant=a.formant, seed=a.seed, expr=expr,
             onset_fix=a.onset_fix == "on", tag=a.tag)

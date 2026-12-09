@@ -5,21 +5,28 @@ Run from anywhere:
 
 Needs (docs only, see docs/requirements-docs.txt): reportlab, uharfbuzz (Tamil shaping),
 matplotlib (flowcharts). pymupdf is optional (prints the page count).
-Steps: 1) draw 6 flowcharts with matplotlib -> docs/img/*.png
-          (pipeline, template, onset, tamil, audio, delivery)
+Steps: 1) draw 7 flowcharts with matplotlib -> docs/img/*.png
+          (pipeline, template, onset, tamil, audio, delivery, svc)
+          + 5 plain-word pictures for Part A / the SVC results (v3.0):
+          story, before_after, roadmap (fixed text) and scores, sweep (numbers read from
+          out/eval/eval_full.json, eval_ceiling.json, eval_sweep_en_svc.json, eval_sweep_ta_svc.json
+          when they exist; otherwise the chart says "no data")
        2) read the Markdown subset used by the guide (headings, paragraphs, - and 1. lists,
-          pipe tables, ``` code, `code`, **bold**, images)
+          pipe tables, ``` code, `code`, **bold**, images). Extra in v3.0:
+          "# PART ..." = part title page (the first "# " line is the cover title),
+          "> In short: ..." = light-blue box
        3) ReportLab: cover (title, date, git short hash), table of contents with page
-          numbers, page numbers in the footer. Blue / white / black only.
+          numbers (part / chapter / section), page numbers in the footer. Blue / white / black only.
 """
-import datetime, os, re, subprocess, sys
+import datetime, json, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MD = os.path.join(HERE, "LyricSmith_Guide.md")
 PDF = os.path.join(HERE, "LyricSmith_Guide.pdf")
 IMG = os.path.join(HERE, "img")
-GUIDE_VERSION = "2.0"   # raise when the guide changes (cover + footer)
+EVAL = os.path.join(ROOT, "out", "eval")
+GUIDE_VERSION = "3.0"   # raise when the guide changes (cover + footer)
 
 BLUE = "#1F4E9A"        # headings, boxes, table headers
 LIGHT = "#E9EFF9"       # light blue fill (code blocks, table stripes)
@@ -29,7 +36,7 @@ TAMIL = re.compile(r"[\u0B80-\u0BFF]+(?:[\s\u0B80-\u0BFF]*[\u0B80-\u0BFF])?")
 
 
 # ---------------------------------------------------------------- 1. flowcharts
-def draw_flow(boxes, path, cols, title):
+def draw_flow(boxes, path, cols, title, mono=True):
     """boxes = [(main text, small text)]; snake-free grid, row by row, arrows between."""
     import matplotlib
     matplotlib.use("Agg")
@@ -53,8 +60,8 @@ def draw_flow(boxes, path, cols, title):
         ax.text(x + 0.12, y + H - 0.12, str(i + 1), fontsize=8, color="white", va="top")
         ax.text(x + W / 2, y + H * 0.62, main, fontsize=10.5, color="white", weight="bold",
                 ha="center", va="center", wrap=True)
-        ax.text(x + W / 2, y + H * 0.27, small, fontsize=8, color="white", ha="center",
-                va="center", family="monospace")
+        ax.text(x + W / 2, y + H * 0.27, small, fontsize=8 if mono else 8.6, color="white", ha="center",
+                va="center", family="monospace" if mono else "sans-serif")
     for i in range(len(boxes) - 1):
         (x0, y0), (x1, y1) = pos[i], pos[i + 1]
         kw = dict(arrowstyle="-|>", color=BLACK, lw=1.4, mutation_scale=14)
@@ -153,6 +160,240 @@ def draw_all():
         ("stretch + pitch", "world_shift_stretch\n| shift_stretch (3x, +-4 st)"),
         ("sing_X.wav", "render_sung\n(+ backing_audio)"),
     ], os.path.join(IMG, "delivery.png"), 4, "Delivery path (fit_template -> delivery -> sing_voice)")
+    draw_flow([
+        ("lyrics .txt", "Tamil / English\nsongs/, samples/"),
+        ("plan + score.json", "build_score\nor template fit"),
+        ("WORLD vocal", "render_world\n(= the fallback)"),
+        ("job.json", "out/svc_work/<tag>/\ndry_world.wav"),
+        ("svc_worker", ".venv_svs (torch)\nserver or one-shot"),
+        ("Seed-VC", "f0-conditioned SVC\nreference voice"),
+        ("one chunk per line", "15 steps, fp16 on GPU\nOOM -> fallbacks"),
+        ("crossfade join", "equal-power\nover the overlap"),
+        ("pause gate", "WORLD silent >= 150 ms\n-> silent here too"),
+        ("vocal chain + master", "audio_mixer\n-14 LUFS, -1 dBTP"),
+        ("sing_world{tag}.wav", "+ mp3, mid, lrc\nscore, delivery"),
+    ], os.path.join(IMG, "svc.png"), 4, "SVC renderer (--renderer svc): WORLD vocal -> Seed-VC -> wav")
+    draw_plain()
+
+
+# ---------------------------------------------------------------- 1b. plain-word pictures (Part A)
+def _plt():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    return plt
+
+
+def load_eval(tag):
+    p = os.path.join(EVAL, f"eval_{tag}.json")
+    if not os.path.isfile(p):
+        return None
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def sweep_summary(tag):
+    """eval_<tag>.json of a sweep -> (rows per setting, world row, ceiling). Gated numbers when there."""
+    ev = load_eval(tag)
+    if not ev:
+        return [], None, None
+    by, world, ceiling = {}, None, None
+    for r in ev["rows"]:
+        if r["kind"] == "extra":
+            ceiling = max(ceiling or 0, r["spk_sim"]); continue
+        if r["kind"] == "world":
+            world = r; continue
+        st = r.get("setting") or {}
+        if not st:
+            continue
+        e = by.setdefault(st["name"], dict(st))
+        p = r.get("pitch")
+        vals = {"err": r["err"], "spk": r["spk_sim"], "err_name": r["err_name"],
+                "pitch_in": p.get("within_pct") if isinstance(p, dict) else None}
+        if r["kind"] == "svc_gated":
+            e.update(vals)
+        else:
+            e.update({k + "_raw": v for k, v in vals.items()})
+    rows = []
+    for e in by.values():
+        for k in ("err", "spk", "err_name", "pitch_in"):
+            e.setdefault(k, e.get(k + "_raw"))
+        rows.append(e)
+    rows.sort(key=lambda e: (e["err"], -e["spk"]))
+    return rows, world, ceiling
+
+
+def draw_plain():
+    plt = _plt()
+    from matplotlib.patches import FancyBboxPatch
+    # story: everyday words, no file names
+    draw_flow([
+        ("Your words", "a lyrics text file\nEnglish or Tamil"),
+        ("Plan how to sing", "which words are slow, fast,\nheld; where to pause"),
+        ("A tune", "a new melody that\nfits the words"),
+        ("Computer voice", "a talking voice\nsays each line"),
+        ("Bend into the tune", "pitch moved to the notes,\nvowels made longer"),
+        ("Singer's voice", "voice conversion: sounds\nlike a real singer"),
+        ("Polish", "even loudness,\na little room sound"),
+        ("Your song", "a sound file you can\nplay, plus lyrics + notes"),
+    ], os.path.join(IMG, "story.png"), 4, "From words to a song", mono=False)
+
+    # before / after: two lanes
+    lanes = [("Before (the first voice)", [
+                 "talking\ncomputer voice", "bend the pitch,\nstretch vowels", "voice colour\nstays 'talking'",
+                 "sounds robotic"]),
+             ("Now (with voice conversion)", [
+                 "talking\ncomputer voice", "bend the pitch,\nstretch vowels", "voice conversion:\nsinger's colour",
+                 "sounds like\na singer"])]
+    fig, ax = plt.subplots(figsize=(11, 4.6), dpi=170)
+    ax.set_xlim(0, 11); ax.set_ylim(0, 4.6); ax.axis("off")
+    W, H = 2.3, 1.05
+    for li, (title, steps) in enumerate(lanes):
+        y = 3.0 - li * 2.15
+        ax.text(0.15, y + H + 0.22, title, fontsize=13, color=BLUE, weight="bold")
+        for i, s in enumerate(steps):
+            x = 0.15 + i * 2.72
+            last = i == len(steps) - 1
+            new = li == 1 and i == 2
+            fc = "white" if last else BLUE
+            ax.add_patch(FancyBboxPatch((x, y), W, H, boxstyle="round,pad=0.02,rounding_size=0.12",
+                                        fc=fc, ec=BLUE, lw=3 if new else 1.5))
+            ax.text(x + W / 2, y + H / 2, s, ha="center", va="center", fontsize=10.5,
+                    color=BLUE if last else "white", weight="bold")
+            if new:
+                ax.text(x + W / 2, y - 0.2, "NEW STEP", ha="center", va="center", fontsize=8.5,
+                        color=BLUE, weight="bold")
+            if i:
+                ax.annotate("", xy=(x, y + H / 2), xytext=(x - 0.42, y + H / 2),
+                            arrowprops=dict(arrowstyle="-|>", color=BLACK, lw=1.4))
+    fig.savefig(os.path.join(IMG, "before_after.png"), facecolor="white", bbox_inches="tight")
+    plt.close(fig)
+
+    # roadmap: done / now / next / later
+    cols = [("Done", ["Lyrics -> sung song", "Tamil syllables + holds", "Human touches\n(scoop, vibrato, breath)",
+                      "Song skeleton templates", "Voice conversion (SVC)", "Measuring tools"]),
+            ("Now", ["SVC tuning\n(settings sweep)", "Pick a default\nsetting", "Clearer words\nafter SVC"]),
+            ("Next", ["Your own voice as\nthe singer", "Train SVC on\none voice", "Listener tests"]),
+            ("Later", ["Learn slow / fast / hold\nfrom song patterns", "Better Tamil +\nTanglish",
+                       "A real singing model\n(sings from notes)", "One command:\nlyrics in, song out"])]
+    fig, ax = plt.subplots(figsize=(11, 5.6), dpi=170)
+    ax.set_xlim(0, 11); ax.set_ylim(0, 5.6); ax.axis("off")
+    cw = 2.55
+    for ci, (head, items) in enumerate(cols):
+        x = 0.1 + ci * 2.73
+        done = ci == 0
+        ax.add_patch(FancyBboxPatch((x, 4.85), cw, 0.55, boxstyle="round,pad=0.02,rounding_size=0.1",
+                                    fc=BLUE, ec=BLUE))
+        ax.text(x + cw / 2, 5.12, head, ha="center", va="center", fontsize=13, color="white", weight="bold")
+        for i, it in enumerate(items):
+            y = 4.05 - i * 0.74
+            ax.add_patch(FancyBboxPatch((x, y), cw, 0.62, boxstyle="round,pad=0.02,rounding_size=0.08",
+                                        fc="#E9EFF9" if done else "white", ec=BLUE, lw=1.2,
+                                        ls="-" if ci < 2 else "--"))
+            ax.text(x + cw / 2, y + 0.31, it, ha="center", va="center", fontsize=9, color=BLACK)
+        if ci < 3:
+            ax.annotate("", xy=(x + cw + 0.17, 5.12), xytext=(x + cw + 0.01, 5.12),
+                        arrowprops=dict(arrowstyle="-|>", color=BLACK, lw=1.4))
+    fig.savefig(os.path.join(IMG, "roadmap.png"), facecolor="white", bbox_inches="tight")
+    plt.close(fig)
+
+    draw_scores(plt)
+    draw_sweep(plt)
+
+
+def draw_scores(plt):
+    """Bar chart: voice match / clear words / melody kept; before vs SVC first setting vs best setting."""
+    import numpy as np
+    panels = []
+    for song, lang in (("en_svc", "English song"), ("ta_svc", "Tamil song")):
+        rows, world, ceiling = sweep_summary(f"sweep_{song}")
+        first = next((r for r in rows if r["name"] == "s15_c0.7_k1"), None)
+        best = rows[0] if rows else None
+        if world is None:                                   # fall back to the first full-song eval
+            full = load_eval("full") or {"rows": []}
+            world = next((r for r in full["rows"] if r["kind"] == "world" and song in r["file"]), None)
+            svc = next((r for r in full["rows"] if r["kind"] == "svc" and song in r["file"]), None)
+            ceiling = max([r["spk_sim"] for r in full["rows"] if r["kind"] == "extra"] or [0]) or None
+            if svc:
+                first = {"name": "s15_c0.7_k1", "err": svc["err"], "spk": svc["spk_sim"],
+                         "err_name": svc["err_name"], "pitch_in": svc["pitch"]["within_pct"]}
+        if world is None:
+            continue
+        series = [("Talking voice (before SVC)", world["spk_sim"], world["err"], 100.0)]
+        if first:
+            series.append(("SVC, first setting", first["spk"], first["err"], first.get("pitch_in") or 0))
+        if best and best is not first:
+            series.append((f"SVC, best setting ({best['name']})", best["spk"], best["err"],
+                           best.get("pitch_in") or 0))
+        panels.append((lang, world["err_name"], series, ceiling))
+    plt.rcParams.update({"font.size": 10})
+    fig, axes = plt.subplots(1, max(1, len(panels)), figsize=(11, 4.4), dpi=170, squeeze=False)
+    shades = [BLACK, "#7FA3D9", BLUE]
+    for ax, (lang, err_name, series, ceiling) in zip(axes[0], panels):
+        cats = ["voice match", "clear words", "melody kept"]
+        x = np.arange(len(cats))
+        w = 0.8 / len(series)
+        for i, (lab, spk, err, pin) in enumerate(series):
+            vals = [spk, max(0.0, 1 - err), pin / 100]
+            bars = ax.bar(x + (i - (len(series) - 1) / 2) * w, vals, w, label=lab,
+                          color="white" if i == 0 else shades[i], edgecolor=BLUE if i else BLACK,
+                          hatch="//" if i == 0 else None)
+            for b, v in zip(bars, vals):
+                ax.text(b.get_x() + b.get_width() / 2, v + 0.015, f"{v:.2f}", ha="center", fontsize=7.5)
+        if ceiling:
+            ax.plot([-0.45, 0.45], [ceiling, ceiling], color=BLUE, ls="--", lw=1)
+            ax.text(-0.45, ceiling + 0.03, f"real singer {ceiling:.2f}", fontsize=7.5, color=BLUE)
+        ax.set_xticks(x); ax.set_xticklabels(cats)
+        ax.set_ylim(0, 1.12); ax.set_title(lang, color=BLUE, weight="bold")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.1), frameon=False)
+    fig.suptitle("Higher is better (1.0 = perfect). 'clear words' = 1 - error rate", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(os.path.join(IMG, "scores.png"), facecolor="white", bbox_inches="tight")
+    plt.close(fig)
+
+
+def draw_sweep(plt):
+    """Scatter of every sweep setting: speaker match vs word error (gated), close-match zone shaded."""
+    rows, world, ceiling = sweep_summary("sweep_en_svc")
+    fig, ax = plt.subplots(figsize=(10, 5.4), dpi=170)
+    if not rows:
+        ax.text(0.5, 0.5, "no sweep data yet (out/eval/eval_sweep_en_svc.json)", ha="center")
+        ax.axis("off")
+    else:
+        from matplotlib.patches import Rectangle
+        xs = [r["spk"] for r in rows] + ([world["spk_sim"]] if world else [])
+        lo = min(xs + [0.6]) - 0.03
+        ax.add_patch(Rectangle((0.65, 0), 1, 0.18, fc="#E9EFF9", ec=BLUE, ls="--"))
+        ax.text(0.655, 0.005, "close match zone (WER <= 0.18, speaker >= 0.65)", fontsize=8, color=BLUE)
+        shade = {15: "#9DB8E3", 25: "#4F78C0", 30: BLUE}
+        for r in rows:
+            ax.scatter(r["spk"], r["err"], s=60, marker="o" if r["chunk_lines"] == 1 else "s",
+                       color=shade.get(r["steps"], BLUE), edgecolor=BLACK, lw=0.5, zorder=3)
+        for i, r in enumerate(rows[:3]):
+            ax.annotate(f"#{i + 1} {r['name']}", (r["spk"], r["err"]), xytext=(6, 6 + 8 * i),
+                        textcoords="offset points", fontsize=8, color=BLACK)
+        if world:
+            ax.scatter(world["spk_sim"], world["err"], marker="x", s=80, color=BLACK, zorder=3)
+            ax.annotate("talking voice (WORLD)", (world["spk_sim"], world["err"]), xytext=(6, -12),
+                        textcoords="offset points", fontsize=8)
+        if ceiling:
+            ax.axvline(ceiling, color=BLUE, ls=":", lw=1)
+            ax.text(ceiling - 0.005, ax.get_ylim()[1] * 0.02 + 0.02, f"real singer {ceiling:.2f}",
+                    fontsize=8, color=BLUE, ha="right", rotation=90, va="bottom")
+        ax.set_xlim(lo, max(xs + [ceiling or 0]) + 0.03)
+        ax.set_ylim(0, max([r["err"] for r in rows] + [0.2]) * 1.15)
+        ax.set_xlabel("speaker match (CAMPPlus cosine, higher = closer to the reference voice)")
+        ax.set_ylabel("WER after pause gate (lower = clearer)")
+        for st, c in shade.items():
+            ax.scatter([], [], color=c, edgecolor=BLACK, label=f"{st} steps")
+        ax.scatter([], [], marker="o", color="white", edgecolor=BLACK, label="1 line per chunk")
+        ax.scatter([], [], marker="s", color="white", edgecolor=BLACK, label="2 lines per chunk")
+        ax.legend(fontsize=8, loc="upper left")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.set_title("Seed-VC sweep, English song (en_svc): every setting", color=BLUE, weight="bold")
+    fig.savefig(os.path.join(IMG, "sweep.png"), facecolor="white", bbox_inches="tight")
+    plt.close(fig)
 
 
 # ---------------------------------------------------------------- 2. fonts + styles
@@ -224,8 +465,14 @@ def styles():
     S["code"] = ParagraphStyle("code", fontName="Mono", fontSize=8, leading=10.5, textColor=black,
                                backColor=colors.HexColor(LIGHT), borderPadding=5, leftIndent=5,
                                rightIndent=5, spaceBefore=4, spaceAfter=10)
-    S["toc0"] = ParagraphStyle("toc0", fontName="Body-Bold", fontSize=10.5, leading=15, textColor=blue)
-    S["toc1"] = ParagraphStyle("toc1", fontName="Body", fontSize=9, leading=12, leftIndent=16)
+    S["toc0"] = ParagraphStyle("toc0", fontName="Body-Bold", fontSize=12.5, leading=20, textColor=blue,
+                               spaceBefore=6)
+    S["toc1"] = ParagraphStyle("toc1", fontName="Body-Bold", fontSize=10, leading=14, leftIndent=10,
+                               textColor=blue)
+    S["toc2"] = ParagraphStyle("toc2", fontName="Body", fontSize=8.6, leading=11.5, leftIndent=26)
+    S["part"] = ParagraphStyle("part", fontName="Body-Bold", fontSize=28, leading=36, textColor=blue,
+                               spaceBefore=60, spaceAfter=16)
+    S["box"] = ParagraphStyle("box", fontName="Body", fontSize=10, leading=14, textColor=black)
     S["cover"] = ParagraphStyle("cover", fontName="Body-Bold", fontSize=30, leading=38, textColor=blue)
     S["coversub"] = ParagraphStyle("coversub", fontName="Body", fontSize=13, leading=20)
     # Tamil twin of every style: Tamil font + shaping on
@@ -321,10 +568,24 @@ def make_table(rows, S, avail):
     return t
 
 
+def short_box(text, S, avail):
+    """'> In short: ...' -> light-blue box with a blue border; 'In short:' in bold."""
+    from reportlab.platypus import Table, TableStyle
+    from reportlab.lib import colors
+    text = re.sub(r"^(In short:)", r"**\1**", text)
+    t = Table([[para(text, S, "box")]], colWidths=[avail], hAlign="LEFT")
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(LIGHT)),
+                           ("BOX", (0, 0), (-1, -1), 1.2, colors.HexColor(BLUE)),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                           ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    return t
+
+
 def md_to_flowables(text, S, avail):
-    from reportlab.platypus import Paragraph, Spacer, Image, PageBreak
+    from reportlab.platypus import Paragraph, Spacer, Image, PageBreak, HRFlowable
+    from reportlab.lib import colors
     lines = text.splitlines()
-    out, i, first_h2 = [], 0, True
+    out, i, first_h2, title_seen = [], 0, True, False
     buf_p = []
 
     def flush():
@@ -343,19 +604,34 @@ def md_to_flowables(text, S, avail):
             body = esc(txt).replace("\n", "<br/>").replace("  ", "&nbsp; ")
             out.append(Paragraph(fix_missing(body) if ta else body, S["code_ta" if ta else "code"]))
             i = j + 1; continue
-        if s.startswith("# "):            # document title: shown on the cover instead
-            flush(); i += 1; continue
+        if s.startswith("# "):
+            flush()
+            if title_seen:                # "# PART ...": part title page
+                if out:
+                    out.append(PageBreak())
+                out.append(para(s[2:], S, "part")); out[-1]._toc = (0, s[2:])
+                out.append(HRFlowable(width="100%", thickness=2, color=colors.HexColor(BLUE),
+                                      spaceAfter=14))
+                first_h2 = False          # part page + its intro text stay alone: next ## breaks
+            title_seen = True             # the first "# " line = document title (on the cover)
+            i += 1; continue
         if s.startswith("## "):
             flush()
             if not first_h2:
                 out.append(PageBreak())
             first_h2 = False
-            out.append(para(s[3:], S, "h1")); out[-1]._toc = (0, s[3:])
+            out.append(para(s[3:], S, "h1")); out[-1]._toc = (1, s[3:])
             i += 1; continue
         if s.startswith("### "):
             flush()
-            out.append(para(s[4:], S, "h2")); out[-1]._toc = (1, s[4:])
+            out.append(para(s[4:], S, "h2")); out[-1]._toc = (2, s[4:])
             i += 1; continue
+        if s.startswith(">"):
+            flush(); buf = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                buf.append(lines[i].strip()[1:].strip()); i += 1
+            out.append(short_box(" ".join(buf), S, avail)); out.append(Spacer(1, 8))
+            continue
         m = re.match(r"!\[(.*?)\]\((.*?)\)", s)
         if m:
             flush()
@@ -428,7 +704,7 @@ def build():
                 level, text = toc
                 key = f"h{id(f)}"
                 self.canv.bookmarkPage(key)
-                self.canv.addOutlineEntry(text, key, level=level, closed=level > 0)
+                self.canv.addOutlineEntry(text, key, level=level, closed=level > 1)
                 self.notify("TOCEntry", (level, inline(text), self.page, key))
 
     def footer(canv, doc):
@@ -436,7 +712,7 @@ def build():
         canv.setStrokeColor(colors.HexColor(BLUE)); canv.setLineWidth(0.6)
         canv.line(margin, 14 * mm, W - margin, 14 * mm)
         canv.setFont("Body", 8); canv.setFillColor(colors.HexColor(BLACK))
-        canv.drawString(margin, 10 * mm, f"LyricSmith - Complete Project Guide  v{GUIDE_VERSION}  ({h})")
+        canv.drawString(margin, 10 * mm, f"LyricSmith - Guide  v{GUIDE_VERSION}  ({h})")
         canv.drawRightString(W - margin, 10 * mm, f"page {doc.page}")
         canv.restoreState()
 
@@ -447,32 +723,34 @@ def build():
         canv.restoreState()
 
     doc = Doc(PDF, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=16 * mm,
-              bottomMargin=20 * mm, title="LyricSmith - Complete Project Guide",
+              bottomMargin=20 * mm, title="LyricSmith - Guide",
               author="LyricSmith project", subject=f"git {h}")
     frame = Frame(margin, 20 * mm, avail, H - 36 * mm, id="f")
     doc.addPageTemplates([PageTemplate("cover", [frame], onPage=cover),
                           PageTemplate("normal", [frame], onPage=footer)])
 
     story = [Spacer(1, 75 * mm),
-             Paragraph("LyricSmith - Complete Project Guide", S["cover"]), Spacer(1, 10),
+             Paragraph("LyricSmith - Guide", S["cover"]), Spacer(1, 10),
              HRFlowable(width="100%", thickness=2, color=colors.HexColor(BLUE)), Spacer(1, 14),
              Paragraph(f"Guide version {GUIDE_VERSION}", S["coversub"]),
              Paragraph(f"Date: {today}", S["coversub"]),
              Paragraph(f"Code: git <font face='Mono'>{h}</font> (branch {branch})", S["coversub"]),
              Spacer(1, 14),
-             Paragraph("Lyrics in, delivery plan, sung vocal out: Tamil + English singing from text. "
-                       "Code decides which syllables are fast, normal, slow or hold (today by rules, "
-                       "later learned from song patterns: PLAN v4). Voice: edge-tts + the WORLD vocoder, "
-                       "expression rules, the onset fix and the template engine (song skeleton only, "
-                       "never notes or lyrics). Every file, function, data format, command, test, "
-                       "milestone and open item.", S["body"]),
+             Paragraph("<b>Part A - LyricSmith in plain words</b> (for everyone, no code): what it does, "
+                       "how a computer learns to sing your lyrics, what we measured, what is good, "
+                       "what is still weak, and where it goes next.", S["body"]),
+             Paragraph("<b>Part B - Technical reference</b> (for developers): every file, function, "
+                       "data format, command, test, number, milestone and open item.", S["body"]),
              Spacer(1, 8),
+             Paragraph("Commands: copy them from <font face='Mono'>docs\\LyricSmith_Guide.md</font>, "
+                       "not from this PDF. The PDF wraps long lines; the .md keeps each command on one line.",
+                       S["body"]),
              Paragraph("Rebuild: <font face='Mono'>.venv311\\Scripts\\python.exe docs\\build_guide.py</font>",
                        S["body"]),
              NextPageTemplate("normal"), PageBreak(),
              Paragraph("Table of contents", S["h1"])]
     toc = TableOfContents()
-    toc.levelStyles = [S["toc0"], S["toc1"]]
+    toc.levelStyles = [S["toc0"], S["toc1"], S["toc2"]]
     toc.dotsMinLevel = 0
     story += [toc, PageBreak()]
     with open(MD, encoding="utf-8") as f:
