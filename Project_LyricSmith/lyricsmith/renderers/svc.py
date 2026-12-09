@@ -22,6 +22,7 @@ from lyricsmith.audio_mixer import SR, warn
 from lyricsmith.renderers.base import Renderer
 from lyricsmith.renderers.world import WorldRenderer
 from lyricsmith.renderers import job as jb
+from lyricsmith.svc_settings import resolve_svc, group_chunks, SVC_PRESETS, QUALITIES  # noqa: F401
 
 ENGINES = ("seed-vc", "soulx")
 VOICES_DIR = os.path.join(jb.ROOT, "voices")
@@ -76,11 +77,11 @@ def pitch_advice(score, octave, ref_midi, semitone=0.0, far=FAR_ST):
             f"({gap:+.1f} st). Suggest {hint}")
 
 
-def line_chunks(score, total_s, pre=0.25, post=0.35, gap=None):
+def line_chunks(score, total_s, pre=0.25, post=0.35, gap=None, texts=False):
     """one [start_s, end_s] per lyric line (padding for onsets/release). Overlapping chunks stay
     separate: the worker crossfades them over the overlap. gap=N (old behaviour) merges chunks
-    that come closer than N seconds."""
-    out = []
+    that come closer than N seconds. texts=True -> (chunks, line texts) (only with gap=None)."""
+    out, txt = [], []
     for ln in score:
         syl = [s for s in ln.get("syllables", []) if "start_s" in s]
         if not syl:
@@ -91,7 +92,8 @@ def line_chunks(score, total_s, pre=0.25, post=0.35, gap=None):
             out[-1][1] = max(out[-1][1], b)
         elif b > a:
             out.append([round(a, 3), round(b, 3)])
-    return out
+            txt.append(ln.get("text", ""))
+    return (out, txt) if texts else out
 
 
 def pause_gate(y, dry, sr=SR, thr_db=-45.0, min_s=0.15, ramp_s=0.03, hop_s=0.01):
@@ -124,13 +126,17 @@ def pause_gate(y, dry, sr=SR, thr_db=-45.0, min_s=0.15, ramp_s=0.03, hop_s=0.01)
 class SvcRenderer(Renderer):
     name = "svc"
 
-    def __init__(self, ref_wav=None, engine="seed-vc", steps=30, semitone=0, workdir=None,
-                 world=None, runner=None, keep_dry=True, server="auto", gate=True):
+    def __init__(self, ref_wav=None, engine="seed-vc", steps=None, semitone=0, workdir=None,
+                 world=None, runner=None, keep_dry=True, server="auto", gate=True,
+                 quality=None, cfg_rate=None, chunk_lines=None):
         if engine not in ENGINES:
             raise ValueError(f"unknown SVC engine {engine!r}; choose from {', '.join(ENGINES)}")
         jb.load_env()
         self.ref_wav = ref_wav or os.environ.get("SVC_REF_WAV")
-        self.engine, self.steps, self.semitone = engine, int(steps), float(semitone)
+        self.setting = resolve_svc(quality, steps, cfg_rate, chunk_lines)   # preset, explicit values win
+        self.steps, self.cfg_rate = self.setting["steps"], self.setting["cfg_rate"]
+        self.chunk_lines = self.setting["chunk_lines"]
+        self.engine, self.semitone = engine, float(semitone)
         self.workdir = workdir or os.path.join(jb.ROOT, "out", "svc_work")
         self.world = world or WorldRenderer()
         self.real_runner = runner is None
@@ -149,14 +155,23 @@ class SvcRenderer(Renderer):
             return False, f"reference voice not found: {self.ref_wav}"
         return True, ""
 
-    def job(self, in_wav, out_wav, chunks=None):
-        """The job.json contract read by workers/svc_worker.py."""
+    def job(self, in_wav, out_wav, chunks=None, lines=None):
+        """The job.json contract read by workers/svc_worker.py. chunks = one [a, b] per lyric line;
+        they are grouped chunk_lines at a time into "chunks", the per-line list stays in
+        "score_chunks" (+ "lines" = line texts) for per-line checks."""
         j = {"task": "svc", "engine": self.engine, "in_wav": os.path.abspath(in_wav),
              "out_wav": os.path.abspath(out_wav), "ref_wav": os.path.abspath(self.ref_wav),
              "f0_condition": True, "auto_f0_adjust": False, "semitone": self.semitone,
-             "steps": self.steps, "sr_hint": SR}
+             "steps": self.steps, "cfg_rate": self.cfg_rate, "length_adjust": 1.0,
+             "chunk_lines": self.chunk_lines, "sr_hint": SR,
+             "setting": {"name": self.setting["name"], "quality": self.setting["quality"],
+                         "steps": self.steps, "cfg_rate": self.cfg_rate,
+                         "chunk_lines": self.chunk_lines, "length_adjust": 1.0}}
         if chunks:
-            j["chunks"] = chunks
+            j["chunks"] = group_chunks(chunks, self.chunk_lines)
+            j["score_chunks"] = [list(c) for c in chunks]
+            if lines is not None:
+                j["lines"] = list(lines)
         return j
 
     def render_array(self, score, voice, tag="", **opts):
@@ -172,9 +187,10 @@ class SvcRenderer(Renderer):
         if os.path.exists(out_wav):
             os.remove(out_wav)                                   # never reuse an old result
         jb.write_wav_mono(in_wav, dry, SR)
-        print(f"SVC ({self.engine}, {self.steps} steps) on the WORLD vocal, wait...")
-        chunks = line_chunks(score, len(dry) / SR)
-        res = self.runner("svc_worker.py", self.job(in_wav, out_wav, chunks), wd)
+        print(f"SVC ({self.engine}, {self.setting['quality']} = {self.setting['name']}: {self.steps} steps, "
+              f"cfg {self.cfg_rate}, {self.chunk_lines} line(s)/chunk) on the WORLD vocal, wait...")
+        chunks, lines = line_chunks(score, len(dry) / SR, texts=True)
+        res = self.runner("svc_worker.py", self.job(in_wav, out_wav, chunks, lines), wd)
         self.last = res
         if not res.get("ok") or not os.path.isfile(out_wav):
             warn(f"--renderer svc failed ({res.get('error', 'no output')}); using the WORLD vocal")

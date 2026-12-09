@@ -413,6 +413,17 @@ date        commit   item                                                     fi
                        per-file memo (dry WORLD scored once). length-adjust kept 1.0
                        (other values move our timing). Golden SAME.
                        Numbers: section 10 "SVC SWEEP".
+2026-12-09  (this)      v3.2 PHASE 1 - SVC DEFAULT + PRESETS: NEW lyricsmith\           NEW lyricsmith\svc_settings.py
+                       svc_settings.py (stdlib: SVC_PRESETS, resolve_svc,             lyricsmith\renderers\svc.py
+                       group_chunks moved from sweep_svc, next_quality,               lyricsmith\main.py
+                       chunk_lines_map). --svc-quality fast|balanced|best:            tools\sweep_svc.py (imports it)
+                       fast s15_c0.9_k2, balanced s25_c0.9_k2 (DEFAULT), best         tests\test_renderers.py (+4)
+                       s30_c0.9_k1. NEW --svc-cfg, --svc-chunk-lines; --svc-steps     tests\test_svc_voice.py
+                       default None (= preset). Explicit flags beat the preset;
+                       old default = --svc-steps 15 --svc-cfg 0.7 --svc-chunk-lines 1.
+                       job.json now has cfg_rate, length_adjust 1.0, chunk_lines,
+                       setting{}, grouped chunks + score_chunks (per line) + lines
+                       (line texts). Golden SAME (world path untouched).
 
 
 ======================================================================
@@ -677,7 +688,11 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
                     Failure or missing setup = warning + WORLD vocal. Code: lyricsmith\renderers\.
   --svc-ref WAV     target voice for svc (your own, 10-30 s); default SVC_REF_WAV (.env)
   --svc-engine      seed-vc (default) | soulx (not wired yet)
-  --svc-steps INT   SVC diffusion steps, default 30 (30-50 for singing)
+  --svc-quality     fast | balanced (default) | best  = s15_c0.9_k2 | s25_c0.9_k2 | s30_c0.9_k1
+                    (steps _ cfg rate _ lyric lines per chunk; lyricsmith\svc_settings.py)
+  --svc-steps INT   SVC diffusion steps, default None = from --svc-quality (old default 15)
+  --svc-cfg FLOAT   classifier-free guidance rate, default None = preset (0.9; old 0.7)
+  --svc-chunk-lines INT  lyric lines per Seed-VC chunk, default None = preset (old 1)
                     .env keys: SVS_PYTHON, SEEDVC_DIR, SOULX_DIR, SVC_REF_WAV (config.KEYS)
   Tamil: use --voice ta-IN-PallaviNeural --octave 0 (range check warns, O4).
   writes: sing_world{tag}.wav (24-bit stereo 44.1k), sing_world{tag}.mp3 (if ffmpeg),

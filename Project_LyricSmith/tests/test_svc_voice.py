@@ -92,8 +92,12 @@ def test_renderer_sends_chunks_and_semitone():
                         workdir=os.path.join(TMP, "work"))
     y = r.render_array(score(), "v", octave=0, formant=0, seed=1, expr=None, tag="_t")
     assert seen["semitone"] == 3 and seen["steps"] == 15
-    assert len(seen["chunks"]) == 2
+    assert len(seen["score_chunks"]) == 2 and len(seen["lines"]) == 2     # one per lyric line
+    assert len(seen["chunks"]) == 1                                       # balanced: 2 lines per chunk
     assert abs(np.abs(y).max() - 0.9) < 1e-6
+    r.chunk_lines = 1                                                     # old: one chunk per line
+    r.render_array(score(), "v", octave=0, formant=0, seed=1, expr=None, tag="_t")
+    assert len(seen["chunks"]) == 2
 
 
 # ---------- worker with a mocked Seed-VC ----------

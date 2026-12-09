@@ -62,8 +62,17 @@ def main():
     ap_.add_argument("--svc-ref", help="with --renderer svc: 10-30 s WAV of the target voice (your own); "
                                        "default SVC_REF_WAV from .env")
     ap_.add_argument("--svc-engine", default="seed-vc", choices=["seed-vc", "soulx"])
-    ap_.add_argument("--svc-steps", type=int, default=15,
-                     help="SVC diffusion steps (default 15 for a 4 GB GPU; 30-50 = slower, maybe cleaner)")
+    ap_.add_argument("--svc-quality", default="balanced", choices=["fast", "balanced", "best"],
+                     help="with --renderer svc: preset. fast = 15 steps, cfg 0.9, 2 lines/chunk; "
+                          "balanced (default) = 25 steps, cfg 0.9, 2 lines/chunk; best = 30 steps, cfg 0.9, "
+                          "1 line/chunk. --svc-steps/--svc-cfg/--svc-chunk-lines override single values")
+    ap_.add_argument("--svc-steps", type=int, default=None,
+                     help="SVC diffusion steps (default: from --svc-quality, balanced = 25; the old default "
+                          "was 15)")
+    ap_.add_argument("--svc-cfg", type=float, default=None,
+                     help="SVC classifier-free guidance rate 0..1 (default: from --svc-quality = 0.9; old 0.7)")
+    ap_.add_argument("--svc-chunk-lines", type=int, default=None,
+                     help="lyric lines per SVC chunk (default: from --svc-quality, balanced = 2; old 1)")
     ap_.add_argument("--voice-name", help="with --renderer svc: shortcut for --svc-ref voices/NAME_ref.wav "
                                           "(made by tools/prepare_voice.py); --svc-ref wins if both")
     ap_.add_argument("--svc-semitone", type=float, default=0.0,
@@ -150,7 +159,8 @@ def main():
             if adv:
                 warn("svc pitch: " + adv)
             kw = dict(ref_wav=ref, engine=a.svc_engine, steps=a.svc_steps, semitone=a.svc_semitone,
-                      server=a.svc_server)
+                      server=a.svc_server, quality=a.svc_quality, cfg_rate=a.svc_cfg,
+                      chunk_lines=a.svc_chunk_lines)
         elif a.voice_name or a.svc_semitone:
             warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(

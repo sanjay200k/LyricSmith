@@ -98,7 +98,8 @@ def test_svc_job_contract_and_result():
     y = r.render_array(SCORE, "v", tag="_job")
     assert seen["worker"] == "svc_worker.py" and seen["engine"] == "seed-vc"
     assert seen["f0_condition"] is True and seen["auto_f0_adjust"] is False and seen["semitone"] == 0
-    assert seen["steps"] == 30 and os.path.isabs(seen["out_wav"]) and seen["ref_wav"].endswith("ref.wav")
+    assert seen["steps"] == 25 and seen["cfg_rate"] == 0.9 and seen["chunk_lines"] == 2   # balanced default
+    assert os.path.isabs(seen["out_wav"]) and seen["ref_wav"].endswith("ref.wav")
     assert len(y) == SR and abs(np.abs(y).max() - 0.9) < 1e-6      # resampled, same length, peak 0.9
     assert r.last["model"] == "fake"
 
@@ -151,6 +152,48 @@ def test_worker_reports_missing_inputs():
     p = ref_wav()
     res = sw.run_job({"engine": "seed-vc", "in_wav": p, "ref_wav": p, "engine_dir": TMP})
     assert res["ok"] is False and "Seed-VC not found" in res["error"]
+
+
+def test_svc_presets_job_keys():
+    from lyricsmith.svc_settings import SVC_PRESETS
+    want = {"fast": (15, 0.9, 2), "balanced": (25, 0.9, 2), "best": (30, 0.9, 1)}
+    assert {q: (p["steps"], p["cfg_rate"], p["chunk_lines"]) for q, p in SVC_PRESETS.items()} == want
+    for q, (s, c, k) in want.items():
+        r = get_renderer("svc", ref_wav=ref_wav(), world=fake_world()[0], runner=lambda *a: {}, quality=q)
+        j = r.job("in.wav", "out.wav")
+        assert (j["steps"], j["cfg_rate"], j["chunk_lines"], j["length_adjust"]) == (s, c, k, 1.0)
+        assert j["setting"]["quality"] == q and j["setting"]["name"] == f"s{s}_c{c}_k{k}"
+
+
+def test_svc_flags_override_preset():
+    r = get_renderer("svc", ref_wav=ref_wav(), world=fake_world()[0], runner=lambda *a: {},
+                     quality="best", steps=15, cfg_rate=0.7, chunk_lines=1)       # the old default values
+    j = r.job("in.wav", "out.wav")
+    assert (j["steps"], j["cfg_rate"], j["chunk_lines"]) == (15, 0.7, 1) and j["setting"]["name"] == "s15_c0.7_k1"
+    r = get_renderer("svc", ref_wav=ref_wav(), world=fake_world()[0], runner=lambda *a: {}, steps=20)
+    j = r.job("in.wav", "out.wav")
+    assert (j["steps"], j["cfg_rate"], j["chunk_lines"]) == (20, 0.9, 2)          # only steps changed
+    try:
+        get_renderer("svc", ref_wav=ref_wav(), world=fake_world()[0], quality="ultra")
+        assert False, "unknown preset must raise"
+    except ValueError:
+        pass
+
+
+def test_svc_job_groups_lines_keeps_score_chunks():
+    r = get_renderer("svc", ref_wav=ref_wav(), world=fake_world()[0], runner=lambda *a: {})   # k = 2
+    lines = [[0.0, 1.0], [1.2, 2.0], [2.5, 3.0]]
+    j = r.job("in.wav", "out.wav", lines, ["one", "two", "three"])
+    assert j["chunks"] == [[0.0, 2.0], [2.5, 3.0]]
+    assert j["score_chunks"] == lines and j["lines"] == ["one", "two", "three"]
+
+
+def test_main_svc_flags_parse():
+    import re
+    src = open(os.path.join(ROOT, "lyricsmith", "main.py"), encoding="utf-8").read()
+    for flag in ("--svc-quality", "--svc-steps", "--svc-cfg", "--svc-chunk-lines"):
+        assert re.search(r'add_argument\("' + flag + '"', src), flag
+    assert 'choices=["fast", "balanced", "best"]' in src
 
 
 def test_worker_main_writes_result_json():

@@ -25,21 +25,13 @@ STEPS = (15, 25, 30)
 CFGS = (0.3, 0.5, 0.7, 0.9)
 CHUNK = (1, 2)
 MAX_ERR, MIN_SPK = 0.18, 0.65
-
-
-def setting_name(steps, cfg, k):
-    return f"s{int(steps)}_c{float(cfg):.1f}_k{int(k)}"
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+from lyricsmith.svc_settings import setting_name, group_chunks  # noqa: E402  (stdlib-only module)
 
 
 def grid(steps=STEPS, cfgs=CFGS, chunk=CHUNK):
     return [(s, c, k) for k in chunk for s in steps for c in cfgs]
-
-
-def group_chunks(chunks, k):
-    """line chunks [[a, b], ...] -> one chunk per k lines: [a_first, b_last]."""
-    if not chunks or k <= 1:
-        return [list(c) for c in (chunks or [])]
-    return [[g[0][0], max(c[1] for c in g)] for g in (chunks[i:i + k] for i in range(0, len(chunks), k))]
 
 
 def make_job(base, steps, cfg, k, out_dir):
