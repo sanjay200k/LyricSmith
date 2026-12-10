@@ -1,11 +1,16 @@
 """Onset diagnosis: where consonant, vowel, note start and scoop land, onset fix OFF vs ON.
 
   .venv311\\Scripts\\python.exe tools\\debug_onsets.py [--words அம்மா,வாழ்க்கை,...] [--out out\\debug_onsets]
+  .venv311\\Scripts\\python.exe tools\\debug_onsets.py --words சிரிப்பு சத்தம் நம்ம எல்லாம் கேட்குது
+      (words space- or comma-separated; a word not in --lyrics is looked up in tests/data/ta_40.txt)
 
 For each word (found in tests/data/tamil_listen5.txt): prints per syllable, in ms
   source: syllable span, onset consonant span (onset_consonant), vowel core span
   output: note start (beat), vowel onset, consonant time scale, scoop start, vowel late/early
 and writes out/debug_onsets/<word>.png (source energy/f0/aperiodicity + output f0 OFF vs ON).
+--geminate-fix on (default): a 4th panel = output level (dB) onset fix ON without vs WITH the
+geminate fix; grey = stop closure (silence), red = release burst copied raw from the TTS,
+orange = stretched sonorant consonant. The table adds the closure / burst / sonorant spans in ms.
 Needs .venv311 (pyworld, matplotlib). Uses the TTS cache (first run downloads the lines).
 """
 import argparse, os, sys
@@ -38,6 +43,56 @@ def plan_both(line, octave):
     return out
 
 
+def plan_gem(line, octave):
+    """onset fix ON, without and with --geminate-fix -> (P_on, y_on, P_gem, y_gem, stats);
+    y = synthesized line audio (same seed / expression for both)."""
+    res = []
+    st = vr.new_gem_stats()
+    for gem in (False, True):
+        rng = np.random.default_rng(1)
+        X = xp.Expr(xp.load_config(xp.CONFIG)[0], 1)
+        if gem:
+            P = vr.plan_line_fix(line, VOICE, octave, rng, X, None, True, st)
+        else:
+            P = vr.plan_line_fix(line, VOICE, octave, rng, X)
+        y, _, _ = vr.synth_line(P, octave, 0.0, rng)
+        res += [P, y]
+    return (*res, st)
+
+
+def level_db(y, n_frames):
+    """RMS level per 5 ms output frame, dB."""
+    hop = int(vr.SR * vr.FP / 1000)
+    y = np.concatenate([y, np.zeros(max(0, n_frames * hop + hop - len(y)))])
+    fr = y[:n_frames * hop].reshape(n_frames, hop)
+    return 20 * np.log10(np.sqrt((fr ** 2).mean(axis=1)) + 1e-6)
+
+
+def gem_rows(Pg, idx):
+    """per syllable of the word: text lines about the geminate fix spans (ms)."""
+    rows = []
+    raw = {fo: n for fo, _, n in Pg.get("raw", [])}
+    clos = {b: b - a for a, b in Pg.get("closures", [])}
+    for i in idx:
+        d = Pg["info"][i]
+        give, recv = d.get("gem", (None, None))
+        ca, cb = Pg["cons_spans"][i]
+        if recv == "burst":
+            rows.append(f"  {d['t']:<6} GEM stop: closure {clos.get(ca, 0) * vr.FP:.0f} ms silence, "
+                        f"burst {raw.get(ca, 0) * vr.FP:.0f} ms raw TTS, vowel on the beat "
+                        f"({(d['vowel'] - d['note']) * vr.FP:+.0f} ms)")
+        if recv == "son":
+            src = d["cons_ms"][1] - d["cons_ms"][0]
+            rows.append(f"  {d['t']:<6} GEM sonorant onset: {src:.0f} ms source -> {(cb - ca) * vr.FP:.0f} ms out")
+        if give == "son":
+            rows.append(f"  {d['t']:<6} GEM sonorant coda : {d['src'][2] * vr.FP:.0f} ms source -> "
+                        f"{d['out'][2] * vr.FP:.0f} ms out")
+        if give == "stop":
+            rows.append(f"  {d['t']:<6} GEM stop: coda = release only, "
+                        f"the closure is silence")
+    return rows
+
+
 def scoop_start(sc, c0, c1):
     """A scoop always starts at its note's c0 (expression.pitch_parts); None = no scoop."""
     return c0 if c1 > c0 and sc[c0] != 0 else None
@@ -45,7 +100,8 @@ def scoop_start(sc, c0, c1):
 
 def main():
     ap_ = argparse.ArgumentParser()
-    ap_.add_argument("--words", default=",".join(WORDS))
+    ap_.add_argument("--words", nargs="+", default=[",".join(WORDS)])
+    ap_.add_argument("--geminate-fix", default="on", choices=["on", "off"])
     ap_.add_argument("--lyrics", default=os.path.join(ROOT, "tests", "data", "tamil_listen5.txt"))
     ap_.add_argument("--out", default=os.path.join(ROOT, "out", "debug_onsets"))
     ap_.add_argument("--octave", type=int, default=-1)
@@ -57,16 +113,28 @@ def main():
     plt.rcParams["font.family"] = ["Nirmala UI", "DejaVu Sans"]   # Windows font with Tamil glyphs
     os.makedirs(a.out, exist_ok=True)
     score, _ = dv.build_score(ms.read_lyrics(a.lyrics), 80, 1, "minor", True)
-    want = [w for w in a.words.split(",") if w]
+    want = [w for arg in a.words for w in arg.split(",") if w]
+    alt_path = os.path.join(ROOT, "tests", "data", "ta_40.txt")
+    alt = None
+    gem_cache = {}
     cache = {}
     summary = []
     for word in want:
         line = next((l for l in score if any(e["word"] == word for e in l["syllables"])), None)
+        src_name = "main"
+        if line is None and os.path.abspath(a.lyrics) != alt_path:
+            if alt is None:
+                alt, _ = dv.build_score(ms.read_lyrics(alt_path), 80, 1, "minor", True)
+            line = next((l for l in alt if any(e["word"] == word for e in l["syllables"])), None)
+            src_name = "ta_40"
         if line is None:
-            print(f"{word}: not in {a.lyrics}"); continue
-        if line["id"] not in cache:
-            cache[line["id"]] = plan_both(line, a.octave)
-        R = cache[line["id"]]
+            print(f"{word}: not in {a.lyrics} (nor tests/data/ta_40.txt)"); continue
+        key = (src_name, line["id"])
+        if key not in cache:
+            cache[key] = plan_both(line, a.octave)
+            if a.geminate_fix == "on":
+                gem_cache[key] = plan_gem(line, a.octave)
+        R = cache[key]
         P0, m0, sc0 = R[False]
         P1, m1, sc1 = R[True]
         f0s, ap, sp = P1["f0s"], P1["ap"], P1["sp"]
@@ -97,8 +165,12 @@ def main():
                   f"{d1['core_ms'][0]:>6.0f}-{d1['core_ms'][1]:<6.0f}{row['cons']:>8.0f} |"
                   f"{v_off:>14.0f} (core {row['core_late_off']:.0f}){scale:>8.2f}{fmt(row['off_scoop']):>8} |"
                   f"{row['lead']:>9.0f}{row['on_vowel']:>11.0f}{fmt(row['on_scoop']):>8}")
+        G = gem_cache.get(key)
+        if G is not None:
+            rows = gem_rows(G[2], idx)
+            print("\n".join(rows) if rows else "  (no geminate / stop cluster in this word)")
         # ---- plot ----
-        fig, axs = plt.subplots(3, 1, figsize=(11, 9))
+        fig, axs = plt.subplots(4 if G is not None else 3, 1, figsize=(11, 12 if G is not None else 9))
         # source window = the source frames this word's syllables use (from the ON plan)
         on_frames = [P1["src"][P1["cons_spans"][i][0]] for i in idx]
         s_lo = int(min(on_frames)) - 10
@@ -149,6 +221,34 @@ def main():
         ax3.set_title("OUTPUT: black = beat (score start_s), dotted = note/vowel start used, "
                       "v = scoop start, orange = consonant (ON, before the beat)", fontsize=9)
         ax3.set_xlabel("ms"); ax3.legend(fontsize=8)
+        if G is not None:                              # 4th panel: output level, geminate fix off/on
+            ax4 = axs[3]
+            P_on, y_on, Pg, y_g, _ = G
+            for P, y, col, lab in ((P_on, y_on, "C0", "onset fix ON"), (Pg, y_g, "C3", "+ geminate fix")):
+                lo = max(0, P["offs"][idx[0]] - 40)
+                hi = min(P["N"], P["cores"][idx[-1]][1] + 10)
+                db = level_db(y, P["N"])
+                tt = (np.arange(lo, hi) + P["t0"] * vr.FPS) * vr.FP
+                ax4.plot(tt, db[lo:hi], color=col, label=f"output level dB, {lab}")
+            T0 = Pg["t0"] * vr.FPS
+            lo, hi = Pg["offs"][idx[0]] - 40, Pg["cores"][idx[-1]][1] + 10
+            for ca, cb in Pg.get("closures", []):
+                if lo <= cb <= hi:
+                    ax4.axvspan((ca + T0) * vr.FP, (cb + T0) * vr.FP, color="grey", alpha=0.3)
+            for fo, _, n in Pg.get("raw", []):
+                if lo <= fo <= hi:
+                    ax4.axvspan((fo + T0) * vr.FP, (fo + n + T0) * vr.FP, color="red", alpha=0.35)
+            for i in idx:
+                if Pg["info"][i].get("gem", (None, None))[1] == "son":
+                    ca, cb = Pg["cons_spans"][i]
+                    ax4.axvspan((ca + T0) * vr.FP, (cb + T0) * vr.FP, color="orange", alpha=0.3)
+            for e in line["syllables"]:
+                if e["word"] == word:
+                    ax4.axvline(e["start_s"] * 1000, color="k", lw=1.5, alpha=0.6)
+            ax4.set_ylim(-90, 0)
+            ax4.set_title("OUTPUT level: grey = stop closure (silence), red = burst copied raw from the TTS, "
+                          "orange = stretched sonorant consonant, black = beat", fontsize=9)
+            ax4.set_xlabel("ms"); ax4.legend(fontsize=8, loc="lower right")
         fig.tight_layout()
         png = os.path.join(a.out, f"{word}.png")
         fig.savefig(png, dpi=90); plt.close(fig)

@@ -35,6 +35,7 @@ def test_tamil_gets_preset():
     rows, used = tp.resolve(a, "ta")
     assert used and (a.octave, a.expression, a.bpm, a.stretch_cap) == (0, "off", 80, 2.0)
     assert (a.svc_pitch_match, a.onset_blend, a.clarity_mix) == ("on", 0.4, 0.15)
+    assert a.geminate_fix == "on"
     assert tp.describe(rows, "ta").startswith("Tamil preset (Tamil): octave 0, expression off, bpm 80, stretch cap 2x")
 
 
@@ -50,6 +51,7 @@ def test_english_keeps_old_defaults():
     rows, used = tp.resolve(a, None)
     assert not used and (a.octave, a.expression, a.bpm, a.stretch_cap) == (-1, "on", None, None)
     assert (a.onset_blend, a.clarity_mix, a.svc_pitch_match) == (0.0, 0.0, "on")
+    assert a.geminate_fix == "off"
 
 
 def test_modes():

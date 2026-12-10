@@ -31,7 +31,7 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   + `tests\test_template.py` (21, synthetic template only) + `tests\test_onset.py` (11)
   + `tests\test_renderers.py` (17, fakes only, both venvs) + `tests\test_asr_retry.py` (9, mocked, all venvs) + `tests\test_voice_match.py` (10, synthetic, both venvs) + `tests\test_svc_cache.py` (8, all venvs)
   + `tests\test_speed_model.py` (10, fixture db, both venvs) + `tests\test_pitch_match.py` (9) + `tests\test_clarity.py` (7)
-  + `tests\test_tamil_preset.py` (5) + `tests\test_ab_pack.py` (7) (all synthetic, both venvs). Test lyric set: tests\data\en_50 / tanglish_50 / ta_40. Decisions of the v3.2 work: docs\DECISIONS.md.
+  + `tests\test_tamil_preset.py` (5) + `tests\test_ab_pack.py` (7) + `tests\test_geminate.py` (9) (all synthetic, both venvs). Test lyric set: tests\data\en_50 / tanglish_50 / ta_40. Decisions of the v3.2 work: docs\DECISIONS.md.
 - `--renderer world|svc|svs` (default world = old call, golden SAME). Heavy models live in a separate
   `.venv_svs` (created 2026-12-08: Python 3.11, torch 2.4.1+cu121 - 2.4.0 needs libomp140 DLL that
   Windows lacks; Seed-VC clone in external\seed-vc, weights in external\seed-vc\checkpoints;
@@ -40,6 +40,9 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 - `--onset-fix on|off` (sing_world, default on): consonant copied 1:1 before the beat, vowel on
   the beat. render_world(onset_fix=False) = old path; check_golden runs with it off.
   Diagnosis: `tools\debug_onsets.py` -> out\debug_onsets\*.png.
+- `--geminate-fix on|off` (default off, Tamil preset on; needs onset fix): Tamil geminates/stop clusters
+  (tamil_prosody.junction) -> silent closure 60-120 ms + burst copied raw from the TTS; ம்ம ல்ல consonant
+  x1.75. Unclear syllable cut -> old mapping. `debug_onsets.py --words சிரிப்பு சத்தம்` shows the spans.
 - Template section map by ear: `analyze --sections-override FILE` (docs/sections_override.example.json).
   Repeats of a group share ONE canonical slot pattern (template `groups[]`, fit uses it).
 - Template analyze extras (torch CPU, demucs, librosa, torchcrepe): `requirements-template.txt`,
@@ -52,11 +55,11 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 |---|---|---|
 | lyricsmith/ (refactor day 1) | the pipeline split into modules; code MOVED unchanged, old files re-export every name (ms.parse, sw.render_world still work). MODULE MAP with file:line in PROJECT_SCAN section 2 | |
 | lyricsmith/lyrics_parser.py | read lyrics, labels, markup, words, syllables | read_lyrics, parse, syllables, build_line, parse_line, show, FUNC, EMOTION, SOUND |
-| lyricsmith/tamil_prosody.py | Tamil front-end v0 (was text_frontend/tamil.py, now a shim) | normalize, split_aksharas, tag, romanize, holdable, hold_index |
+| lyricsmith/tamil_prosody.py | Tamil front-end v0 (was text_frontend/tamil.py, now a shim) | normalize, split_aksharas, tag, romanize, holdable, hold_index, junction(s) |
 | lyricsmith/song_structure.py | stanzas, open/closed line ends, rests | is_closed, line_gap, line_info, split_stanzas, STANZA_GAP |
 | lyricsmith/template_engine/ | template engine v0: analyze.py (ref WAV -> template.json: Demucs, librosa beats/sections, onset slots, crepe contour SHAPE; never notes/lyrics), fit.py (template + [pallavi]/[charanam] lyrics -> normal score.json, DP syllables->slots, new seeded melody), schema.py (validate, forbids note/lyrics keys). Schema: docs/template_schema.md | analyze, fit, validate, align, timings, line_degrees |
 | lyricsmith/melody_generator.py | scales, note helpers, speed levels, squeeze to +-4 st | TONIC, SCALES, midi_hz, LEVELS, BEAT_UNIT, speed_level, squeeze_notes, level_summary |
-| lyricsmith/vocal_renderer.py | WORLD renderer (all of old sing_world except CLI); CACHE = one folder up = Project_LyricSmith/cache | tts_line, analyse, split_syllables, pitch_curve(_expr), plan_line, synth_line, render_world |
+| lyricsmith/vocal_renderer.py | WORLD renderer (all of old sing_world except CLI); CACHE = one folder up = Project_LyricSmith/cache | tts_line, analyse, split_syllables, pitch_curve(_expr), plan_line, synth_line, render_world, stop_spans, plan_geminates, splice_raw |
 | lyricsmith/audio_mixer.py | backing, vocal chain, LUFS/true peak/limiter, master, wav/mp3 writers; SR 44100 + PREVIEW_SR 22050 (= make_song.SR); warn/WARN | backing_audio, vocal_chain, lufs, limit, master, write_wav24, write_wav |
 | lyricsmith/main.py | sing_world CLI (main()); sing_world.py is now a thin wrapper | main |
 | lyricsmith/renderers/ | one interface for singing renderers (2026-12-08): world (render_world, unchanged), svc (WORLD vocal -> workers/svc_worker.py in .venv_svs via job.json; failure = WORLD), svs (placeholder). Licences: LICENSES_MODELS.md | get_renderer, Renderer.render_array/render, SvcRenderer, run_worker |

@@ -7,17 +7,18 @@ Tamil words, at least 2). Fills ONLY the options you did not type:
   bpm 80             room for every akshara
   stretch cap 2x     a line sung > 2x longer than spoken -> slower TTS instead of longer vowels
   svc pitch match on, onset blend 0.4, clarity mix 0.15   (only used by --renderer svc)
+  geminate fix on    ப்ப த்த: silent closure + raw burst; ம்ம ல்ல: longer consonant (needs onset fix)
 Without the preset (English, or --tamil-preset off) the old defaults stay: octave -1,
-expression on, bpm 80, no stretch cap, onset blend 0, clarity mix 0.
+expression on, bpm 80, no stretch cap, onset blend 0, clarity mix 0, geminate fix off.
 """
 import re
 
 from lyricsmith.tamil_prosody import has_tamil
 
 PRESET = {"octave": 0, "expression": "off", "bpm": 80, "stretch_cap": 2.0,
-          "svc_pitch_match": "on", "onset_blend": 0.4, "clarity_mix": 0.15}
+          "svc_pitch_match": "on", "onset_blend": 0.4, "clarity_mix": 0.15, "geminate_fix": "on"}
 DEFAULTS = {"octave": -1, "expression": "on", "bpm": None, "stretch_cap": None,
-            "svc_pitch_match": "on", "onset_blend": 0.0, "clarity_mix": 0.0}
+            "svc_pitch_match": "on", "onset_blend": 0.0, "clarity_mix": 0.0, "geminate_fix": "off"}
 FLAG = {k: "--" + k.replace("_", "-") for k in PRESET}
 
 TANGLISH = set("""

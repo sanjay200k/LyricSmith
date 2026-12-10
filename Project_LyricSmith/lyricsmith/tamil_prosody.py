@@ -152,6 +152,47 @@ def hold_index(tags, heavy_coda_hold=None):
     return None
 
 
+def _onset_cons(syl):
+    """first consonant of a syllable's vowel unit ("" = starts on a vowel)."""
+    us = _units(syl)
+    v = next((u for u in us if u[1] == "V"), None)
+    return v[3] if v else ""
+
+
+def _coda_cons(syl):
+    """last mei consonant after the vowel ("" = open syllable)."""
+    us = _units(syl)
+    vi = next((k for k, u in enumerate(us) if u[1] == "V"), None)
+    if vi is None:
+        return ""
+    cs = [u[3] for u in us[vi + 1:] if u[1] == "C"]
+    return cs[-1] if cs else ""
+
+
+def junctions(word):
+    """--geminate-fix: one entry per syllable boundary of the word (len(syllables) - 1):
+      "gem_stop"     same stop on both sides      ப்|பு  த்|த  க்|க  ட்|ட  ற்|ற  ச்|ச
+      "gem_son"      same sonorant on both sides  ம்|ம  ல்|ல  ன்|ன  ண்|ண  ள்|ள
+      "stop_cluster" stop coda + a different stop onset   ட்|கு (கேட்குது)
+      None           anything else (open syllable, nasal + stop, ...)"""
+    sy = split_aksharas(word)
+    return [junction(a, b) for a, b in zip(sy, sy[1:])]
+
+
+def junction(a, b):
+    """two neighbouring syllables of ONE word -> "gem_stop" | "gem_son" | "stop_cluster" | None."""
+    c, o = _coda_cons(a), _onset_cons(b)
+    if not c or not o:
+        return None
+    if c == o and c in STOP:
+        return "gem_stop"
+    if c == o and c in SONORANT:
+        return "gem_son"
+    if c in STOP and o in STOP:
+        return "stop_cluster"
+    return None
+
+
 def dump_word(word):
     """Debug: 'அம் | மா' style rows."""
     return [f"{t['text']} | {t['length']} | {t['coda_type'] or '-'} | {t['weight']} | {t['romanized']}"

@@ -99,6 +99,10 @@ def main():
     ap_.add_argument("--onset-fix", default="on", choices=["on", "off"],
                      help="on: onset consonants copied unchanged and placed before the beat (vowel on "
                           "the beat), expression starts at vowel onset, 10 ms crossfades (off = old output)")
+    ap_.add_argument("--geminate-fix", default=None, choices=["on", "off"],
+                     help="Tamil geminates (pp tt mm ll) and stop clusters (tk): stop closure = 60-120 ms "
+                          "silence, release burst copied 1:1 from the TTS; sonorant geminate consonant 1.75x "
+                          "longer. Needs --onset-fix on. Default off; Tamil preset on")
     ap_.add_argument("--template", help="template.json (template engine v0): fit the lyrics into its "
                                         "skeleton ([pallavi]/[charanam] tags) instead of the normal score")
     ap_.add_argument("--layout", default="compact", choices=["compact", "full"],
@@ -168,7 +172,7 @@ def main():
                           "total (default 180; 0 = no retries)")
     ap_.add_argument("--tamil-preset", default="auto", choices=["auto", "on", "off"],
                      help="auto (default) = Tamil script or Tanglish lyrics get: octave 0, expression off, "
-                          "bpm 80, stretch cap 2x, svc pitch match on, onset blend 0.4, clarity mix 0.15. "
+                          "bpm 80, stretch cap 2x, svc pitch match on, onset blend 0.4, clarity mix 0.15, geminate fix on. "
                           "Options you type always win. off = old defaults")
     ap_.add_argument("--stretch-cap", type=float, default=None,
                      help="a line sung more than N x longer than the TTS says it -> ask edge-tts to speak "
@@ -267,11 +271,13 @@ def main():
     elif a.gamaka:
         warn("--gamaka ignored: needs --expression on")
     print(f"singing {len(score)} lines with {a.voice} (WORLD, expression {a.expression}, onset fix {a.onset_fix}"
+          f"{', geminate fix on' if a.geminate_fix == 'on' else ''}"
           f"{' + gamaka' if expr and a.gamaka else ''}"
           f"{'' if a.renderer == 'world' else ', renderer ' + a.renderer}), wait...")
     if a.renderer == "world":                    # unchanged path (golden stays SAME)
+        gkw = {"geminate_fix": True} if a.geminate_fix == "on" else {}   # off = the exact old call
         dry = render_world(score, a.voice, a.octave, a.formant, a.seed, expr, onset_fix=a.onset_fix == "on",
-                           stretch_cap=a.stretch_cap)
+                           stretch_cap=a.stretch_cap, **gkw)
     else:
         from lyricsmith.renderers import get_renderer
         kw = {}
@@ -321,7 +327,8 @@ def main():
             warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(
             score, a.voice, octave=a.octave, formant=a.formant, seed=a.seed, expr=expr,
-            onset_fix=a.onset_fix == "on", tag=a.tag, stretch_cap=a.stretch_cap)
+            onset_fix=a.onset_fix == "on", tag=a.tag, stretch_cap=a.stretch_cap,
+            **({"geminate_fix": True} if a.geminate_fix == "on" else {}))
     if expr is not None:
         print("expression:", expr.summary())
     st = vocal_chain(dry)

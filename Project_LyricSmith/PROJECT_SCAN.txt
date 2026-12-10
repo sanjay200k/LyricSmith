@@ -602,6 +602,37 @@ date        commit   item                                                     fi
                        P["ablate"] == "speechpitch" (key absent = old path, golden
                        SAME). B expression auto = off for Tamil/Tanglish (preset).
                        Packs: out\ab\abl_ta (8 lines from ab_ta), out\ab\abl_en (7).
+2026-12-10  (this)      CLEAR WHERE IT MATTERS PHASE 1 - GEMINATE + CLUSTER FIX       lyricsmith\tamil_prosody.py
+                       (WORLD stage, Tamil). Phase-0 ratings (Downloads\ab.csv):      lyricsmith\vocal_renderer.py
+                       natural G_svc 2.86 / B_world 1.88 / E_resynth 1.25; lines 7-8  lyricsmith\renderers\world.py
+                       clear in A_tts (5) but 1-3 in B..G. NEW --geminate-fix on|off   lyricsmith\main.py
+                       (default off; Tamil preset on; needs --onset-fix on, else a     lyricsmith\tamil_preset.py
+                       warning). tamil_prosody.junction(a, b) / junctions(word):       tools\debug_onsets.py
+                       gem_stop (ப்|பு த்|த) / gem_son (ம்|ம ல்|ல) / stop_cluster       NEW tests\test_geminate.py (9)
+                       (ட்|கு) inside one word; score unchanged. plan_line_fix:        tests\test_tamil_preset.py
+                       stop: stop_spans() = FIRST quiet run (low-band energy 20 dB
+                       under both vowel peaks) between the vowel cores; syllable i
+                       keeps only its release (coda up to the closure), closure =
+                       true silence clip(0.2 x median syllable, 60, 120 ms) taken
+                       from note i's tail (vowel i >= 30 ms), burst (<= 50 ms) copied
+                       from the TTS samples 1:1 after WORLD synthesis (splice_raw, 2 ms
+                       edges, x the plan gain), vowel j on the beat. Fallback = old
+                       mapping when the cut looks wrong (closure > 150 ms after vowel
+                       i, another vowel before it, or > 70 ms closure->vowel j).
+                       sonorant: coda i x1.75 (map_syllable coda_scale) and onset j
+                       x1.75 (lead cap 2 x CONS_MAX); murmur not found (ல் is
+                       vowel-like) -> the vowel-strength dip at the cut is used.
+                       Stats line per render "geminate fix: N stop, M sonorant, K
+                       cluster, F fallback, S short closure". debug_onsets: --words
+                       space or comma separated, fallback lookup in ta_40.txt,
+                       --geminate-fix on|off, 4th panel = output level fix off/on
+                       (grey closure, red raw burst, orange sonorant). Fix off = old
+                       renderer byte-identical (sha checked vs HEAD on ta_40 lines
+                       1-8, onset on/off, expression on/off); golden SAME.
+                       Whisper-medium CER (tools\eval_svc.py --compare, ta_40 1-8,
+                       WORLD): fix off 0.272, fix on 0.344; noise baseline (same
+                       setting, seed 1 vs 2) 0.272 vs 0.341 -> inside the noise
+                       (per line up to +-0.33). Listening pack out\gem_check\.
 
 ======================================================================
 2. TREE
@@ -645,6 +676,9 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   tests\test_expression.py   18 tests: expression limits per rule, determinism, --expression off = old
   tests\test_onset.py        11 tests: onset_consonant, 1:1 consonant copy, leads, cut crossfade,
                              voiced-consonant glide, --onset-fix off = old render, on = deterministic
+  tests\test_geminate.py      9 tests: junction tags, stop_spans (+ wrong-cut fallbacks), coda/burst
+                             planning, raw splice 1:1, sonorant coda scale, lead caps, tamil_one
+                             closure = silence, --geminate-fix off = identical (both venvs)
   tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
   tests\test_template.py     21 tests: schema valid/invalid/forbidden keys, fit on a tiny SYNTHETIC
                              template (no real song), warnings, repeat reuse, DP, CLI --template,
@@ -661,7 +695,8 @@ MODULE MAP (refactor day 1; name:line in the new file; old modules re-export the
   lyricsmith\tamil_prosody.py  (158 lines; from text_frontend/tamil.py (whole file))
     consts: HEAVY_CODA_HOLD PULLI AYTHAM ZW VOWELS SIGNS KURIL NEDIL CONS SONORANT STOP
     has_tamil:37 normalize:41 _units:49 split_aksharas:71 romanize:87 tag:99
-    syllables_tagged:123 holdable:127 hold_index:136 dump_word:155
+    syllables_tagged:123 holdable:127 hold_index:136 _onset_cons:155 _coda_cons:162
+    junctions:172 junction:182 dump_word:196   (geminate tags, 2026-12-10)
   lyricsmith\song_structure.py  (56 lines; from make_song + fit_template)
     consts: STANZA_GAP
     is_closed:13 line_gap:25 line_info:30 split_stanzas:40
@@ -698,6 +733,11 @@ MODULE MAP (refactor day 1; name:line in the new file; old modules re-export the
     synth_line:712 render_line:748 breath_noise:754 add_breaths:769
     add_phrase_breaths:781 render_world:794 check_range:828 split_test:840
     frame_report:855
+    (line numbers above are from the refactor; 2026-12-10 geminate fix added: consts GEM_CLOSURE
+     GEM_CLOSURE_FRAC GEM_QUIET_DB GEM_BURST_MAX GEM_SON_SCALE VOWEL_MIN GEM_PRE_MAX GEM_PRE_VOWEL
+     GEM_POST_MAX RAW_RAMP_S; map_syllable:393 (coda_scale) map_syllable_fix:441 stop_spans:453
+     consonant_leads:488 (caps) plan_geminates:734 new_gem_stats:778 plan_line_fix:782 synth_line:902
+     splice_raw:944 render_line:961 render_world:1011 (geminate_fix); file now 1098 lines)
   lyricsmith\audio_mixer.py  (362 lines; from sing_world + make_song)
     consts: SR PREVIEW_SR WARN COMBS ALLP ROMAN
     warn:27 peaking:33 env_follow:40 block_db:51 deess:57 compress:69 _comb:78 _allpass:91
@@ -886,7 +926,12 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --onset-blend 0..1  WORLD consonant crossfaded in at word starts after SVC (Tamil preset 0.4)
   --clarity-mix 0..0.3  WORLD vocal > 2 kHz under the SVC vocal (Tamil preset 0.15)
   --tamil-preset auto|on|off  default auto (Tamil script / Tanglish): octave 0, expression off,
-                    bpm 80, stretch cap 2, pitch match on, onset blend 0.4, clarity mix 0.15
+                    bpm 80, stretch cap 2, pitch match on, onset blend 0.4, clarity mix 0.15,
+                    geminate fix on
+  --geminate-fix on|off  default off (Tamil preset on; needs --onset-fix on). Tamil geminate /
+                    stop cluster: closure = 60-120 ms silence (0.2 x median syllable), burst copied
+                    1:1 from the TTS, vowel on the beat; sonorant geminate (ம்ம ல்ல) consonant
+                    x1.75 (time from the vowel before). Unclear cut -> old mapping (counted).
   --out-dir DIR     all outputs here (default out\<tag>\; '.' = current folder)
   --svc-retry-budget-s S  total seconds for clarity retries (default 180)
   --stretch-cap N   sung line > N x spoken length -> slower edge-tts (to -50 %); default off
@@ -933,9 +978,12 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
 --- tests\test_onset.py   .venv311\Scripts\python.exe tests\test_onset.py
   no flags. 11 tests ("N/11 passed"). Render tests SKIP if tamil_one is not in cache\.
 --- tools\debug_onsets.py   .venv311\Scripts\python.exe tools\debug_onsets.py
-  --words W1,W2 (default 5 words of tests\data\tamil_listen5.txt) --lyrics FILE
-  --out DIR (default out\debug_onsets) --octave N (default -1). Prints per syllable:
-  source consonant/core spans, OFF vowel delay after the beat + scoop, ON lead + scoop.
+  --words W1,W2 or W1 W2 (default 5 words of tests\data\tamil_listen5.txt; a word not in --lyrics
+  is looked up in tests\data\ta_40.txt) --lyrics FILE
+  --out DIR (default out\debug_onsets) --octave N (default -1) --geminate-fix on|off (default on).
+  Prints per syllable: source consonant/core spans, OFF vowel delay after the beat + scoop, ON
+  lead + scoop; with the geminate fix also closure / raw burst / sonorant spans (ms) and a 4th
+  PNG panel (output level, fix off vs on).
 --- tests\test_template.py   .venv311\Scripts\python.exe tests\test_template.py
   no flags. 21 tests ("N/21 passed"). No audio, no network, no real song.
 --- tests\test_tamil.py   .venv311\Scripts\python.exe tests\test_tamil.py
