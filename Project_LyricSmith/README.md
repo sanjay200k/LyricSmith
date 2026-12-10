@@ -1,7 +1,23 @@
 # LyricSmith
 
-Turns lyrics into a sung vocal with rules + templates + a TTS voice. No ML model.
-Lyrics -> score (notes, times, volumes) -> TTS line re-sung by the WORLD vocoder -> mix.
+Turns lyrics into a sung vocal: rules + templates plan every syllable, a TTS voice says each line, the WORLD
+vocoder sings it; optionally Seed-VC (`--renderer svc`) gives it a singer's voice colour. Full guide:
+`docs\LyricSmith_Guide.pdf` (v3.7). Status: English works; Tamil works with WORLD; Tamil with SVC is not clear yet.
+
+## Quick start (PowerShell, from this folder)
+
+```powershell
+.venv311\Scripts\python.exe tools\doctor.py                                   # 1 setup check (OK / FIX)
+.venv311\Scripts\python.exe tools\check_golden.py                             # 2 must print SAME
+.venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --tag _en1          # 3 English song
+start out\en1\sing_world_en1.wav                                               # 4 play it
+.venv311\Scripts\python.exe sing_world.py --lyrics songs\tamil_song.txt --dump-syllables   # 5 Tamil syllables
+.venv311\Scripts\python.exe sing_world.py --lyrics songs\tamil_song.txt --voice ta-IN-PallaviNeural --tag _ta1  # 6
+start out\ta1\sing_world_ta1.wav                                               # 7 play it
+.venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --renderer svc --voice-name test2 --tag _en1svc  # 8 SVC (GPU)
+.venv_svs\Scripts\python.exe workers\svc_worker.py --stop                       # 9 stop the SVC server when done
+.venv311\Scripts\python.exe docs\check_guide.py                               # 10 docs match the code
+```
 
 ## Setup (Windows, PowerShell, no admin)
 
@@ -18,15 +34,15 @@ edge-tts needs internet the first time a line is sung; results are cached in `ca
 ## Run
 
 ```powershell
-# best voice: WORLD re-sung TTS  -> sing_world_w1.wav/.mid/.lrc, score_w1.json, delivery_w1.txt
+# best voice: WORLD re-sung TTS  -> out\w1\sing_world_w1.wav/.mid/.lrc, score_w1.json, delivery_w1.txt
 .venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w1
 .venv311\Scripts\python.exe sing_world.py --lyrics sing.txt --bpm 80 --tag _w1b --backing
 
 # play it
-(New-Object Media.SoundPlayer "$PWD\sing_world_w1.wav").PlaySync()
+start out\w1\sing_world_w1.wav
 
 # measure it (pitch error, voiced %, true peak, LUFS, frame counts)
-.venv311\Scripts\python.exe eval_voice.py sing_world_w1.wav score_w1.json --frames bright,little
+.venv311\Scripts\python.exe eval_voice.py out\w1\sing_world_w1.wav out\w1\score_w1.json --frames bright,little
 ```
 
 Useful `sing_world.py` flags:
@@ -48,7 +64,7 @@ Older tools (also run in `.venv311`, or in the old `.venv` with only numpy):
 .venv311\Scripts\python.exe delivery.py  --lyrics sing.txt --bpm 80 --tag _s1     # rules report + preview
 .venv311\Scripts\python.exe sing_voice.py --lyrics sing.txt --bpm 80 --tag _v1    # old word-by-word TTS
 .venv311\Scripts\python.exe fit_template.py --lyrics sing.txt --tag _f1 [--sing --backing]
-.venv311\Scripts\python.exe export.py score_w1.json --bpm 80 --octave -1          # .mid + .lrc only
+.venv311\Scripts\python.exe export.py out\w1\score_w1.json --bpm 80 --octave -1          # .mid + .lrc only
 ```
 
 All outputs go to the **current folder**. Tip: `cd out` and call `..\sing_world.py`.
@@ -63,7 +79,7 @@ All outputs go to the **current folder**. Tip: `cd out` and call `..\sing_world.
 | `word^` / `word_` | louder (+4 dB) / softer (-4 dB). A `_` inside a word is kept |
 | `\|` | short pause (0.4 beat) |
 | `word...` | long pause (0.9 beat) |
-| `[slow] [fast]` at line start | whole line x1.5 longer / x0.7 shorter |
+| `[slow] [fast]` at line start | every syllable one speed level slower / faster |
 | `[loud] [soft] [whisper]` at line start | whole line +5 / -5 / -8 dB (whisper is breathy) |
 | blank line | new stanza: an extra 1 beat rest |
 | `Male:` `Females :` `Male Part` | role label (needs `:` or `Part`) |
