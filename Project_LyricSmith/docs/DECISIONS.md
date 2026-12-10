@@ -1,7 +1,8 @@
 # Decision log (v3.2 work, 2026-12-09 onward)
 
-Choices made without asking, because they can be undone. Older decisions: guide chapter 21.
-Phase 8 copies these rows into the guide.
+Choices made without asking (or the owner's choice, where it says so), because they can be undone.
+Older decisions (before v3.2): guide section 15.10. The guide build copies every dated row below into
+section 15.10 (`docs/guide_gen.py:decisions_table`), so this file is the only place to edit them.
 
 | Date | Phase | Decision | Why | Undo |
 |---|---|---|---|---|
@@ -60,3 +61,8 @@ Phase 8 copies these rows into the guide.
 | 2026-12-10 | final-1 | Cache key v3 adds the preset name | owner asked for every setting in the key; harmless (same numbers under another name = a miss) | - |
 | 2026-12-10 | final-2 | Final pack B = preset with focus off + expression off (owner); F = better of D/E by mean word DTW (within 2 %: bursts kept), + light expression | the plain preset already has focus 0.7 = E | `tools/ab_final.py` |
 | 2026-12-10 | final-3 | `check_recording.py` limits: peak < -6 dBFS, 0 % clipped frames (incl. flat tops of a turned-down take), noise floor <= -60 dBFS and SNR >= 25 dB, 30-60 s singing; sample rate and echo warn only | owner's limits; echo is a hint (no room model) | `LIMITS` in the tool |
+| 2026-12-10 | focus-1 | fp32 is the default precision for `fast` and `balanced`, fp16 only for `best` (`svc_settings.FP16_DEFAULT`) | measured on the GTX 1650, 8 Tamil lines, 25 steps: fp32 115.5 s vs fp16 379.4 s, peak VRAM 2251 vs 2392 MB, word DTW 5.463 vs 5.460 (same quality) | `--svc-fp16 on` |
+| 2026-12-10 | docs-1 | Model options after Seed-VC zero-shot, ranked: (1) own clean voice, (2) Seed-VC fine-tune on it (GPL-3.0, already installed), (3) RVC v2 (MIT; training guides list 8 GB VRAM minimum, 4 GB tight), (4) so-vits-svc 4.1 (AGPL-3.0, many shared weights non-commercial), (5) FreeSVC (weights CC BY-NC-SA). Recommendation: fine-tune Seed-VC once own recordings pass `check_recording.py`. No published Tamil evidence was found for any option | the reference voice limits colour and articulation more than the model; no new framework is needed for option 2 | research only; nothing installed, any training needs the owner's OK |
+| 2026-12-10 | docs-1 | Guide v3.7: 15 chapters in the owner's order; the flag, tool, test, decision and code-file tables are generated at build time (`docs/guide_gen.py`); hand-typed function line numbers removed (they go stale); `docs/check_guide.py` fails on any flag-table / `--help` mismatch | generated tables cannot drift from the code | `GUIDE_VERSION` in `docs/build_guide.py` |
+| 2026-12-10 | docs-1 | Recording distance in the guide: about 30 cm (owner), move to 10-20 cm if `check_recording.py` says too noisy (the tool's own fix text says 10-20 cm) | both kept: 30 cm is the starting point, the tool's advice is the fix | edit chapter 8 |
+| 2026-12-10 | docs-1 | Missing measurements are written "not measured", unrated packs "ratings pending"; the build stops on an unknown number | no guessed numbers in the docs | the `|nm` marker on a number in the guide source |
