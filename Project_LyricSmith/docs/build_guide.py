@@ -20,6 +20,9 @@ Steps: 1) draw 7 flowcharts with matplotlib -> docs/img/*.png
 """
 import datetime, glob, json, os, re, shutil, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guide_gen as gg   # generated tables: flags, tools, tests, files, ratings, results (docs/guide_gen.py)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MD = os.path.join(HERE, "LyricSmith_Guide.md")
@@ -28,11 +31,11 @@ PREV_PDF = os.path.join(HERE, "LyricSmith_Guide_prev.pdf")
 NUMBERS = os.path.join(HERE, "guide_numbers.json")   # snapshot of every number the guide uses
 IMG = os.path.join(HERE, "img")
 EVAL = os.path.join(ROOT, "out", "eval")
-GUIDE_VERSION = "3.6"   # raise when the guide changes (cover + footer)
+GUIDE_VERSION = "3.7"   # raise when the guide changes (cover + footer)
 H1_SIZE = 18            # chapter title size; check_headings() fails the build if a title would wrap
 CODE_SIZES = [8.0 - 0.2 * k for k in range(9)]   # code font 8.0 .. 6.4 pt: largest size where every line fits
 MAX_IMG_H = 430         # points; keeps a picture + its text on one page
-NOT_MEASURED = "not measured yet"
+NOT_MEASURED = "not measured"
 # Placeholders that must never reach the PDF (check_placeholders fails the build).
 # Whole-word TODO (TODO_TAMIL.md is a file name, not a placeholder); "??" only outside `code`.
 PLACEHOLDER = re.compile(r"\[\[[^\]]*\]\]|\bTBD\b|\bTODO\b|\bFIXME\b|\bXXX\b|<placeholder>|\{\{|\}\}", re.I)
@@ -147,6 +150,11 @@ def collect_numbers():
         tables[tag] = rows
         if d.get("f_pick"):
             n[f"final.{tag}.f_pick"] = d["f_pick"]["winner"]
+    gen = {}
+    gg.ratings(n, gen)
+    gg.results(n, gen)
+    gg.test_counts(n)
+    tables["_gen"] = gen
     if n:
         with open(NUMBERS, "w", encoding="utf-8") as f:
             json.dump({"made": datetime.date.today().isoformat(), "numbers": n, "tables": tables}, f,
@@ -198,6 +206,11 @@ def make_tables(tables):
                                                else [NOT_MEASURED] * 3))
         out["bench"] = md_table(["precision", "steps", "convert s (19.11 s song)", "RTF (convert / song length)",
                                  "peak VRAM MB"], body)
+    out.update(tables.get("_gen") or {})
+    out["flags"], nflags = gg.flags_table()
+    out["tools"] = gg.tools_table()
+    out["tests"], _ = gg.tests_table()
+    out["decisions"] = gg.decisions_table()
     return out
 
 
@@ -216,6 +229,8 @@ def expand_numbers(md_text, nums, tables):
 
     def rep(m):
         key, nm = m.group(1).strip(), m.group(2)
+        if key.startswith("section:files:"):
+            return gg.files_section(key.split(":", 2)[2])[0]
         if key.startswith("table:"):
             t = tabs.get(key[6:])
             if t is None:
@@ -371,21 +386,21 @@ def draw_all():
         ("sing_X.wav", "render_sung\n(+ backing_audio)"),
     ], os.path.join(IMG, "delivery.png"), 4, "Delivery path (fit_template -> delivery -> sing_voice)")
     draw_flow([
-        ("lyrics .txt", "Tamil / English\nsongs/, samples/"),
-        ("plan + score.json", "build_score\nor template fit"),
-        ("WORLD vocal", "render_world\n(= the fallback)"),
-        ("pitch match", "pitch_gap.plan_match\noctave first (> 4 st)"),
-        ("job.json", "out/svc_work/<tag>/\ndry_world.wav + chunks"),
-        ("svc_worker", ".venv_svs (torch)\nserver or one-shot"),
-        ("Seed-VC", "balanced: 25 steps,\ncfg 0.9, 2 lines/chunk"),
-        ("cache + seed", "out/cache/svc\nseed 1234 + chunk start"),
-        ("clarity retry", "whisper-small CPU\nbudget 180 s"),
-        ("crossfade join", "equal-power\nover the overlap"),
-        ("onset blend +\nclarity mix", "clarity.py\nTamil 0.4 / 0.15"),
-        ("pause gate", "WORLD silent >= 150 ms\n-> silent here too"),
+        ("lyrics .txt", "Tamil / English /\nTanglish"),
+        ("language + preset", "tamil_preset.detect\nresolve (typed flags win)"),
+        ("one TTS voice", "edge-tts, one voice\nper song (ta-IN for Tamil)"),
+        ("delivery plan", "delivery.build_score\nfast/normal/slow/hold"),
+        ("WORLD vocal", "render_world: pitch + time\nexpression light, geminate"),
+        ("pitch match", "pitch_gap.plan_match\n-12 st for test2"),
+        ("job.json", "out/svc_work/<tag>/\n(raw: WSOLA TTS input)"),
+        ("Seed-VC", "svc_worker (.venv_svs)\nbalanced 25 / 0.9 / 2, fp32"),
+        ("voice gate", "speaker + pitch per chunk\nretry ladder, never raw TTS"),
+        ("join + level step", "40 ms crossfade, chained\nper-chunk level match"),
+        ("focus clarity", "importance map, per-word\nmask (shifted WORLD)"),
+        ("pause gate + peak", "silent where WORLD is\nsilent; peak 0.9"),
         ("vocal chain + master", "audio_mixer\n-14 LUFS, -1 dBTP"),
-        ("out/<tag>/", "sing_world<tag>.wav\nmp3 mid lrc score"),
-    ], os.path.join(IMG, "svc.png"), 4, "SVC renderer (--renderer svc): WORLD vocal -> Seed-VC -> wav")
+        ("out/<tag>/", "sing_world<tag>.wav\nmp3 mid lrc render.json"),
+    ], os.path.join(IMG, "svc.png"), 4, "How a song is made now (--renderer svc; WORLD stops after box 5)")
     draw_flow([
         ("lyrics", "a .txt file\nTamil / English / Tanglish"),
         ("plan", "speed level per syllable\nfast normal slow hold"),
@@ -398,12 +413,12 @@ def draw_all():
     ], os.path.join(IMG, "flow.png"), 4, "Lyrics -> plan -> voice -> SVC -> mix -> files", mono=False)
     draw_flow([
         ("--renderer svc", "setup check: .venv_svs,\nSeed-VC, reference"),
-        ("SVC server", "--svc-server auto/start:\nmodels already loaded"),
+        ("SVC server", "auto/start: models loaded;\nrestarts if code changed"),
         ("one-shot worker", "no server: a new process\nloads the models first"),
-        ("out of memory?", "1) fewer steps"),
-        ("still out of memory?", "2) shorter chunks"),
-        ("still out of memory?", "3) CPU (very slow)"),
-        ("failed / silent?", "warning printed:\n'using the WORLD vocal'"),
+        ("out of memory?", "fewer steps, then\nshorter chunks, then CPU"),
+        ("voice gate fails?", "1) new seed 2) fewer steps\n3) other precision 4) split"),
+        ("still fails?", "that chunk = pitch-moved\nWORLD vocal + warning"),
+        ("worker failed?", "warning printed:\n'using the WORLD vocal'"),
         ("WORLD vocal", "you always get a song"),
     ], os.path.join(IMG, "fallback.png"), 4, "Fallback chain: what happens when something fails", mono=False)
     draw_flow([
@@ -685,6 +700,8 @@ def styles():
                              textColor=blue, spaceBefore=4, spaceAfter=10, keepWithNext=1)
     S["h2"] = ParagraphStyle("h2", fontName="Body-Bold", fontSize=13, leading=18, textColor=blue,
                              spaceBefore=10, spaceAfter=6, keepWithNext=1)
+    S["h3"] = ParagraphStyle("h3", fontName="Body-Bold", fontSize=11, leading=15, textColor=blue,
+                             spaceBefore=8, spaceAfter=4, keepWithNext=1)
     S["note"] = ParagraphStyle("note", fontName="Body", fontSize=8, leading=10, textColor=blue,
                                spaceBefore=-6, spaceAfter=8)
     S["cell"] = ParagraphStyle("cell", fontName="Body", fontSize=8.5, leading=11, textColor=black)
@@ -824,8 +841,10 @@ def make_table(rows, S, avail):
     widths = [avail * x / tot for x in w]
     if rows[0][0].startswith("Function (line)"):        # section 4 function tables
         widths = [avail * f for f in (0.19, 0.16, 0.12, 0.26, 0.27)]
+    if rows[0][0].startswith("Function :line"):         # generated file tables (guide_gen.files_section)
+        widths = [avail * f for f in (0.2, 0.22, 0.33, 0.25)]
     data = []
-    func_table = rows[0][0].startswith("Function (line)")
+    func_table = rows[0][0].startswith(("Function (line)", "Function :line"))
     for k, r in enumerate(rows):
         r = (r + [""] * ncol)[:ncol]
         if func_table and k:          # long call-site paths: allow a line break after "/"
@@ -937,6 +956,10 @@ def md_to_flowables(text, S, avail):
             flush()
             out.append(para(s[4:], S, "h2", link=False)); out[-1]._toc = (2, s[4:])
             out[-1]._anchor = anchor_of(s[4:])
+            i += 1; continue
+        if s.startswith("#### "):
+            flush()
+            out.append(para(s[5:], S, "h3", link=False))
             i += 1; continue
         if s.startswith(">"):
             flush(); buf = []
@@ -1124,19 +1147,17 @@ def build():
              Paragraph(f"Date: {today}", S["coversub"]),
              Paragraph(f"Code: git <font face='Mono'>{h}</font> (branch {branch})", S["coversub"]),
              Spacer(1, 14),
-             Paragraph("<b>Part A - For everyone</b> (plain English): what LyricSmith is, what works and "
-                       "what does not, quick start, Tamil songs, your own voice, every setting, problems and fixes.",
-                       S["body"]),
-             Paragraph("<b>Part B - For developers</b>: architecture, delivery engine, renderers, Tamil preset, "
-                       "evaluation, tools, tests, CLI index, decision log, roadmap, changelog.", S["body"]),
-             Paragraph("<b>Part C - Reference appendix</b>: file by file, data formats, Tamil front-end, audio, "
-                       "expression, onset fix, template engine. <b>Glossary</b> at the end.", S["body"]),
+             Paragraph("<b>Part 1 - For everyone</b> (chapters 1-10, plain English): summary, how it works, "
+                       "what changed, what was upgraded, why Tamil is hard, results, how to run, recording, "
+                       "judging by ear, problems and fixes.", S["body"]),
+             Paragraph("<b>Part 2 - Reference</b> (chapters 11-15): status and limits, roadmap, safety, glossary, "
+                       "and the appendix (every flag, tool, test and code file, generated from the code).", S["body"]),
              Spacer(1, 8),
              Paragraph("Commands: a long command is broken at a space and the line ends with a backtick "
                        "(<font face='Mono'>`</font>); PowerShell reads it as one command, so you can copy it "
                        "as it is. The .md file has every command on one line.", S["body"]),
              Paragraph("Every number comes from a result file on disk (<font face='Mono'>docs\\guide_numbers.json"
-                       "</font> lists them). Missing = \"not measured yet\".", S["body"]),
+                       "</font> lists them). Missing = \"not measured\"; no listener ratings yet = \"ratings pending\".", S["body"]),
              Paragraph("Rebuild: <font face='Mono'>.venv311\\Scripts\\python.exe docs\\build_guide.py</font>",
                        S["body"]),
              NextPageTemplate("normal"), PageBreak(),
