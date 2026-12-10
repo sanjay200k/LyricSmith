@@ -27,6 +27,13 @@ TARGET_LUFS = -23.0
 PEAK_DB = -1.0
 STAGES = [("1_tts", "raw TTS"), ("2_world", "WORLD"), ("3_svc_raw", "SVC raw"), ("4_svc_final", "SVC final")]
 STAGE_FILES = {"2_world": "dry_world.wav", "3_svc_raw": "svc_out.wav", "4_svc_final": "svc_final.wav"}
+RATE = ("clear", "voice")
+ABL_RATE = ("natural", "clear")
+RATE_HELP = {
+    RATE: "Rate <b>clear</b> (can you hear every word?) and <b>voice</b> (does it sound like the target singer?)",
+    ABL_RATE: "Rate <b>natural</b> (human, not robotic? A = plain speech is the natural reference) and "
+              "<b>clear</b> (can you hear every word?)",
+}
 
 
 # ---------- pure helpers ----------
@@ -87,10 +94,15 @@ def line_text(ln):
                                                      if s.get("t") != "~"))
 
 
-def build_pack(score, stage_audio, tts_fn, out_dir, meta=None):
+def build_pack(score, stage_audio, tts_fn, out_dir, meta=None, stages=None, line_fns=None, rate=None):
     """score = list of lines; stage_audio = {stage: (y, sr) or None} for stages 2-4 (song timeline);
     tts_fn(line) -> (y, sr) or None (stage 1). Writes the wavs + index.html + ab.csv + pack.json.
+    stages = [(id, label)] columns (default STAGES); line_fns = {id: fn(line) -> (y, sr) or None}
+    for columns rendered per line (ablation); rate = the two 1-5 rating names (default clear, voice).
     -> list of rows {line, text, stage, file, lufs_in, lufs_out, peak_capped}."""
+    cols = stages or STAGES
+    line_fns = line_fns or {}
+    rate = tuple(rate or RATE)
     from lyricsmith.renderers import job as jb
     from lyricsmith.renderers.svc import line_chunks
     os.makedirs(out_dir, exist_ok=True)
@@ -103,9 +115,15 @@ def build_pack(score, stage_audio, tts_fn, out_dir, meta=None):
     rows, missing = [], sorted(s for s, v in stages.items() if v is None)
     for k, (ln, (a, b)) in enumerate(zip(sung, chunks), 1):
         text = line_text(ln)
-        for st, _ in STAGES:
-            if st == "1_tts":
-                got = tts_fn(ln) if tts_fn else None
+        for st, _ in cols:
+            if st in line_fns or st == "1_tts":
+                fn = line_fns.get(st, tts_fn)
+                try:
+                    got = fn(ln) if fn else None
+                except Exception as ex:                  # one failed variant must not kill the pack
+                    print(f"  line {k} {st} failed: {type(ex).__name__}: {ex}")
+                    got = None
+                    missing.append(f"{st}@{k}")
                 clip = None if got is None else jb.resample(np.asarray(got[0], dtype=np.float64), got[1], SR)
             else:
                 y = stages.get(st)
@@ -117,39 +135,43 @@ def build_pack(score, stage_audio, tts_fn, out_dir, meta=None):
                 write_wav16(os.path.join(out_dir, name), clip)
                 row.update(info, file=name)
             rows.append(row)
-    write_html(os.path.join(out_dir, "index.html"), rows, meta or {})
-    write_csv(os.path.join(out_dir, "ab.csv"), rows)
+    write_html(os.path.join(out_dir, "index.html"), rows, meta or {}, cols, rate)
+    write_csv(os.path.join(out_dir, "ab.csv"), rows, rate)
     with open(os.path.join(out_dir, "pack.json"), "w", encoding="utf-8") as f:
         json.dump({"meta": meta or {}, "missing_stages": missing, "target_lufs": TARGET_LUFS,
-                   "rows": rows}, f, ensure_ascii=False, indent=2)
+                   "stages": [list(c) for c in cols], "rate": list(rate), "rows": rows},
+                  f, ensure_ascii=False, indent=2)
     return rows
 
 
-def write_csv(path, rows):
+def write_csv(path, rows, rate=None):
+    rate = tuple(rate or RATE)
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["line", "text", "stage", "clear", "voice", "notes"])
+        w.writerow(["line", "text", "stage", rate[0], rate[1], "notes"])
         for r in rows:
             w.writerow([r["line"], r["text"], r["stage"], "", "", ""])
 
 
-def write_html(path, rows, meta):
+def write_html(path, rows, meta, stages=None, rate=None):
+    stages, rate = stages or STAGES, tuple(rate or RATE)
+    r0, r1 = rate
     lines = {}
     for r in rows:
         lines.setdefault(r["line"], {"text": r["text"], "cells": {}})["cells"][r["stage"]] = r
     opts = "".join(f"<option>{v}</option>" for v in ["", 1, 2, 3, 4, 5])
-    head = "".join(f"<th>{html.escape(lab)}<br><small>{st}</small></th>" for st, lab in STAGES)
+    head = "".join(f"<th>{html.escape(lab)}<br><small>{st}</small></th>" for st, lab in stages)
     body = []
     for k in sorted(lines):
         cells = []
-        for st, _ in STAGES:
+        for st, _ in stages:
             r = lines[k]["cells"].get(st, {})
             if r.get("file"):
                 audio = f'<audio controls preload="none" src="{html.escape(r["file"])}"></audio>'
             else:
                 audio = '<span class="miss">missing</span>'
-            cells.append(f'<td>{audio}<div class="r">clear <select data-k="{k}|{st}|clear">{opts}</select>'
-                         f' voice <select data-k="{k}|{st}|voice">{opts}</select></div></td>')
+            cells.append(f'<td>{audio}<div class="r">{r0} <select data-k="{k}|{st}|{r0}">{opts}</select>'
+                         f' {r1} <select data-k="{k}|{st}|{r1}">{opts}</select></div></td>')
         body.append(f'<tr><td>{k}</td><td class="t">{html.escape(lines[k]["text"])}</td>{"".join(cells)}'
                     f'<td><textarea data-k="{k}|notes" rows="3"></textarea></td></tr>')
     info = html.escape(json.dumps(meta, ensure_ascii=False))
@@ -162,8 +184,8 @@ th{{background:#f3f3f3}} td.t{{max-width:18em}} audio{{width:13em}} .r{{font-siz
 .miss{{color:#a00}} textarea{{width:14em}} small{{color:#666;font-weight:normal}} code{{font-size:.85em}}
 </style></head><body>
 <h1>Listening pack</h1>
-<p>Same line, four stages, same loudness ({TARGET_LUFS:g} LUFS). Rate <b>clear</b> (can you hear every word?)
-and <b>voice</b> (does it sound like the target singer?) from 1 (bad) to 5 (good).
+<p>Same line, {len(stages)} versions, same loudness ({TARGET_LUFS:g} LUFS). {RATE_HELP.get(rate, "Rate")}
+from 1 (bad) to 5 (good).
 Ratings stay in this browser; press <b>Save ratings</b> to download <code>ab.csv</code> and put it in this folder.</p>
 <p><button id="save">Save ratings (ab.csv)</button> <button id="clear">Clear ratings</button></p>
 <table><tr><th>#</th><th>line</th>{head}<th>notes</th></tr>
@@ -172,7 +194,8 @@ Ratings stay in this browser; press <b>Save ratings</b> to download <code>ab.csv
 <p><small>render: <code>{info}</code></small></p>
 <script>
 const KEY = "lyricsmith_ab_" + location.pathname;
-const stages = {json.dumps([s for s, _ in STAGES])};
+const stages = {json.dumps([s for s, _ in stages])};
+const R0 = {json.dumps(r0)}, R1 = {json.dumps(r1)};
 const texts = {json.dumps({k: lines[k]["text"] for k in lines}, ensure_ascii=False)};
 const saved = JSON.parse(localStorage.getItem(KEY) || "{{}}");
 document.querySelectorAll("[data-k]").forEach(el => {{
@@ -181,9 +204,9 @@ document.querySelectorAll("[data-k]").forEach(el => {{
 }});
 const q = s => '"' + String(s).replace(/"/g, '""') + '"';
 document.getElementById("save").onclick = () => {{
-  const out = ["line,text,stage,clear,voice,notes"];
+  const out = ["line,text,stage," + R0 + "," + R1 + ",notes"];
   Object.keys(texts).forEach(k => stages.forEach(st => out.push([k, q(texts[k]), st,
-    saved[k + "|" + st + "|clear"] || "", saved[k + "|" + st + "|voice"] || "", q(saved[k + "|notes"] || "")].join(","))));
+    saved[k + "|" + st + "|" + R0] || "", saved[k + "|" + st + "|" + R1] || "", q(saved[k + "|notes"] || "")].join(","))));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\\ufeff" + out.join("\\n") + "\\n"], {{type: "text/csv"}}));
   a.download = "ab.csv"; a.click();
@@ -196,6 +219,42 @@ document.getElementById("clear").onclick = () => {{ if (confirm("Clear all ratin
 
 
 # ---------- real run ----------
+def ablation_main(a, tag):
+    """--ablation: per line A-F rendered here (WORLD, .venv311), G sliced from out/svc_work/<from>/."""
+    from lyricsmith import ablation as abl, tamil_preset as tp
+    from lyricsmith.renderers import job as jb
+    src = a.src.strip("_")
+    sp = os.path.join(ROOT, "out", src, f"score_{src}.json")
+    rj = os.path.join(ROOT, "out", "svc_work", src, "render.json")
+    if not (os.path.isfile(sp) and os.path.isfile(rj)):
+        print(f"need {sp} and {rj} (run ab_pack.py without --ablation first)"); return 1
+    with open(sp, encoding="utf-8") as f:
+        score = json.load(f)
+    with open(rj, encoding="utf-8") as f:
+        render = json.load(f)
+    if a.lines > 0:
+        score = [ln for ln in score if ln.get("syllables")][:a.lines]
+    lang = tp.detect([line_text(ln) for ln in score])
+    bx = a.b_expression if a.b_expression != "auto" else ("off" if lang else "on")
+    voice, octave, cap = render["voice"], render.get("octave", -1), render.get("stretch_cap")
+    print(f"ablation from {src}: {len(score)} lines, voice {voice}, octave {octave}, stretch cap {cap}, "
+          f"B expression {bx} (lyrics: {lang or 'english'})")
+    p = os.path.join(ROOT, "out", "svc_work", src, "svc_final.wav")
+    audio = {"G_svc": jb.read_wav_mono(p) if os.path.isfile(p) else None}
+    if audio["G_svc"] is None:
+        print(f"WARNING: no SVC final ({p}): column G missing")
+    pack = os.path.join(ROOT, "out", "ab", tag)
+    meta = dict(mode="ablation", source=src, voice=voice, octave=octave, stretch_cap=cap,
+                b_expression=bx, light_config="tools/expr_light.json", seed=a.seed, lang=lang)
+    rows = build_pack(score, audio, None, pack, meta=meta, stages=abl.VARIANTS,
+                      line_fns=abl.line_fns(voice, octave, cap, bx, a.seed), rate=ABL_RATE)
+    n = len({r["line"] for r in rows})
+    print(f"\n{n} lines x {len(abl.VARIANTS)} variants -> {pack}")
+    print(f'\nopen:  start "" "{os.path.join(pack, "index.html")}"')
+    print(f"rate natural + clear, press 'Save ratings', put ab.csv in {pack}")
+    return 0
+
+
 def default_tts_fn(render):
     """stage 1 = the exact TTS the WORLD stage used (same text, voice and stretch cap; cached)."""
     from lyricsmith.vocal_renderer import line_words, tts_for_line
@@ -220,10 +279,20 @@ def main(argv=None):
     ap.add_argument("--tag", required=True, help="pack name -> out/ab/<tag>/ (render tag _<tag>)")
     ap.add_argument("--lines", type=int, default=0, help="only the first N lyric lines (0 = all)")
     ap.add_argument("--reuse", action="store_true", help="use the render already in out/svc_work/<tag>/")
+    ap.add_argument("--ablation", action="store_true",
+                    help="robot-voice ablation pack A-G (lyricsmith/ablation.py) from the render --from TAG")
+    ap.add_argument("--from", dest="src", help="--ablation: existing ab_pack render tag (score, voice, SVC)")
+    ap.add_argument("--b-expression", default="auto", choices=["auto", "on", "off"],
+                    help="--ablation: expression of B/C/D (auto = off for Tamil/Tanglish like the preset)")
+    ap.add_argument("--seed", type=int, default=1, help="--ablation: render seed")
     a, extra = ap.parse_known_args(argv)
     from make_song import utf8_console
     utf8_console()
     tag = a.tag.strip("_")
+    if a.ablation:
+        if not a.src:
+            ap.error("--ablation needs --from TAG (an existing pack render, e.g. ab_ta)")
+        return ablation_main(a, tag)
     pack = os.path.join(ROOT, "out", "ab", tag)
     work = os.path.join(ROOT, "out", "svc_work", tag)
     os.makedirs(pack, exist_ok=True)

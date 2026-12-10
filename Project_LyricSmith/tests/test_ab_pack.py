@@ -140,6 +140,44 @@ def test_svc_renderer_writes_final_and_render_json():
     assert info["setting"]["steps"] == r.steps
 
 
+def test_ablation_columns_line_fns_and_natural_rating():
+    stages = [("A_tts", "A"), ("B_x", "B"), ("C_bad", "C"), ("G_svc", "G")]
+
+    def bad(ln):
+        raise RuntimeError("boom")
+    fns = {"A_tts": lambda ln: (tone(1.0, 0.8, 180), SR), "B_x": lambda ln: (tone(1.5, 0.1, 250, 22050), 22050),
+           "C_bad": bad}
+    d = os.path.join(TMP, "abl")
+    rows = ab.build_pack(score(), {"G_svc": (tone(7.0, 0.2, 330), SR)}, None, d, meta={"mode": "ablation"},
+                         stages=stages, line_fns=fns, rate=ab.ABL_RATE)
+    assert [(r["line"], r["stage"]) for r in rows] == [(k, s) for k in (1, 2, 3) for s, _ in stages]
+    got = {(r["line"], r["stage"]): r for r in rows}
+    for k in (1, 2, 3):
+        assert got[(k, "C_bad")]["file"] is None                  # a failing variant -> missing, rest OK
+        for st in ("A_tts", "B_x", "G_svc"):
+            r = got[(k, st)]
+            y, sr = jb.read_wav_mono(os.path.join(d, r["file"]))
+            assert sr == SR and abs(ab.loudness(y, sr) - ab.TARGET_LUFS) < 0.5
+    with open(os.path.join(d, "ab.csv"), encoding="utf-8-sig") as f:
+        assert next(csv.reader(f)) == ["line", "text", "stage", "natural", "clear", "notes"]
+    page = open(os.path.join(d, "index.html"), encoding="utf-8").read()
+    assert '|natural"' in page and '|voice"' not in page and "B_x" in page
+    pj = json.load(open(os.path.join(d, "pack.json"), encoding="utf-8"))
+    assert pj["rate"] == ["natural", "clear"] and [s for s, _ in pj["stages"]] == [s for s, _ in stages]
+    assert "C_bad@1" in pj["missing_stages"]
+
+
+def test_ablation_needs_from():
+    try:
+        ab.main(["--ablation", "--tag", "t_y"])
+    except SystemExit as e:
+        assert e.code == 2
+    else:
+        raise AssertionError("no error without --from")
+    finally:
+        shutil.rmtree(os.path.join(ROOT, "out", "ab", "t_y"), ignore_errors=True)
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

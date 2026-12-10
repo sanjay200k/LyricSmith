@@ -741,6 +741,15 @@ def plan_line_fix(line, voice, octave, rng, expr=None, stretch_cap=None):
     return P
 
 
+def fill_f0(f0):
+    """speech f0 with unvoiced frames filled (log-linear between voiced neighbours); all 0 -> 0."""
+    f0 = np.asarray(f0, dtype=np.float64)
+    v = np.where(f0 > 0)[0]
+    if not len(v):
+        return f0.copy()
+    return np.exp(np.interp(np.arange(len(f0)), v, np.log(f0[v])))
+
+
 def synth_line(P, octave, formant, rng):
     """WORLD synthesis of a planned line -> (audio, start_s, breath)."""
     src, N, syls = P["src"], P["N"], P["syls"]
@@ -769,7 +778,10 @@ def synth_line(P, octave, formant, rng):
     midi = pitch_curve(syls, P["offs"], P["cores"], N, octave, rng, P.get("expr"))
     if fix:
         cons_glide(midi, P["cons_spans"])
-    f0 = np.where(v_out, midi_hz(midi), 0.0)
+    if P.get("ablate") == "speechpitch":              # ablation D only (lyricsmith/ablation.py)
+        f0 = np.where(v_out, fill_f0(f0s)[np.clip(np.round(s2).astype(int), 0, len(f0s) - 1)], 0.0)
+    else:
+        f0 = np.where(v_out, midi_hz(midi), 0.0)
     y = pw.synthesize(np.ascontiguousarray(f0), np.ascontiguousarray(f_sp),
                       np.ascontiguousarray(f_ap), SR, FP)
     gs = np.interp(np.arange(len(y)) / SR * FPS, np.arange(N), P["gain"])

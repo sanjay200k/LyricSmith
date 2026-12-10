@@ -588,6 +588,20 @@ date        commit   item                                                     fi
                        en-US-GuyNeural; English voice + Tamil text -> edge
                        NoAudioReceived -> SAPI fallback -> pyworld analyse crashes
                        (0xC0000374, vocal_renderer.py:192). Pass --voice ta-IN-...
+2026-12-10  (this)      ROBOT VOICE PHASE 0 - ABLATION PACK: tools\ab_pack.py --ablation NEW lyricsmith\ablation.py
+                       --from TAG --tag T [--lines N] [--b-expression auto|on|off]     NEW tools\expr_light.json
+                       [--seed N]: score + render.json of out\<TAG>\ / out\svc_work\  tools\ab_pack.py
+                       <TAG>\, per line 7 columns A_tts / B_world (plan_line_fix =    lyricsmith\vocal_renderer.py
+                       today) / C_notes (speech timing, f0 -> note curve) /            NEW tests\test_ablation.py (4)
+                       D_speechf0 (stretched, speech f0 kept) / E_resynth (analyse ->  tests\test_ab_pack.py (+2 = 9)
+                       synthesize unchanged) / F_light (B + expr_light.json: scoop,
+                       drift 3-8 c, vibrato 20 c > 500 ms only) / G_svc (svc_final
+                       sliced). Ratings natural + clear 1-5. build_pack/write_html/
+                       write_csv got stages=, line_fns=, rate= (defaults = old pack).
+                       vocal_renderer: fill_f0() + synth_line branch only when
+                       P["ablate"] == "speechpitch" (key absent = old path, golden
+                       SAME). B expression auto = off for Tamil/Tanglish (preset).
+                       Packs: out\ab\abl_ta (8 lines from ab_ta), out\ab\abl_en (7).
 
 ======================================================================
 2. TREE

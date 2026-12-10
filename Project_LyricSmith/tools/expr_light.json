@@ -1,0 +1,13 @@
+{
+  "_help": "Light expression for the ablation pack (variant F): only scoop, drift and late vibrato. No gamaka, no jitter/glide/release/breath/dynamics/humanize. Values are clamped by expression.py LIMITS.",
+  "scoop":    {"on": true, "cents_min": 20, "cents_max": 50, "ms_min": 50, "ms_max": 90},
+  "drift":    {"on": true, "min_note_ms": 300, "cents_min": 3, "cents_max": 8},
+  "jitter":   {"on": false},
+  "vibrato":  {"on": true, "min_note_ms": 500, "start_frac": 0.4, "rate_min": 5.0, "rate_max": 6.0,
+               "depth_cents": 20, "ramp_frac": 0.35},
+  "glide":    {"on": false},
+  "release":  {"on": false},
+  "breath":   {"on": false},
+  "dynamics": {"on": false},
+  "humanize": {"on": false}
+}
