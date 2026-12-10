@@ -475,6 +475,21 @@ def consonant_leads(n_cons, offs, Ts, first_room, caps=None):
     return leads, Ts
 
 
+def vowel_caps(syls, offs0, Ts0, caps=None):
+    """--group-small: a syllable with min_vowel_ms keeps at least that much of its note when the
+    next onset consonant leads into it (lead cap = rest before the next note + note - min vowel).
+    No syllable has min_vowel_ms -> caps returned unchanged (old path)."""
+    if not any("min_vowel_ms" in e for e in syls):
+        return caps
+    caps = list(caps) if caps is not None else [CONS_MAX] * len(syls)
+    for j in range(1, len(syls)):
+        mv = syls[j - 1].get("min_vowel_ms")
+        if mv is not None:
+            gap = offs0[j] - (offs0[j - 1] + Ts0[j - 1])
+            caps[j] = min(caps[j], max(0, gap) + max(0, Ts0[j - 1] - int(round(mv / FP))))
+    return caps
+
+
 def smooth_cuts(lsp, ap, src, xf=XF):
     """Crossfade WORLD parameters (log-spectrum, aperiodicity) at every cut where the source
     frame jumps (> 1.5 frames) between two live frames: xf frames each side, the left part
@@ -786,6 +801,7 @@ def plan_line_fix(line, voice, octave, rng, expr=None, stretch_cap=None, geminat
             if kind == "son":                         # sonorant geminate: longer onset, may lead more
                 n_cons[j] = int(round(n_cons[j] * GEM_SON_SCALE))
                 caps[j] = 2 * CONS_MAX
+    caps = vowel_caps(syls, offs0, Ts0, caps)          # --group-small (v3.8); no key = caps unchanged
     leads, Ts = consonant_leads(n_cons, offs0, Ts0, int(t_first * FPS), caps)
     L0 = leads[0]
     t0 = t_first - L0 / FPS

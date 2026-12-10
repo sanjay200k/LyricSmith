@@ -26,6 +26,7 @@ from lyricsmith.lyrics_parser import EMOTION, SOUND, parse_line, show  # noqa: F
 from lyricsmith.melody_generator import (BEAT_UNIT, LEVELS, PITCH_WINDOW, speed_level,  # noqa: F401
                                          squeeze_notes, NOTE_NAMES, note_name, level_summary)
 from lyricsmith import speed_model as sm
+from lyricsmith import word_pattern as wp
 
 SPEED = {"slow": 1.5, "fast": 0.7}          # old per-line factors (kept for reference; tags now move 1 level)
 SONG_SPEED = {"slow": 1.15, "normal": 1.0, "fast": 0.87}  # whole song (template); bpm already sets tempo
@@ -277,6 +278,7 @@ def add_speed_flags(ap):
                          "where it has no data) | auto (learned only with >= 500 syllables in the db)")
     ap.add_argument("--patterns-db", default=sm.DEFAULT_DB,
                     help="patterns database from tools/extract_patterns.py (default patterns.db)")
+    wp.add_flags(ap)                      # --small-word-floor --min-word-ms --group-small (v3.8)
 
 
 def speed_model_from_args(a):
@@ -305,6 +307,11 @@ if __name__ == "__main__":
     lines = ms.read_lyrics(a.lyrics)
     score, report = build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
                                 heavy_coda_hold=a.heavy_coda_hold, speed_model=speed_model_from_args(a))
+    score, prep = wp.from_args(score, a, a.bpm)
+    if prep:
+        with open(f"fit{a.tag}.txt", "w", encoding="utf-8") as f:
+            f.write(wp.report_text(prep))
+        print(wp.report_text(prep))
     ms.require_notes(score, a.lyrics)
     if a.dump_syllables:
         print(dump_syllables(score)); raise SystemExit

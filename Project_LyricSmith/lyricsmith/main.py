@@ -273,11 +273,18 @@ def main():
         score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
                                        heavy_coda_hold=a.heavy_coda_hold,
                                        speed_model=dv.speed_model_from_args(a))
+    from lyricsmith import word_pattern as wp
+    score, prep = wp.from_args(score, a, a.bpm)          # v3.8 pattern pass; all flags off = skipped
+    if prep:
+        print(wp.report_text(prep))
     ms.require_notes(score, a.lyrics)
     if a.dump_syllables:
         print(dv.dump_syllables(score)); sys.exit()
     with open(P(f"score{a.tag}.json"), "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False, indent=2)
+    if prep:
+        with open(P(f"fit{a.tag}.txt"), "w", encoding="utf-8") as f:
+            f.write((fit_text + "\n" if fit_text else "") + wp.report_text(prep))
     if a.dump_importance:
         from lyricsmith import importance as im
         itab = im.word_table(score)

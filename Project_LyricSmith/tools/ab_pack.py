@@ -31,6 +31,7 @@ RATE = ("clear", "voice")
 ABL_RATE = ("natural", "clear")
 FOCUS_RATE = ("natural", "clear_important", "clear_all")
 FINAL_RATE = ("natural", "clear_important", "clear_all", "robotic", "voice_ok")
+PATTERN_RATE = ("natural", "clear_small_words", "clear_important", "rhythm_ok")
 YESNO = {"voice_ok"}                       # rated yes / no instead of 1-5
 RATE_HELP = {
     RATE: "Rate <b>clear</b> (can you hear every word?) and <b>voice</b> (does it sound like the target singer?)",
@@ -45,6 +46,10 @@ RATE_HELP = {
                 "WORSE here) and <b>voice_ok</b> (yes = one singer, the target voice, no voice change inside "
                 "the line). Columns are in a different, hidden order on every line: judge by ear only. One "
                 "column is the plain TTS speech (the reference): it is a different voice on purpose",
+    PATTERN_RATE: "Rate <b>natural</b> (human?), <b>clear_small_words</b> (can you hear the small words: "
+                  "the, a, is, to / ஒரு, என், உன்னை ...?), <b>clear_important</b> (the <b>bold</b> key words) and "
+                  "<b>rhythm_ok</b> (does the rhythm feel right, not rushed, not flat?). 1 = bad, 5 = good. "
+                  "Columns are in a different, hidden order on every line: judge by ear only",
 }
 
 
@@ -501,15 +506,22 @@ def main(argv=None):
                     help="final flow pack (tools/ab_final.py): A raw TTS, B WORLD->SVC, C --svc-source raw, D C+focus, "
                          "E B+focus, F better of D/E + light expression, G SVC only; ratings natural / "
                          "clear_important / clear_all / robotic / voice_ok; hidden ab_metrics.csv")
+    ap.add_argument("--pattern-set", action="store_true",
+                    help="delivery-pattern pack (tools/ab_pattern.py): A old default, B + --small-word-floor on "
+                         "--min-word-ms auto, C B + --group-small on; ratings natural / clear_small_words / "
+                         "clear_important / rhythm_ok; hidden pattern_metrics.json")
     ap.add_argument("--strict-dups", action="store_true",
-                    help="--final-set: exit 2 when two columns of a line are the same (< 1 %% RMS difference)")
-    ap.add_argument("--no-metrics", action="store_true", help="--focus-set / --final-set: skip ab_metrics.csv")
+                    help="--final-set / --pattern-set: exit 2 when two columns of a line are the same (< 1 %% RMS difference)")
+    ap.add_argument("--no-metrics", action="store_true", help="--focus-set / --final-set / --pattern-set: skip ab_metrics.csv")
     ap.add_argument("--force-fresh", action="store_true",
                     help="--focus-set: render every column again with --no-cache (no reused Seed-VC chunks)")
     a, extra = ap.parse_known_args(argv)
     from make_song import utf8_console
     utf8_console()
     tag = a.tag.strip("_")
+    if a.pattern_set:
+        import ab_pattern
+        return ab_pattern.pattern_main(a, tag, extra)
     if a.final_set:
         import ab_final
         return ab_final.final_main(a, tag, extra)
