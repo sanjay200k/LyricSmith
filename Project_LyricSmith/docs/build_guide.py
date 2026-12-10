@@ -18,20 +18,190 @@ Steps: 1) draw 7 flowcharts with matplotlib -> docs/img/*.png
        3) ReportLab: cover (title, date, git short hash), table of contents with page
           numbers (part / chapter / section), page numbers in the footer. Blue / white / black only.
 """
-import datetime, json, os, re, subprocess, sys
+import datetime, glob, json, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MD = os.path.join(HERE, "LyricSmith_Guide.md")
 PDF = os.path.join(HERE, "LyricSmith_Guide.pdf")
+PREV_PDF = os.path.join(HERE, "LyricSmith_Guide_prev.pdf")
+NUMBERS = os.path.join(HERE, "guide_numbers.json")   # snapshot of every number the guide uses
 IMG = os.path.join(HERE, "img")
 EVAL = os.path.join(ROOT, "out", "eval")
-GUIDE_VERSION = "3.1"   # raise when the guide changes (cover + footer)
+GUIDE_VERSION = "3.4"   # raise when the guide changes (cover + footer)
 H1_SIZE = 18            # chapter title size; check_headings() fails the build if a title would wrap
-LONG_CMD = 95           # code lines longer than this get a "copy from the .md" note
+CODE_SIZES = [8.0 - 0.2 * k for k in range(9)]   # code font 8.0 .. 6.4 pt: largest size where every line fits
 MAX_IMG_H = 430         # points; keeps a picture + its text on one page
+NOT_MEASURED = "not measured yet"
 # Placeholders that must never reach the PDF (check_placeholders fails the build).
-PLACEHOLDER = re.compile(r"\[\[[^\]]*\]\]|\bTBD\b|\bTODO:|\bFIXME:|<placeholder>", re.I)
+# Whole-word TODO (TODO_TAMIL.md is a file name, not a placeholder); "??" only outside `code`.
+PLACEHOLDER = re.compile(r"\[\[[^\]]*\]\]|\bTBD\b|\bTODO\b|\bFIXME\b|\bXXX\b|<placeholder>|\{\{|\}\}", re.I)
+WRAPPED = []            # code lines that had to break (report at the end)
+
+
+# ---------------------------------------------------------------- 0. numbers from files on disk
+def _f(x, nd=3):
+    return f"{x:.{nd}f}" if isinstance(x, (int, float)) else str(x)
+
+
+def parse_md_table(path):
+    """sweep_<song>.md -> list of dict rows (header names as keys)."""
+    rows, head = [], None
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            ln = ln.strip()
+            if not ln.startswith("|"):
+                if head and rows:
+                    break
+                continue
+            cells = [c.strip() for c in ln.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
+                continue
+            if head is None:
+                head = cells
+            else:
+                rows.append(dict(zip(head, cells)))
+    return rows
+
+
+def collect_numbers():
+    """Read every result file the guide quotes -> flat dict {key: text}. Missing source = key absent.
+    Sources: out/eval/sweep_*.md, out/eval/compare_*.json, out/bench/*/*/result.json,
+    out/svc_work/*/result.json. Snapshot -> docs/guide_numbers.json (used when out/ is absent)."""
+    n, tables = {}, {}
+    for song in ("en_svc", "ta_svc"):
+        p = os.path.join(EVAL, f"sweep_{song}.md")
+        if not os.path.isfile(p):
+            continue
+        rows = parse_md_table(p)
+        tables[f"sweep_{song}"] = rows
+        lang = song[:2]
+        for r in rows:
+            name = r["setting"]
+            key = ("world" if name.startswith("dry WORLD") else "ceiling" if name.startswith("ceiling")
+                   else name)
+            err_col = "WER gated" if "WER gated" in r else "CER gated"
+            for col, short in ((err_col, "err"), ("speaker gated", "spk"), ("% of ceiling", "pct"),
+                               ("pitch in 0.5 st", "pitch"), ("convert s", "convert_s"), ("#", "rank")):
+                v = r.get(col, "-")
+                if v not in ("-", ""):
+                    n[f"{lang}.{key}.{short}"] = v
+        n[f"{lang}.settings"] = str(sum(1 for r in rows if r["#"].isdigit()))
+        if lang == "en":
+            n["en.close_pass"] = str(sum(1 for r in rows if r.get("close match") == "PASS"))
+    for p in sorted(glob.glob(os.path.join(EVAL, "compare_*.json"))):
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        tag = d["tag"]
+        for k, v in d["summary"].items():
+            n[f"cmp.{tag}.{k}"] = _f(v)
+        n[f"cmp.{tag}.lines"] = str(len(d["lines"]))
+        n[f"cmp.{tag}.asr"] = d["asr"].split("/")[-1]
+    bench = []
+    for p in sorted(glob.glob(os.path.join(ROOT, "out", "bench", "*", "*", "result.json"))):
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        name = os.path.basename(os.path.dirname(p))
+        rtf = d["convert_s"] / d["audio_s"] if d.get("audio_s") else None
+        row = {"setting": name, "convert_s": _f(d["convert_s"], 1), "audio_s": _f(d["audio_s"], 2),
+               "rtf": _f(rtf, 2), "vram": str(d["peak_vram_mb"]), "load_s": _f(d.get("load_s", 0), 1)}
+        bench.append(row)
+        for k, v in row.items():
+            if k != "setting":
+                n[f"bench.{name}.{k}"] = v
+    tables["bench"] = bench
+    for p in sorted(glob.glob(os.path.join(ROOT, "out", "svc_work", "*", "result.json"))):
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        tag = os.path.basename(os.path.dirname(p))
+        for k in ("seconds", "convert_s", "load_s", "audio_s", "retry_s", "peak_vram_mb", "retries"):
+            if d.get(k) is not None:
+                n[f"run.{tag}.{k}"] = _f(d[k], 1) if isinstance(d[k], float) else str(d[k])
+        a = d.get("asr") or {}
+        for k in ("mean_err", "mean_loss", "kept"):
+            if a.get(k) is not None:
+                n[f"run.{tag}.asr_{k}"] = _f(a[k])
+    if n:
+        with open(NUMBERS, "w", encoding="utf-8") as f:
+            json.dump({"made": datetime.date.today().isoformat(), "numbers": n, "tables": tables}, f,
+                      ensure_ascii=False, indent=1, sort_keys=True)
+        return n, tables
+    if os.path.isfile(NUMBERS):                    # out/ missing (other PC): use the committed snapshot
+        print("numbers: out/ not found, using", NUMBERS)
+        with open(NUMBERS, encoding="utf-8") as f:
+            d = json.load(f)
+        return d["numbers"], d["tables"]
+    return {}, {}
+
+
+def md_table(head, rows):
+    return "\n".join(["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+                     + ["| " + " | ".join(r) + " |" for r in rows])
+
+
+def make_tables(tables):
+    """{{table:NAME}} -> markdown generated from the same files (a table cannot disagree with its source)."""
+    out = {}
+    for song in ("en_svc", "ta_svc"):
+        rows = tables.get(f"sweep_{song}")
+        if rows:
+            err = "WER gated" if "WER gated" in rows[0] else "CER gated"
+            label = err.split()[0]
+            body = [[r["#"], f"`{r['setting']}`", r[err], r["speaker gated"], r["% of ceiling"],
+                     r["pitch in 0.5 st"], r["convert s"]] + ([r["close match"]] if song == "en_svc" else [])
+                    for r in rows]
+            out[f"sweep_{song}"] = md_table(["#", "setting", f"{label} (lower = clearer)", "voice match",
+                                             "% of real singer", "melody kept %", "convert s"]
+                                            + (["close match"] if song == "en_svc" else []), body)
+    if tables.get("bench"):
+        names = {r["setting"]: r for r in tables["bench"]}
+        body = []
+        for prec in ("fp16", "fp32"):
+            for st in (15, 20, 25):
+                r = names.get(f"{prec}_s{st}_c0.9_k2")
+                body.append([prec, str(st)] + ([r["convert_s"], r["rtf"], r["vram"]] if r
+                                               else [NOT_MEASURED] * 3))
+        out["bench"] = md_table(["precision", "steps", "convert s (19.11 s song)", "RTF (convert / song length)",
+                                 "peak VRAM MB"], body)
+    return out
+
+
+NUM_TOKEN = re.compile(r"\{\{([^{}|]+?)(\|nm)?\}\}")
+
+
+def expand_numbers(md_text, nums, tables):
+    """{{key}} -> value; {{key|nm}} -> value or 'not measured yet'; {{table:X}} -> generated table.
+    Any unknown key stops the build: the guide never prints a number that no file backs."""
+    tabs = make_tables(tables)
+    missing, nm_used = [], []
+    for name, t in tabs.items():                   # table cells without a source file
+        if NOT_MEASURED in t and f"{{{{table:{name}}}}}" in md_text:
+            nm_used += [f"table:{name}: " + r.split("|")[1].strip() + " " + r.split("|")[2].strip()
+                        for r in t.splitlines() if NOT_MEASURED in r]
+
+    def rep(m):
+        key, nm = m.group(1).strip(), m.group(2)
+        if key.startswith("table:"):
+            t = tabs.get(key[6:])
+            if t is None:
+                missing.append(key)
+                return m.group(0)
+            return t
+        if key in nums:
+            return nums[key]
+        if nm:
+            nm_used.append(key)
+            return NOT_MEASURED
+        missing.append(key)
+        return m.group(0)
+    text = NUM_TOKEN.sub(rep, md_text)
+    if missing:
+        for k in missing:
+            print("UNKNOWN NUMBER:", k)
+        sys.exit(f"build stopped: {len(missing)} unknown number(s); add the source file or use {{{{key|nm}}}}")
+    print(f"numbers: {len(nums)} known, {len(NUM_TOKEN.findall(md_text))} used, "
+          f"'{NOT_MEASURED}': {sorted(set(nm_used)) or 'none'}")
+    return text
 
 BLUE = "#1F4E9A"        # headings, boxes, table headers
 LIGHT = "#E9EFF9"       # light blue fill (code blocks, table stripes)
@@ -169,15 +339,52 @@ def draw_all():
         ("lyrics .txt", "Tamil / English\nsongs/, samples/"),
         ("plan + score.json", "build_score\nor template fit"),
         ("WORLD vocal", "render_world\n(= the fallback)"),
-        ("job.json", "out/svc_work/<tag>/\ndry_world.wav"),
+        ("pitch match", "pitch_gap.plan_match\noctave first (> 4 st)"),
+        ("job.json", "out/svc_work/<tag>/\ndry_world.wav + chunks"),
         ("svc_worker", ".venv_svs (torch)\nserver or one-shot"),
-        ("Seed-VC", "f0-conditioned SVC\nreference voice"),
-        ("one chunk per line", "15 steps, fp16 on GPU\nOOM -> fallbacks"),
+        ("Seed-VC", "balanced: 25 steps,\ncfg 0.9, 2 lines/chunk"),
+        ("cache + seed", "out/cache/svc\nseed 1234 + chunk start"),
+        ("clarity retry", "whisper-small CPU\nbudget 180 s"),
         ("crossfade join", "equal-power\nover the overlap"),
+        ("onset blend +\nclarity mix", "clarity.py\nTamil 0.4 / 0.15"),
         ("pause gate", "WORLD silent >= 150 ms\n-> silent here too"),
         ("vocal chain + master", "audio_mixer\n-14 LUFS, -1 dBTP"),
-        ("sing_world{tag}.wav", "+ mp3, mid, lrc\nscore, delivery"),
+        ("out/<tag>/", "sing_world<tag>.wav\nmp3 mid lrc score"),
     ], os.path.join(IMG, "svc.png"), 4, "SVC renderer (--renderer svc): WORLD vocal -> Seed-VC -> wav")
+    draw_flow([
+        ("lyrics", "a .txt file\nTamil / English / Tanglish"),
+        ("plan", "speed level per syllable\nfast normal slow hold"),
+        ("tune", "notes in a scale\n(or a template skeleton)"),
+        ("talking voice", "edge-tts says\neach line"),
+        ("WORLD", "pitch onto the notes,\nvowels stretched"),
+        ("SVC (optional)", "Seed-VC: singer's\nvoice colour"),
+        ("mix", "EQ, compressor, reverb,\n-14 LUFS"),
+        ("files", "out/<tag>/: wav mp3\nmid lrc score"),
+    ], os.path.join(IMG, "flow.png"), 4, "Lyrics -> plan -> voice -> SVC -> mix -> files", mono=False)
+    draw_flow([
+        ("--renderer svc", "setup check: .venv_svs,\nSeed-VC, reference"),
+        ("SVC server", "--svc-server auto/start:\nmodels already loaded"),
+        ("one-shot worker", "no server: a new process\nloads the models first"),
+        ("out of memory?", "1) fewer steps"),
+        ("still out of memory?", "2) shorter chunks"),
+        ("still out of memory?", "3) CPU (very slow)"),
+        ("failed / silent?", "warning printed:\n'using the WORLD vocal'"),
+        ("WORLD vocal", "you always get a song"),
+    ], os.path.join(IMG, "fallback.png"), 4, "Fallback chain: what happens when something fails", mono=False)
+    draw_flow([
+        ("Project_LyricSmith", "run every command here"),
+        ("songs/  tests/data/", "your lyrics /\ntest lyric sets"),
+        ("input_voice_data/", "your raw recordings\n(private, git-ignored)"),
+        ("voices/", "NAME_ref.wav + report\n(prepare_voice)"),
+        ("out/<tag>/", "finished songs\n(git-ignored)"),
+        ("out/eval/  out/sweep/", "measurements,\nsweep settings"),
+        ("out/cache/svc/  cache/", "SVC chunks /\nTTS + WORLD cache"),
+        ("out/svc_work/<tag>/", "job.json, result.json,\ndry_world.wav"),
+        ("lyricsmith/", "the pipeline\n(Python package)"),
+        ("tools/  workers/", "helper scripts /\nSVC worker"),
+        ("docs/", "this guide, DECISIONS.md\nbuild_guide.py"),
+        (".venv311 .venv .venv_svs", "3 Python setups\n(main / old / SVC)"),
+    ], os.path.join(IMG, "folders.png"), 4, "Folder map", mono=False)
     draw_plain()
 
 
@@ -275,12 +482,12 @@ def draw_plain():
     plt.close(fig)
 
     # roadmap: done / now / next / later
-    cols = [("Done", ["Lyrics -> sung song", "Tamil syllables + holds", "Human touches\n(scoop, vibrato, breath)",
-                      "Song skeleton templates", "Voice conversion (SVC)", "Measuring tools +\n24-setting sweep"]),
-            ("Now", ["Pick the default\nsetting (owner)", "Clearer words\nafter SVC", "Tamil check\nby a listener"]),
-            ("Next", ["Your own voice as\nthe singer", "Train SVC on\none voice", "Listener tests\n(ratings)"]),
-            ("Later", ["Learn slow / fast / hold\nfrom song patterns", "Better Tamil +\nTanglish",
-                       "A real singing model\n(sings from notes)", "One command:\nlyrics in, song out"])]
+    cols = [("Done", ["Lyrics -> sung song", "Tamil syllables + holds", "Voice conversion (SVC)\n+ presets",
+                      "Sweep, retry, cache,\nseed, doctor", "Tamil preset, pitch\nmatch, onset blend",
+                      "Speed model code\n(fixture data only)"]),
+            ("Next (#1)", ["Own clean Tamil\nsinging reference", "Listen: are Tamil\nwords clear now?"]),
+            ("Then (#2-3)", ["Fine-tune SVC on\n10-30 min of one voice", "Research other models\n(RVC, DiffSinger)"]),
+            ("Later (#4-5)", ["Real pattern data for\nthe speed model", "Faster on GTX 1650\n(fp32 vs fp16)"])]
     fig, ax = plt.subplots(figsize=(11, 5.6), dpi=170)
     ax.set_xlim(0, 11); ax.set_ylim(0, 5.6); ax.axis("off")
     cw = 2.55
@@ -312,15 +519,15 @@ def draw_scores(plt):
     import numpy as np
     rows, world, ceiling = sweep_summary("sweep_en_svc")
     first = next((r for r in rows if r["name"] == "s15_c0.7_k1"), None)
-    best = rows[0] if rows else None
+    best = next((r for r in rows if r["name"] == "s25_c0.9_k2"), None)   # the default since v3.2
     fig, ax = plt.subplots(figsize=(10, 3.9), dpi=170)
     if not (first and best):
         ax.text(0.5, 0.5, "no sweep data yet (out/eval/eval_sweep_en_svc.json)", ha="center"); ax.axis("off")
     else:
         cats = ["voice match", "clear words", "melody kept"]
-        series = [(f"first setting ({first['name']})", [first["spk"], 1 - first["err"], first["pitch_in"] / 100],
+        series = [(f"old default ({first['name']})", [first["spk"], 1 - first["err"], first["pitch_in"] / 100],
                    "#9DB8E3"),
-                  (f"best setting ({best['name']})", [best["spk"], 1 - best["err"], best["pitch_in"] / 100], BLUE),
+                  (f"default = balanced ({best['name']})", [best["spk"], 1 - best["err"], best["pitch_in"] / 100], BLUE),
                   ("real singer (only voice match measured)", [ceiling or 0, None, None], "white")]
         x = np.arange(len(cats)); w = 0.26
         for i, (lab, vals, col) in enumerate(series):
@@ -454,11 +661,11 @@ def styles():
                                backColor=colors.HexColor(LIGHT), borderPadding=5, leftIndent=5,
                                rightIndent=5, spaceBefore=4, spaceAfter=10)
     S["toc0"] = ParagraphStyle("toc0", fontName="Body-Bold", fontSize=12.5, leading=20, textColor=blue,
-                               spaceBefore=6)
+                               spaceBefore=12, spaceAfter=3)
     S["toc1"] = ParagraphStyle("toc1", fontName="Body-Bold", fontSize=10, leading=14, leftIndent=10,
                                textColor=blue, spaceBefore=4, spaceAfter=1)          # A4: titles were cramped
-    S["toc2"] = ParagraphStyle("toc2", fontName="Body", fontSize=8.6, leading=11.5, leftIndent=26,
-                               spaceBefore=1)
+    S["toc2"] = ParagraphStyle("toc2", fontName="Body", fontSize=8.6, leading=12, leftIndent=26,
+                               spaceBefore=1.5)
     S["part"] = ParagraphStyle("part", fontName="Body-Bold", fontSize=28, leading=36, textColor=blue,
                                spaceBefore=60, spaceAfter=16)
     S["box"] = ParagraphStyle("box", fontName="Body", fontSize=10, leading=14, textColor=black)
@@ -499,8 +706,9 @@ def inline(t, tamil=False, link=True):
 
 # ---------------------------------------------------------------- cross-links
 ANCHORS = set()          # heading numbers: "A5", "11", "11.9", "5.3b" (filled by collect_anchors)
-HEAD_NUM = re.compile(r"^(A\d{1,2}|\d{1,2}(?:\.\d{1,2}[a-z]?)?)\.?\s")
-LINK_TOKEN = re.compile(r"(?<![\w.#])(A\d{1,2}|\d{1,2}\.\d{1,2}[a-z]?|\d{1,2})(?![\w.%-]|\.\d)")
+HEAD_NUM = re.compile(r"^([ABC]\d{1,2}(?:\.\d{1,2}[a-z]?)?|\d{1,2}(?:\.\d{1,2}[a-z]?)?)\.?\s")
+LINK_TOKEN = re.compile(r"(?<![\w.#])([ABC]\d{1,2}(?:\.\d{1,2}[a-z]?)?|\d{1,2}\.\d{1,2}[a-z]?|\d{1,2})"
+                        r"(?![\w%-]|\.\d)")
 LINK_CUE = re.compile(r"(chapters?|sections?|see|Part [AB]|\(|, | and | or | - )\s*$", re.I)
 
 
@@ -529,7 +737,7 @@ def linkify(s):
         if tok.isdigit():
             ok = re.search(r"chapters?\s*$|chapters? [\d, and-]+$", before, re.I)
         else:
-            ok = tok.startswith("A") or LINK_CUE.search(before) or re.search(r"\d,\s*$", before)
+            ok = tok[0] in "AB" or LINK_CUE.search(before) or re.search(r"\d,\s*$", before)
         if not ok or "<font" in before:
             return tok
         return f'<a href="#s_{tok}" color="{BLUE}">{tok}</a>'
@@ -600,6 +808,43 @@ def make_table(rows, S, avail):
     return t
 
 
+def code_block(buf, lang, S, avail):
+    """``` block -> one Paragraph that never wraps by itself.
+    1) the largest mono size 8.0 .. 6.4 pt where every line fits;
+    2) a line still too long breaks at a SPACE (never inside a word or path). Commands (``` or
+       ```powershell) get PowerShell's continuation backtick at the break, so the wrapped text still
+       pastes and runs; ```text blocks just indent the continuation."""
+    from reportlab.platypus import Paragraph
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    txt = "\n".join(buf)
+    ta = has_tamil(txt)
+    if ta:                                   # Tamil text: shaped font, keep the old path
+        body = esc(txt).replace("\n", "<br/>").replace("  ", "&nbsp; ")
+        return [Paragraph(fix_missing(body), S["code_ta"])]
+    width = avail - 22                       # indents + border padding of the code style
+    size = next((z for z in CODE_SIZES if max((stringWidth(b, "Mono", z) for b in buf), default=0) <= width),
+                CODE_SIZES[-1])
+    cmd = lang in ("", "powershell", "ps", "ps1")
+    lines = []
+    for b in buf:
+        while stringWidth(b, "Mono", size) > width:
+            tail = " `" if cmd else ""
+            cut = None
+            for k in range(len(b) - 1, 0, -1):
+                if b[k] == " " and stringWidth(b[:k] + tail, "Mono", size) <= width:
+                    cut = k; break
+            if cut is None:                  # one word longer than the line: cannot break safely
+                sys.exit(f"build stopped: code line has no space to break at: {b[:80]}")
+            WRAPPED.append(b)
+            lines.append(b[:cut] + tail)
+            b = "    " + b[cut + 1:]
+        lines.append(b)
+    body = "<br/>".join(esc(x).replace(" ", "&nbsp;") for x in lines)
+    st = ParagraphStyle("code%.1f" % size, parent=S["code"], fontSize=size, leading=size * 1.32)
+    return [Paragraph(body, st)]
+
+
 def short_box(text, S, avail):
     """'> In short: ...' -> light-blue box with a blue border; 'In short:' in bold."""
     from reportlab.platypus import Table, TableStyle
@@ -631,13 +876,7 @@ def md_to_flowables(text, S, avail):
             flush(); j = i + 1; buf = []
             while j < len(lines) and not lines[j].strip().startswith("```"):
                 buf.append(lines[j]); j += 1
-            txt = "\n".join(buf)
-            ta = has_tamil(txt)
-            body = esc(txt).replace("\n", "<br/>").replace("  ", "&nbsp; ")
-            out.append(Paragraph(fix_missing(body) if ta else body, S["code_ta" if ta else "code"]))
-            if any(len(b) > LONG_CMD for b in buf):
-                out.append(Paragraph("Long line(s) above wrap in the PDF: copy them from "
-                                     "<font face='Mono'>docs\\LyricSmith_Guide.md</font>.", S["note"]))
+            out += code_block(buf, s[3:].strip().lower(), S, avail)
             i = j + 1; continue
         if s.startswith("# "):
             flush()
@@ -709,7 +948,13 @@ def md_to_flowables(text, S, avail):
 # ---------------------------------------------------------------- 4. checks
 def check_placeholders(md_text):
     """Fail the build if a placeholder ([[...]], TBD, TODO:, FIXME:, <placeholder>) is left in the .md."""
-    bad = [(n, ln.strip()) for n, ln in enumerate(md_text.splitlines(), 1) if PLACEHOLDER.search(ln)]
+    bad, fence = [], False
+    for n, ln in enumerate(md_text.splitlines(), 1):
+        if ln.strip().startswith("```"):
+            fence = not fence
+        plain = re.sub(r"`[^`]*`", "", ln)
+        if PLACEHOLDER.search(ln) or (not fence and "??" in plain):
+            bad.append((n, ln.strip()))
     if bad:
         for n, ln in bad:
             print(f"PLACEHOLDER line {n}: {ln[:100]}")
@@ -727,6 +972,45 @@ def check_headings(md_text, avail):
             print(f"TITLE TOO LONG: {t}")
         sys.exit("build stopped: shorten the chapter titles above")
     print("heading check: OK (every chapter title fits on one line)")
+
+
+def pdf_version(path):
+    """guide version stored in the PDF subject ("v3.4 git abc1234"); None for older builds."""
+    try:
+        import pymupdf
+        with pymupdf.open(path) as d:
+            m = re.match(r"v([\d.]+) ", d.metadata.get("subject") or "")
+            return m.group(1) if m else None
+    except Exception:
+        return None
+
+
+def check_pdf(md_text):
+    """Open the built PDF: page count, no placeholder text, TOC entries are links, wrapped code report."""
+    try:
+        import pymupdf
+    except ImportError:
+        print("WARN: pymupdf missing -> PDF self-check skipped"); return
+    n_head = sum(1 for ln in md_text.splitlines() if re.match(r"#{1,3} ", ln)) - 1   # minus cover title
+    with pymupdf.open(PDF) as d:
+        text = "".join(p.get_text() for p in d)
+        toc_links, p = 0, 1                       # page 1 = cover; TOC from page 2 until a page without links
+        while p < len(d):
+            k = sum(1 for l in d[p].get_links() if l.get("kind") == pymupdf.LINK_GOTO
+                    or l.get("kind") == pymupdf.LINK_NAMED)
+            if not k:
+                break
+            toc_links += k; p += 1
+        print(f"pages: {len(d)}; TOC pages: {p - 1}; TOC links: {toc_links} (headings: {n_head})")
+        bad = [m.group(0) for m in re.finditer(r"\[\[[^\]]*\]\]|\{\{|\bTODO\b|\bTBD\b|\bFIXME\b", text)]
+        if bad:
+            sys.exit(f"build stopped: placeholder text in the PDF: {sorted(set(bad))}")
+        if toc_links < n_head:
+            sys.exit(f"build stopped: only {toc_links} TOC links for {n_head} headings")
+    print(f"PDF check: OK (no placeholders; every TOC entry is a link; {len(WRAPPED)} long code line(s) "
+          f"broken at a space)")
+    for w in WRAPPED:
+        print("   wrapped:", w[:90])
 
 
 # ---------------------------------------------------------------- 5. document
@@ -751,6 +1035,8 @@ def build():
 
     with open(MD, encoding="utf-8") as f:
         md_text = f.read()
+    nums, tables = collect_numbers()
+    md_text = expand_numbers(md_text, nums, tables)
     check_placeholders(md_text)
     draw_all()
     setup_fonts()
@@ -771,7 +1057,8 @@ def build():
                 key = getattr(f, "_anchor", None) or f"h{id(f)}"
                 self.canv.bookmarkPage(key)
                 self.canv.addOutlineEntry(text, key, level=level, closed=level > 1)
-                self.notify("TOCEntry", (level, inline(text, link=False), self.page, key))
+                self.notify("TOCEntry", (level, f'<a href="#{key}">{inline(text, link=False)}</a>',
+                                         self.page, key))
 
     def footer(canv, doc):
         canv.saveState()
@@ -790,7 +1077,7 @@ def build():
 
     doc = Doc(PDF, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=16 * mm,
               bottomMargin=20 * mm, title="LyricSmith - Guide",
-              author="LyricSmith project", subject=f"git {h}")
+              author="LyricSmith project", subject=f"v{GUIDE_VERSION} git {h}")
     frame = Frame(margin, 20 * mm, avail, H - 36 * mm, id="f")
     doc.addPageTemplates([PageTemplate("cover", [frame], onPage=cover),
                           PageTemplate("normal", [frame], onPage=footer)])
@@ -802,15 +1089,19 @@ def build():
              Paragraph(f"Date: {today}", S["coversub"]),
              Paragraph(f"Code: git <font face='Mono'>{h}</font> (branch {branch})", S["coversub"]),
              Spacer(1, 14),
-             Paragraph("<b>Part A - LyricSmith in plain words</b> (for everyone, no code): what it does, "
-                       "how a computer learns to sing your lyrics, what we measured, what is good, "
-                       "what is still weak, and where it goes next.", S["body"]),
-             Paragraph("<b>Part B - Technical reference</b> (for developers): every file, function, "
-                       "data format, command, test, number, milestone and open item.", S["body"]),
-             Spacer(1, 8),
-             Paragraph("Commands: copy them from <font face='Mono'>docs\\LyricSmith_Guide.md</font>, "
-                       "not from this PDF. The PDF wraps long lines; the .md keeps each command on one line.",
+             Paragraph("<b>Part A - For everyone</b> (plain English): what LyricSmith is, what works and "
+                       "what does not, quick start, Tamil songs, your own voice, every setting, problems and fixes.",
                        S["body"]),
+             Paragraph("<b>Part B - For developers</b>: architecture, delivery engine, renderers, Tamil preset, "
+                       "evaluation, tools, tests, CLI index, decision log, roadmap, changelog.", S["body"]),
+             Paragraph("<b>Part C - Reference appendix</b>: file by file, data formats, Tamil front-end, audio, "
+                       "expression, onset fix, template engine. <b>Glossary</b> at the end.", S["body"]),
+             Spacer(1, 8),
+             Paragraph("Commands: a long command is broken at a space and the line ends with a backtick "
+                       "(<font face='Mono'>`</font>); PowerShell reads it as one command, so you can copy it "
+                       "as it is. The .md file has every command on one line.", S["body"]),
+             Paragraph("Every number comes from a result file on disk (<font face='Mono'>docs\\guide_numbers.json"
+                       "</font> lists them). Missing = \"not measured yet\".", S["body"]),
              Paragraph("Rebuild: <font face='Mono'>.venv311\\Scripts\\python.exe docs\\build_guide.py</font>",
                        S["body"]),
              NextPageTemplate("normal"), PageBreak(),
@@ -820,14 +1111,12 @@ def build():
     toc.dotsMinLevel = 0
     story += [toc, PageBreak()]
     story += md_to_flowables(md_text, S, avail)
+    if os.path.isfile(PDF) and pdf_version(PDF) != GUIDE_VERSION:   # rebuilds of the same version keep _prev
+        shutil.copyfile(PDF, PREV_PDF)
+        print("kept the previous PDF as", PREV_PDF)
     doc.multiBuild(story)
     print("wrote", PDF)
-    try:
-        import pymupdf
-        with pymupdf.open(PDF) as d:
-            print("pages:", len(d))
-    except ImportError:
-        pass
+    check_pdf(md_text)
 
 
 if __name__ == "__main__":

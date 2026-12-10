@@ -556,6 +556,21 @@ date        commit   item                                                     fi
                        + --out-dir .; sweep prep + --out-dir out\full --tamil-preset
                        off --svc-pitch-match off (same input as v3.2 sweeps).
 
+2026-12-10  (this)      GUIDE v3.4 (docs only, no code change): docs\LyricSmith_Guide.md     docs\LyricSmith_Guide.md
+                       rewritten: PART A A1-A12 (plain English), PART B B0-B12         docs\build_guide.py
+                       (developers), PART C C1-C7 (old chapters 4-10), glossary.     NEW docs\guide_numbers.json
+                       build_guide.py: collect_numbers() reads out\eval\sweep_*.md,   docs\img\flow/fallback/folders.png
+                       compare_*.json, out\bench\*\*\result.json, out\svc_work\*\   docs\img\svc/roadmap/scores.png
+                       result.json -> {{key}} tokens + {{table:X}}; unknown key =       docs\LyricSmith_Guide(_prev).pdf
+                       build stops; {{key|nm}} / missing table cell = "not measured
+                       yet"; snapshot docs\guide_numbers.json (used when out\ is
+                       absent). Code blocks: largest mono size 8.0-6.4 pt that fits,
+                       else break at a space + PowerShell backtick (never mid-word).
+                       TOC titles are links; pymupdf self-check (no placeholders, TOC
+                       links >= headings). _prev.pdf copied only when the version in
+                       the PDF subject changes. Tests 223/223 (.venv311, .venv 22 SKIP),
+                       golden SAME, doctor 14 OK 2 WARN 0 FIX. Finding (not changed):
+                       bench fp32 s15 convert 36.1 s vs fp16 126.6 s on the GTX 1650.
 
 ======================================================================
 2. TREE
