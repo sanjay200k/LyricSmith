@@ -108,9 +108,10 @@ def main():
                      help="on: onset consonants copied unchanged and placed before the beat (vowel on "
                           "the beat), expression starts at vowel onset, 10 ms crossfades (off = old output)")
     ap_.add_argument("--geminate-fix", default=None, choices=["on", "off"],
-                     help="Tamil geminates (pp tt mm ll) and stop clusters (tk): stop closure = 60-120 ms "
-                          "silence, release burst copied 1:1 from the TTS; sonorant geminate consonant 1.75x "
-                          "longer. Needs --onset-fix on. Default off; Tamil preset on")
+                     help="Tamil geminates (pp tt mm ll) and stop clusters (tk): stop geminate / cluster = the TTS "
+                          "closure is never squeezed (held at most 20 ms longer, no silence inserted), release "
+                          "burst copied 1:1 from the TTS; sonorant geminate consonant 1.75x longer. Needs "
+                          "--onset-fix on. Default off; Tamil preset on")
     ap_.add_argument("--focus", default=None, choices=["on", "off"],
                      help="with --renderer svc: clarity only where it matters. Key words (importance map) get "
                           "a strong WORLD consonant onset + first-syllable body blend, normal words the "
@@ -209,8 +210,9 @@ def main():
                      help="with --renderer svc: stop clarity retries once they used this many seconds in "
                           "total (default 180; 0 = no retries)")
     ap_.add_argument("--tamil-preset", default="auto", choices=["auto", "on", "off"],
-                     help="auto (default) = Tamil script or Tanglish lyrics get: octave 0, expression off, "
-                          "bpm 80, stretch cap 2x, svc pitch match on, onset blend 0.4, clarity mix 0.15, geminate fix on. "
+                     help="auto (default) = Tamil script or Tanglish lyrics get: octave 0, expression light, "
+                          "bpm 80, stretch cap 2x, svc pitch match on, onset blend 0.4, clarity mix 0.15, geminate fix on, "
+                          "focus on (strength 0.7), a ta-IN voice for Tamil script. "
                           "Options you type always win. off = old defaults")
     ap_.add_argument("--stretch-cap", type=float, default=None,
                      help="a line sung more than N x longer than the TTS says it -> ask edge-tts to speak "
