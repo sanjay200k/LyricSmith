@@ -51,6 +51,11 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   out\diag\<lang>\report.csv + summary.txt), `ab_pack.py --focus-set` (blind A B G H I J K, 3 ratings,
   ab_metrics.csv, key.json). Tamil preset: focus on 0.7, expression light (tools/expr_light_held.json), ta-IN
   voice auto-pick. Tests: tests\test_focus.py (10).
+- One song = one voice (2026-12-10): clarity blends + every SVC fallback use the WORLD vocal moved by the
+  pitch-match semitones (`lyricsmith/voice_gate.py`); worker voice gate per chunk (CAMPPlus + RMVPE, retry
+  ladder, never raw TTS), 40 ms chunk joins, cache key v2 (code hash + client flags), server restarts itself
+  when the worker code changed. `tools/voice_check.py --pack TAG --spk` finds wrong-voice lines.
+  `ab_pack.py --focus-set --force-fresh`. Tests: tests\test_voice_gate.py (14).
 - Template section map by ear: `analyze --sections-override FILE` (docs/sections_override.example.json).
   Repeats of a group share ONE canonical slot pattern (template `groups[]`, fit uses it).
 - Template analyze extras (torch CPU, demucs, librosa, torchcrepe): `requirements-template.txt`,

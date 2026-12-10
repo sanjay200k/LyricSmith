@@ -665,6 +665,28 @@ date        commit   item                                                     fi
                        K (key.json), ab_metrics.csv. Packs out\ab\focus_ta,
                        out\ab\focus_en. Flags off = byte-identical (sha vs HEAD, 4
                        combos); golden SAME.
+2026-12-10  (this)      ONE SONG = ONE VOICE (bug: two voices in the focus packs)      NEW lyricsmith\voice_gate.py
+                       Diagnosis (pyworld f0 + CAMPPlus, tools\voice_check.py):      NEW tools\voice_check.py
+                       Tamil pitch match semitone -12 (Pallavi -> test2), dry WORLD   NEW tests\test_voice_gate.py (14)
+                       392 Hz vs svc 197 Hz; onset blend / clarity mix / focus mixed  workers\svc_worker.py
+                       the UNshifted dry in (octave-off frames G 0 %, H/J 2-6 %);     lyricsmith\renderers\svc.py
+                       --svc-source raw repitch ignored the -12 (column I 353-438 Hz, lyricsmith\renderers\job.py
+                       spk 0.36-0.57 vs 0.65-0.75). Not causes: stale server (worker   lyricsmith\clarity.py
+                       12-09 22:37 < server start 12-10 11:59), cache (key has the   lyricsmith\vocal_renderer.py
+                       source samples: B/G/H/J share one correct take), TTS voice     tools\ab_pack.py
+                       (one per song, no SAPI). Fixes: voice_gate.shift_dry (WORLD    tests\test_focus.py
+                       vocal moved by the pitch-match st for every blend + fallback);
+                       raw repitch = midi + st; focus body = > 2.5 kHz only, onset
+                       blend only on unvoiced WORLD frames; worker voice gate (job
+                       gate: spk < median-0.15 / < 0.30 or f0 > 5 st -> seed, steps
+                       x0.6, fp16 swap, halves -> shifted WORLD fill, fallback_chunks;
+                       ASR retry takes that fail the gate are dropped); joins = 40 ms
+                       crossfade at the quietest point + level match (+-6 dB), join
+                       report; cache key v2 (+ code hash + client settings); server
+                       code hash in alive.json -> automatic restart; edge-tts 3 tries
+                       before SAPI (tts_fallback_lines); render.json: tts_voice,
+                       source kind/sha, gate, joins, fallback_chunks, chunks, client.
+                       ab_pack --force-fresh, per-column flags, duplicate check.
 
 ======================================================================
 2. TREE
@@ -717,6 +739,11 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   lyricsmith\importance.py    word importance 0..1 + key / normal / soft (word_table, dump, to_json)
   lyricsmith\word_metrics.py  per-word MFCC-DTW (pitch-normalised), onset share, burst kept, V/UV
   lyricsmith\svc_source.py    --svc-source raw: wsola, build, speech_semitone, repitch
+  lyricsmith\voice_gate.py    shift_dry, fill_fallback, worker_code_hash, client_settings (one voice)
+  tools\voice_check.py        per line / chunk: path, f0, octave-off %, speaker sim (--spk) ->
+                             out\diag\voice_consistency_<name>.csv; suspects marked
+  tests\test_voice_gate.py    14 tests: gate ladder + fallback, joins, shift, raw shift, one voice,
+                             edge retry, cache key v2, server restart, pack duplicates (both venvs)
   tools\diag_stages.py        stage diagnosis S0..S4 (+ variants) -> out\diag\<lang>\report.csv,
                              summary.txt, stage_means.json, audio per stage
   tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
@@ -983,6 +1010,8 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
                     Seed-VC (whole-semitone shift) -> ONE WORLD pass sets the melody
                     (lyricsmith\svc_source.py; extra svc_work files raw_source.wav, svc_repitched.wav)
   --dump-importance print key / normal / soft per word + importance<tag>.json
+  (SVC renderer, always on, 2026-12-10) voice gate per chunk + shifted WORLD fallback, 40 ms
+                    joins, cache key v2, server code-hash restart (see CHANGELOG "ONE SONG = ONE VOICE")
   --svc-fp16 on|off default now per quality: off (fp32) for fast / balanced, on for best
                     (svc_settings.default_fp16; 2026-12-10 measurement in the CHANGELOG)
   --out-dir DIR     all outputs here (default out\<tag>\; '.' = current folder)

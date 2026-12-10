@@ -186,8 +186,8 @@ def focus_regions(table, dry, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.1
                 amt = min(1.0, P["onset_amt"] + extra)
                 L = P["onset_len"] + 0.02 * (extra > 0)
                 regs.append(dict(w=wi, kind="blend", a=a - 0.005, b=a + L, amt=amt, ramp=P["ramp"]))
-                if fs_end > b:
-                    regs.append(dict(w=wi, kind="blend", a=b, b=fs_end, amt=P["body_amt"], ramp=P["ramp"]))
+                if fs_end > b:                          # body: high band only (no second voice's vowel)
+                    regs.append(dict(w=wi, kind="hp", a=b, b=fs_end, amt=P["body_amt"], ramp=P["ramp"]))
                 for t in _cluster_onsets(w):
                     a2, _ = find_onset(rms, zcr, h, sr, t)
                     regs.append(dict(w=wi, kind="blend", a=a2 - 0.005, b=a2 + P["onset_len"], amt=amt,
@@ -235,13 +235,36 @@ def word_gains(regs, svc, dry, sr):
     return g
 
 
-def apply_focus(svc, dry, regs, sr, hp_hz=2000.0):
+FOCUS_HP_HZ = 2500.0             # focus: high band of the WORLD vocal (consonant noise, no vowel body)
+VOICED_HP_MAX = 0.5              # inside an onset region, voiced WORLD frames add only their high band
+
+
+def voiced_mask(d, sr, ramp_s=0.01):
+    """per-sample 0..1: 1 where the WORLD vocal is voiced (word_metrics.voicing, 10 ms frames), ramped."""
+    from lyricsmith import word_metrics as wm
+    v = wm.voicing(d, sr).astype(np.float64)
+    if not len(v):
+        return np.zeros(len(d))
+    m = np.repeat(v, int(0.010 * sr))
+    m = np.concatenate([m, np.full(max(0, len(d) - len(m)), m[-1])])[:len(d)]
+    k = max(1, int(ramp_s * sr))
+    return np.convolve(m, np.ones(k) / k, mode="same")
+
+
+def apply_focus(svc, dry, regs, sr, hp_hz=FOCUS_HP_HZ):
+    """blend regions replace SVC by the WORLD vocal only where the WORLD frame is UNvoiced (burst,
+    frication, closure); voiced frames in a blend region add only the WORLD high band (<= 0.5), and hp
+    regions add the high band. So the converted voice keeps its own vowels (2026-12-10: one voice)."""
     from scipy.signal import butter, sosfiltfilt
     s = np.asarray(svc, dtype=np.float64)
     d = np.asarray(dry, dtype=np.float64)[:len(s)]
     if len(d) < len(s):
         d = np.concatenate([d, np.zeros(len(s) - len(d))])
     mb, mh = region_mask(regs, len(s), sr, "blend"), region_mask(regs, len(s), sr, "hp")
+    if mb.any():
+        v = voiced_mask(d, sr)
+        mh = np.maximum(mh, np.minimum(mb * v, VOICED_HP_MAX))
+        mb = mb * (1 - v)
     out = s * (1 - mb) + d * word_gains(regs, s, d, sr) * mb
     if mh.any():
         hp = sosfiltfilt(butter(4, hp_hz / (sr / 2), btype="high", output="sos"), d * _match(d, s, 0, len(s)))

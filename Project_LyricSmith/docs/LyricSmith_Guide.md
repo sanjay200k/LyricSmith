@@ -859,6 +859,21 @@ The top 30 % of the non-filler words are **key**. Filler words, and words with a
 
 **fp32.** On the GTX 1650, 8 Tamil lines at 25 steps took {{run.fp16_off.convert_s}} s in fp32 and {{run.fp16_on.convert_s}} s in fp16. Peak VRAM was {{run.fp16_off.peak_vram_mb}} vs {{run.fp16_on.peak_vram_mb}} MB, and the word distance was the same (5.463 vs 5.460). So `fast` and `balanced` now use fp32. `best` keeps fp16. You can always set `--svc-fp16 on|off` yourself.
 
+**Bug found and fixed: two voices in one song.** In the first focus pack, some lines sounded like a girl and a boy singing together. There were two causes, both found by measuring pitch and speaker similarity (`tools\voice_check.py`):
+
+1. **The clarity blend used the wrong pitch.** The Tamil TTS voice is female. Pitch match moves the converted voice down 12 semitones, to the target voice's range. But the blend that makes consonants crisp mixed in the WORLD vocal *without* that move. That vocal was an octave higher (about 392 Hz, against 197 Hz for the converted voice) and in the TTS voice. So every word start had a second, higher voice. **Fix:** the WORLD vocal is now moved by the same semitones before any blend or fallback. Vowels are never blended from it; only consonant noise and the high band are.
+2. **`--svc-source raw` forgot the move.** It set the melody without the -12, so that column sang an octave too high. **Fix:** melody + the pitch-match shift.
+
+So that one song is always one voice:
+- A **voice gate** checks every converted chunk: the speaker match and the pitch.
+- A chunk that fails is converted again: a new seed, then fewer steps, then the other precision, then smaller pieces.
+- If it still fails, it uses the pitch-moved WORLD vocal, with a clear warning. It never falls back to the raw TTS voice.
+- Chunk joins use one short 40 ms crossfade and match the loudness, so two takes never play at once.
+- The cache key now includes every setting and a code fingerprint, and the SVC server restarts by itself when the code changed.
+- `ab_pack.py --force-fresh` renders every column fresh and warns if two columns are the same.
+
+To find a "wrong voice" line without listening to everything: `.venv311\Scripts\python.exe tools\voice_check.py --pack focus_ta2 --spk`.
+
 **For the developer.**
 - Word windows: S0 words come from the edge-tts word times; the later stages use the score times (first syllable − 100 ms .. end + 30 ms).
 - Metric (`lyricsmith\word_metrics.py`):

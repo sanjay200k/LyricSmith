@@ -134,6 +134,41 @@ def start_server(py, worker="svc_worker.py", server_dir=SERVER_DIR, wait_s=900, 
     return None
 
 
+def local_code_hash(worker="svc_worker.py"):
+    """code_hash() of the worker file on disk now (what a fresh server would run)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("svc_worker_codehash", os.path.join(WORKERS, worker))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.code_hash()
+
+
+def ensure_fresh_server(py, worker="svc_worker.py", server_dir=SERVER_DIR, expected=None, wait_s=1800,
+                        start=None):
+    """a running server whose code hash (alive.json "code") is not the code on disk is stopped (stop
+    file, wait for it to exit, stop file removed) and started again: a job never runs on stale code.
+    -> alive.json dict of the server to use, or None (no server running)."""
+    st = server_state(server_dir)
+    if not st:
+        return None
+    want = expected or local_code_hash(worker)
+    if st.get("code") == want:
+        return st
+    print(f"server restarted: code changed (server {st.get('code') or 'no hash (older worker)'}, "
+          f"files now {want})", flush=True)
+    stop = os.path.join(server_dir, "stop")
+    open(stop, "w").close()
+    t0 = time.time()
+    while server_state(server_dir) and time.time() - t0 < wait_s:
+        time.sleep(1.0)
+    if os.path.exists(stop):
+        os.remove(stop)
+    if server_state(server_dir):
+        print("server did not stop in time; this job runs one-shot", flush=True)
+        return None
+    return (start or start_server)(py, worker, server_dir)
+
+
 def run_on_server(job, workdir, timeout=1800, server_dir=SERVER_DIR):
     """hand job.json to the running server; same result dict as run_worker. None = no server."""
     if not server_state(server_dir):
@@ -181,6 +216,10 @@ def run_worker(worker, job, workdir, timeout=1800, server="auto"):
     if not py:
         return {"ok": False, "error": "SVS_PYTHON not set and .venv_svs not found"}
     if worker == "svc_worker.py" and server != "off":
+        try:
+            ensure_fresh_server(py, worker)              # never run a job on stale server code
+        except Exception as e:                           # noqa: BLE001  (hash check must not kill a render)
+            print(f"server code check skipped: {type(e).__name__}: {e}", flush=True)
         if server == "start":
             start_server(py, worker)
         res = run_on_server(job, workdir, timeout)

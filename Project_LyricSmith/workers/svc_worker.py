@@ -34,6 +34,24 @@ import glob, json, os, shutil, subprocess, sys, tempfile, time
 
 # default Seed-VC checkout (git-ignored): <project>/external/seed-vc
 DEFAULT_SEEDVC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "external", "seed-vc")
+PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def code_hash(repo=None):
+    """sha256 (16 hex) of the code that makes a converted chunk: this worker, Seed-VC inference.py and
+    lyricsmith/svc_settings.py. Stored in alive.json (server) and in every cache key, so a code change
+    restarts the server and never reuses old takes."""
+    import hashlib
+    h = hashlib.sha256()
+    repo = repo or os.environ.get("SEEDVC_DIR") or DEFAULT_SEEDVC
+    for p in (os.path.abspath(__file__), os.path.join(repo, "inference.py"),
+              os.path.join(PROJECT, "lyricsmith", "svc_settings.py")):
+        try:
+            with open(p, "rb") as f:
+                h.update(f.read().replace(b"\r\n", b"\n"))
+        except OSError:
+            h.update(b"missing:" + os.path.basename(p).encode())
+    return h.hexdigest()[:16]
 
 
 def seedvc_cmd(job, python, out_dir):
@@ -141,6 +159,28 @@ class SeedVC:
     def on_gpu(self):
         return self.inf.device.type == "cuda"
 
+    def measure(self, y, sr, ref=None):
+        """voice gate numbers for one take: (speaker similarity to ref embedding or None, median f0 Hz
+        of voiced frames, embedding). Uses the f0 model and CAMPPlus Seed-VC already loaded."""
+        import numpy as np
+        import torchaudio
+        torch = self.torch
+        _, _, f0_fn, _, campplus, _, _ = next(iter(self.cache.values()))
+        y = np.asarray(y, dtype=np.float64)
+        y16 = np.interp(np.arange(int(len(y) * 16000 / sr)) * sr / 16000, np.arange(len(y)), y).astype(np.float32)
+        if len(y16) < 1600:
+            return None, 0.0, None
+        f0 = np.asarray(f0_fn(y16, thred=0.03))
+        v = f0[f0 > 0]
+        x = torch.from_numpy(y16).float().unsqueeze(0)
+        feat = torchaudio.compliance.kaldi.fbank(x, num_mel_bins=80, dither=0, sample_frequency=16000)
+        feat = feat - feat.mean(dim=0, keepdim=True)
+        dev = next(campplus.parameters()).device
+        with torch.no_grad():
+            e = campplus(feat.unsqueeze(0).to(dev)).squeeze(0).float().cpu().numpy()
+        sim = None if ref is None else float(e @ ref / (np.linalg.norm(e) * np.linalg.norm(ref) + 1e-9))
+        return sim, (float(np.median(v)) if len(v) else 0.0), e
+
     def convert(self, src_wav, ref_wav, steps, semitone, auto_f0=False, cfg_rate=0.7, length_adjust=1.0):
         """-> path of the converted wav (44.1 kHz)."""
         import argparse
@@ -179,13 +219,51 @@ def fade_curve(n, rising):
     return np.sin(0.5 * np.pi * x) if rising else np.cos(0.5 * np.pi * x)
 
 
-def assemble(pieces, n_out, sr, edge_s=0.01):
-    """pieces [(i, j, wave)] -> one track. Where two line chunks overlap, the earlier one fades out
-    and the later one fades in over exactly the overlap (equal-power crossfade). Elsewhere 10 ms
-    edges; samples outside every chunk stay 0 (pauses from the plan are kept)."""
+JOIN_XF_S = 0.04                  # crossfade at a chunk join (inside the overlap, at its quietest point)
+JOIN_MAX_DB = 6.0                 # level match of the later take at a join: at most +-6 dB
+
+
+def join_points(pieces, sr, xf_s=JOIN_XF_S, win_s=0.01):
+    """pieces sorted by start -> per overlapping pair (k): the crossfade start sample inside the overlap
+    at the quietest 10 ms (sum of both takes), and the gain for the later take so both takes have the
+    same RMS over the overlap (clamped +-JOIN_MAX_DB). -> {k: (x0, n_xf, gain)} for piece k (later)."""
+    import numpy as np
+    out = {}
+    xf = max(1, int(xf_s * sr))
+    for k in range(1, len(pieces)):
+        i0, j0, c0 = pieces[k - 1]
+        i1, j1, c1 = pieces[k]
+        a, b = i1, min(j0, j1)
+        if b - a < xf:
+            continue
+        e0 = np.asarray(c0, dtype=np.float64)[a - i0:b - i0]
+        e1 = np.asarray(c1, dtype=np.float64)[0:b - a]
+        m = min(len(e0), len(e1))
+        e0, e1 = e0[:m], e1[:m]
+        r0, r1 = np.sqrt(np.mean(e0 ** 2)) + 1e-9, np.sqrt(np.mean(e1 ** 2)) + 1e-9
+        g = float(np.clip(r0 / r1, 10 ** (-JOIN_MAX_DB / 20), 10 ** (JOIN_MAX_DB / 20)))
+        w = max(1, int(win_s * sr))
+        en = (e0 ** 2 + (g * e1) ** 2)
+        if m - xf > w:
+            cs = np.convolve(en, np.ones(w), mode="valid")[: max(1, m - xf)]
+            x0 = a + int(np.argmin(cs))
+        else:
+            x0 = a
+        out[k] = (x0, xf, g)
+    return out
+
+
+def assemble(pieces, n_out, sr, edge_s=0.01, joins=None):
+    """pieces [(i, j, wave)] -> one track. joins=None (old): where two line chunks overlap, the
+    earlier one fades out and the later one fades in over exactly the overlap (equal-power).
+    joins="short" (voice gate, 2026-12-10): one 40 ms equal-power crossfade at the quietest point of
+    the overlap, the later take level-matched (join_points), so two takes never sound at once.
+    Elsewhere 10 ms edges; samples outside every chunk stay 0 (pauses from the plan are kept)."""
     import numpy as np
     out = np.zeros(n_out, dtype=np.float64)
     pieces = sorted(pieces, key=lambda p: p[0])
+    if joins == "short":
+        return _assemble_short(pieces, n_out, sr, edge_s)
     edge = max(1, int(edge_s * sr))
     for k, (i, j, c) in enumerate(pieces):
         c = np.asarray(c, dtype=np.float64)[:j - i]
@@ -200,6 +278,37 @@ def assemble(pieces, n_out, sr, edge_s=0.01):
         if fo:
             c[len(c) - fo:] *= fade_curve(fo, False)
         out[i:j] += c
+    return out
+
+
+def _assemble_short(pieces, n_out, sr, edge_s=0.01):
+    import numpy as np
+    out = np.zeros(n_out, dtype=np.float64)
+    jp = join_points(pieces, sr)
+    edge = max(1, int(edge_s * sr))
+    for k, (i, j, c) in enumerate(pieces):
+        c = np.asarray(c, dtype=np.float64)[:j - i].copy()
+        if len(c) < j - i:
+            c = np.concatenate([c, np.zeros(j - i - len(c))])
+        w = np.ones(len(c))
+        if k in jp:                                    # join with the earlier take
+            x0, n, g = jp[k]
+            c *= g
+            a = x0 - i
+            w[:a] = 0.0
+            w[a:a + n] *= fade_curve(n, True)[:len(w[a:a + n])]
+        else:
+            fi = min(edge, len(c) // 2)
+            w[:fi] *= fade_curve(fi, True)
+        if k + 1 in jp:                                # join with the later take
+            x0, n, _ = jp[k + 1]
+            b = x0 - i
+            w[b + n:] = 0.0
+            w[b:b + n] *= fade_curve(n, False)[:len(w[b:b + n])]
+        else:
+            fo = min(edge, len(c) // 2)
+            w[len(c) - fo:] *= fade_curve(fo, False)
+        out[i:j] += c * w
     return out
 
 
@@ -286,7 +395,8 @@ def splice(out, i, j, new, sr, fade_in_s=0.25, fade_out_s=0.35):
 
 
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out", "cache", "svc")
-CACHE_VERSION = 1                 # bump when the conversion itself changes (old entries are ignored)
+CACHE_VERSION = 2                 # bump when the conversion itself changes (old entries are ignored)
+                                  # v2 (2026-12-10): + code hash + client settings (job['client'])
 
 
 def file_sha(path):
@@ -322,7 +432,9 @@ def cache_key(src, sr, ref_sha, job, steps, seed, on_gpu, fp16):
             "cfg": float(job.get("cfg_rate", 0.7)), "len": float(job.get("length_adjust", 1.0)),
             "semi": int(round(float(job.get("semitone", 0)))), "f0": bool(job.get("f0_condition", True)),
             "auto_f0": bool(job.get("auto_f0_adjust", False)), "gpu": bool(on_gpu), "fp16": bool(fp16),
-            "engine": job.get("engine", "seed-vc"), "model": MODEL_NAME}
+            "engine": job.get("engine", "seed-vc"), "model": MODEL_NAME,
+            "code": job.get("code_hash") or code_hash(job.get("engine_dir")),
+            "client": job.get("client") or {}}
     h.update(json.dumps(meta, sort_keys=True).encode("utf-8"))
     return h.hexdigest()
 
@@ -425,7 +537,7 @@ def convert_ranges(eng, y, sr, ranges, job, steps0, seed, warns, tmp, label="chu
     return pieces, per, peak_alloc, peak_res
 
 
-def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None, cache=None):
+def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None, cache=None, gate=None):
     """per lyric line: whisper transcript of the converted line vs the line text. Error above the
     limit (WER > 0.25 English, CER > 0.60 Tamil, or job asr_max) -> convert that ONE line again with
     the next higher preset (more steps, one line per chunk); keep the new take only if its error is
@@ -442,7 +554,7 @@ def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None, cache=No
         warns.append(f"ASR check skipped: {type(e).__name__}: {e}")
         return out, {"enabled": True, "skipped": f"{type(e).__name__}: {e}"}, [], 0.0, 0.0
     rq = ss.next_quality(steps0, int(job.get("chunk_lines", 1)))
-    state = {"rows": [], "extra": [], "retries": 0, "kept": 0, "pa": 0.0, "pr": 0.0, "out": out}
+    state = {"rows": [], "extra": [], "retries": 0, "kept": 0, "pa": 0.0, "pr": 0.0, "out": out, "gate": gate}
     try:
         _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev, state, cache)
     except Exception as e:                              # noqa: BLE001  (ASR trouble never kills the render)
@@ -514,8 +626,11 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
             row.update(retried=True, retry_steps=rq["steps"], hyp_retry=hyp2, err_retry=round(err2, 3))
             if base is not None:
                 row["loss_retry"] = round(min(err2, 1.0) - base, 3)
-            if err2 < err:
-                st["out"] = splice(out, i, j, take, sr)
+            if err2 < err and st.get("gate") is not None and not st["gate"](take):
+                row["gate_rejected"] = True              # clearer but a different voice: first take stays
+            elif err2 < err:
+                st["out"] = (splice(out, i, j, take, sr, JOIN_XF_S, JOIN_XF_S) if st.get("gate") is not None
+                             else splice(out, i, j, take, sr))
                 row["kept"] = True
                 st["kept"] += 1
             what = f"loss {min(err, 1.0) - base:+.2f}" if base is not None else f"err {err:.2f}"
@@ -523,6 +638,97 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
             print(f"ASR line {k + 1}: {what} > {lim:.2f} -> retry {rq['steps']} steps: err {err2:.2f} "
                   f"({'kept' if row['kept'] else 'dropped, first take stays'})", flush=True)
         st["rows"].append(row)
+
+
+# ---------- voice consistency gate (always on for renderer jobs: job["gate"] = true) ----------
+# A take whose speaker similarity drops far under the song's median, or whose pitch is far from the
+# expected pitch (source f0 x 2^(semitone/12)), is a different-sounding voice. It is re-converted
+# down a ladder; if it still fails, the chunk is handed back as "fallback" and the renderer fills it
+# with the pitch-shifted WORLD vocal (never the raw TTS voice).
+GATE_SPK_DROP = 0.15              # fail: spk_sim < song median - 0.15
+GATE_SPK_MIN = 0.30               # fail: spk_sim below this, whatever the median
+GATE_F0_ST = 5.0                  # fail: median f0 more than 5 semitones from the expected f0
+GATE_LADDER = ("seed", "steps", "precision", "split")
+
+
+def gate_reasons(stat, spk_med, exp_f0):
+    """-> list of reasons why one take fails the gate (empty = pass). stat = {"spk", "f0"}."""
+    import math
+    why = []
+    spk, f0 = stat.get("spk"), stat.get("f0") or 0.0
+    if spk is not None:
+        if spk_med is not None and spk < spk_med - GATE_SPK_DROP:
+            why.append(f"speaker {spk:.2f} < song median {spk_med:.2f} - {GATE_SPK_DROP}")
+        if spk < GATE_SPK_MIN:
+            why.append(f"speaker {spk:.2f} < {GATE_SPK_MIN}")
+    if exp_f0 and f0 > 0:
+        st = 12 * math.log2(f0 / exp_f0)
+        if abs(st) > GATE_F0_ST:
+            why.append(f"pitch {f0:.0f} Hz is {st:+.1f} st from expected {exp_f0:.0f} Hz")
+    return why
+
+
+def gate_pieces(pieces, src, sr, semitone, measure, reconvert, warns, log=print):
+    """pieces [(i, j, wave)] -> (pieces, chunk stats, fallback ranges [(i, j)]).
+    measure(wave) -> (spk or None, f0 Hz); reconvert(step, i, j) -> wave of length j-i (or raises).
+    Ladder per failing chunk: GATE_LADDER in order; first take that passes is kept."""
+    import statistics
+    stats = []
+    for i, j, c in pieces:
+        spk, f0 = measure(c)
+        _, f0s = measure(src[i:j])
+        stats.append({"start_s": round(i / sr, 2), "end_s": round(j / sr, 2), "spk": spk, "f0": round(f0, 1),
+                      "exp_f0": round(f0s * 2 ** (semitone / 12.0), 1) if f0s else None, "path": "svc"})
+    sims = [st["spk"] for st in stats if st["spk"] is not None]
+    med = statistics.median(sims) if sims else None
+    out, fallback = [], []
+    for k, ((i, j, c), st) in enumerate(zip(pieces, stats)):
+        st["spk_med"] = None if med is None else round(med, 3)
+        why = gate_reasons(st, med, st["exp_f0"])
+        if not why:
+            out.append((i, j, c)); continue
+        st["fail"] = why
+        log(f"voice gate: chunk {k} {i / sr:.2f}-{j / sr:.2f} s fails ({'; '.join(why)})", flush=True)
+        took = None
+        for step in GATE_LADDER:
+            try:
+                c2 = reconvert(step, i, j)
+            except Exception as e:                      # noqa: BLE001
+                warns.append(f"voice gate {step} retry failed: {type(e).__name__}: {e}"); continue
+            spk2, f02 = measure(c2)
+            st.setdefault("tries", []).append({"step": step, "spk": spk2, "f0": round(f02, 1)})
+            if not gate_reasons({"spk": spk2, "f0": f02}, med, st["exp_f0"]):
+                took = (step, c2, spk2, f02); break
+        if took:
+            st.update(path=f"gate retry ({took[0]})", spk=took[2], f0=round(took[3], 1))
+            out.append((i, j, took[1]))
+            log(f"voice gate: chunk {k} fixed by {took[0]} retry", flush=True)
+        else:
+            st["path"] = "fallback"
+            fallback.append((i, j))
+            out.append((i, j, [0.0] * (j - i)))
+            warns.append(f"voice gate: chunk {k} ({i / sr:.2f}-{j / sr:.2f} s) still a different voice after "
+                         f"{len(GATE_LADDER)} retries -> WORLD fallback (pitch-shifted)")
+    return out, stats, fallback
+
+
+def join_report(pieces, sr, measure, win_s=1.0):
+    """per chunk join: speaker / f0 of the last win_s of the earlier take vs the first win_s of the later."""
+    import math
+    rep = []
+    pieces = sorted(pieces, key=lambda p: p[0])
+    w = int(win_s * sr)
+    for k in range(1, len(pieces)):
+        (i0, j0, c0), (i1, j1, c1) = pieces[k - 1], pieces[k]
+        a = list(c0[-w:]) if len(c0) else []
+        b = list(c1[:w])
+        if not any(a) or not any(b):
+            continue
+        s0, f0 = measure(a)
+        s1, f1 = measure(b)
+        jump = round(12 * math.log2(f1 / f0), 2) if f0 > 0 and f1 > 0 else None
+        rep.append({"at_s": round(i1 / sr, 2), "spk_before": s0, "spk_after": s1, "f0_jump_st": jump})
+    return rep
 
 
 def run_seedvc_lib(job, repo, engine=None, asr=None):
@@ -552,12 +758,40 @@ def run_seedvc_lib(job, repo, engine=None, asr=None):
     try:
         pieces, per, peak_alloc, peak_res = convert_ranges(
             eng, y, sr, plan_chunks(job.get("chunks"), len(y), sr), job, steps0, seed, warns, tmp, cache=cache)
-        out = assemble(pieces, len(y), sr)
+        gate_rep, joins, fallback, gate_fn = None, None, [], None
+        if job.get("gate"):
+            import numpy as np
+            ref_e = eng.measure(sf.read(job["ref_wav"], dtype="float32", always_2d=True)[0].mean(axis=1),
+                                sf.info(job["ref_wav"]).samplerate)[2]
+
+            def measure(c):
+                spk, f0, _ = eng.measure(np.asarray(c, dtype=np.float64), sr, ref_e)
+                return (None if spk is None else round(spk, 3)), f0
+
+            def reconvert(step, i, j):
+                jb_, st_, sd_ = dict(job), steps0, seed + RETRY_SEED_OFFSET
+                if step in ("steps", "precision", "split"):
+                    st_ = max(5, int(round(steps0 * 0.6)))
+                if step in ("precision", "split"):
+                    jb_["fp16"] = not bool(job.get("fp16", True))
+                rng = list(halves(y, i, j, sr)) if step == "split" and (j - i) > 2 * sr else [(i, j)]
+                pcs, info, _, _ = convert_ranges(eng, y, sr, rng, jb_, st_, sd_, warns, tmp,
+                                                 label=f"gate {step}", n0=2000, cache=None)
+                per.extend(dict(x, gate_retry=step) for x in info)
+                return assemble([(a - i, b - i, w) for a, b, w in pcs], j - i, sr, joins="short")
+
+            pieces, gate_rep, fallback = gate_pieces(pieces, y, sr, float(job.get("semitone", 0)), measure,
+                                                     reconvert, warns)
+            gate_fn = lambda take: not gate_reasons(dict(zip(("spk", "f0"), measure(take))),   # noqa: E731
+                                                    None, None)
+        out = assemble(pieces, len(y), sr, joins="short" if job.get("gate") else None)
+        if job.get("gate"):
+            joins = join_report(pieces, sr, measure)
         conv_s = sum(c["seconds"] for c in per)
         asr_rep = {"enabled": False}
         if job.get("asr_retry"):
             out, asr_rep, extra, pa, pr = asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=asr,
-                                                    cache=cache)
+                                                    cache=cache, gate=gate_fn)
             per += extra
             peak_alloc, peak_res = max(peak_alloc, pa), max(peak_res, pr)
             if asr_rep.get("retries") is not None:
@@ -577,7 +811,9 @@ def run_seedvc_lib(job, repo, engine=None, asr=None):
             "fp16": bool(gpu and eng.on_gpu and job.get("fp16", True)), "load_s": load_s,
             "convert_s": round(conv_s, 1),
             "retry_s": round(sum(c["seconds"] for c in per) - conv_s, 1),
-            "audio_s": round(len(y) / sr, 2)}
+            "audio_s": round(len(y) / sr, 2), "code": code_hash(repo),
+            "gate": gate_rep, "joins": joins, "fallback_chunks": [[round(i / sr, 3), round(j / sr, 3)]
+                                                                  for i, j in fallback]}
 
 
 def run_soulx(job):
@@ -640,7 +876,8 @@ def serve(server_dir=SERVER_DIR, idle_min=30.0, preload=True, run=None, poll_s=0
     import threading
     qdir = os.path.join(server_dir, "queue")
     os.makedirs(qdir, exist_ok=True)
-    state = {"pid": os.getpid(), "started": time.time(), "ready": False, "jobs": 0, "busy": False}
+    state = {"pid": os.getpid(), "started": time.time(), "ready": False, "jobs": 0, "busy": False,
+             "code": code_hash()}
     stop_ev = threading.Event()
 
     def beat():

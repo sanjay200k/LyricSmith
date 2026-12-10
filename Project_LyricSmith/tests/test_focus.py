@@ -95,8 +95,10 @@ def test_soft_words_untouched_and_off_identical():
 def test_held_sustain_not_touched():
     n = int(2.0 * SR)
     regs = cl.focus_regions(_table(["key"], held=True), _voice(n), SR, 1.0, 0.4, 0.15)
-    m = cl.region_mask(regs, n, SR, "blend")
-    assert m[int(0.75 * SR):].max() == 0.0                            # sustain (0.2 + 0.9 s word) stays SVC
+    for kind in ("blend", "hp"):
+        m = cl.region_mask(regs, n, SR, kind)
+        assert m[int(0.75 * SR):].max() == 0.0                        # sustain (0.2 + 0.9 s word) stays SVC
+    assert not any(r["kind"] == "blend" and r["b"] - r["a"] > 0.2 for r in regs)   # body = high band only
 
 
 def test_auto_repair_terminates():

@@ -178,10 +178,14 @@ class SvcRenderer(Renderer):
              "chunk_lines": self.chunk_lines, "sr_hint": SR, "seed": self.seed,
              "asr_retry": self.asr_retry, "asr_max": self.asr_max, "asr_device": "cpu",
              "retry_budget_s": self.retry_budget_s,
-             "fp16": self.fp16, "cache": self.cache,
+             "fp16": self.fp16, "cache": self.cache, "gate": True,
              "setting": {"name": self.setting["name"], "quality": self.setting["quality"],
                          "steps": self.steps, "cfg_rate": self.cfg_rate,
                          "chunk_lines": self.chunk_lines, "length_adjust": 1.0}}
+        if getattr(self, "client", None) is not None:      # every client flag -> cache key (v2)
+            j["client"] = self.client
+        if getattr(self, "code_hash", None):
+            j["code_hash"] = self.code_hash
         if chunks:
             j["chunks"] = group_chunks(chunks, self.chunk_lines)
             j["score_chunks"] = [list(c) for c in chunks]
@@ -189,17 +193,43 @@ class SvcRenderer(Renderer):
                 j["lines"] = list(lines)
         return j
 
+    def shifted_dry(self, dry, semitone):
+        """the WORLD vocal at the converted voice's pitch (voice_gate.shift_dry); cached per render.
+        Used for every clarity blend and every fallback, so no second voice an octave away."""
+        key = (id(dry), float(semitone or 0))
+        if getattr(self, "_shift_key", None) != key:
+            from lyricsmith import voice_gate as vg
+            try:
+                self._shift = vg.shift_dry(dry, semitone, SR)
+            except ImportError:                               # no pyworld (old venv, fakes): unshifted
+                self._shift = dry
+            self._shift_key = key
+            if float(semitone or 0):
+                print(f"  WORLD vocal for clarity / fallback moved {float(semitone):+g} st to the converted voice")
+        return self._shift
+
     def render_array(self, score, voice, tag="", **opts):
         cap = [] if self.svc_source == "raw" else None
         if cap is None:
             dry = self.world.render_array(score, voice, **opts)
         else:
             dry = self.world.render_array(score, voice, capture=cap, **opts)
+        match_st = float(self.semitone or 0)                 # pitch-match shift of the converted voice
+        print(f"TTS voice for the whole song: {voice}")
         ok, why = self.available()
         if not ok:
             warn(f"--renderer svc: {why}; using the WORLD vocal")
             self.last = {"ok": False, "error": why}
             return dry
+        from lyricsmith import voice_gate as vg
+        try:
+            self.code_hash = vg.worker_code_hash()
+        except Exception:                                    # noqa: BLE001  (no worker file: fakes)
+            self.code_hash = None
+        self.client = vg.client_settings(voice, opts, svc_source=self.svc_source, focus=self.focus,
+                                         focus_strength=self.focus_strength if self.focus else None,
+                                         onset_blend=self.onset_blend, clarity_mix=self.clarity_mix,
+                                         importance=vg.importance_hash(score) if self.focus else None)
         wd = os.path.join(self.workdir, tag.strip("_") or "default")
         os.makedirs(wd, exist_ok=True)
         in_wav, out_wav = os.path.join(wd, "dry_world.wav"), os.path.join(wd, "svc_out.wav")
@@ -212,6 +242,7 @@ class SvcRenderer(Renderer):
             semi = ss.speech_semitone(src, midi)
             raw = (midi, voiced, self.semitone)
             self.semitone = float(semi)                    # whole steps toward the melody; WORLD does the rest
+            self.source = {"kind": "raw", "sha": vg.wav_head_sha(src)}
             jb.write_wav_mono(in_wav, src, SR)
             jb.write_wav_mono(os.path.join(wd, "raw_source.wav"), src, SR)
             print(f"SVC source raw: TTS time-warped (WSOLA, speech pitch kept), Seed-VC shift {semi:+d} st, "
@@ -219,6 +250,7 @@ class SvcRenderer(Renderer):
         else:
             if cap is not None:
                 warn("--svc-source raw: no time map from the WORLD renderer; feeding the WORLD vocal")
+            self.source = {"kind": "world", "sha": vg.wav_head_sha(dry)}
             jb.write_wav_mono(in_wav, dry, SR)
         print(f"SVC ({self.engine}, {self.setting['quality']} = {self.setting['name']}: {self.steps} steps, "
               f"cfg {self.cfg_rate}, {self.chunk_lines} line(s)/chunk) on the WORLD vocal, wait...")
@@ -238,8 +270,9 @@ class SvcRenderer(Renderer):
             self.semitone = raw[2]
         self.last = res
         if not res.get("ok") or not os.path.isfile(out_wav):
-            warn(f"--renderer svc failed ({res.get('error', 'no output')}); using the WORLD vocal")
-            return dry
+            warn(f"--renderer svc failed ({res.get('error', 'no output')}); using the WORLD vocal"
+                 f"{' moved %+g st to the target voice range' % match_st if match_st else ''}")
+            return self.shifted_dry(dry, match_st)
         for c in res.get("chunks", []):
             what = f"retry line {c['retry_line']}" if c.get("retry_line") else f"chunk {c['chunk'] + 1}"
             print(f"  SVC {what}: {c['start_s']}-{c['end_s']} s, {c['steps']} steps, "
@@ -266,16 +299,31 @@ class SvcRenderer(Renderer):
             warn("svc: " + w)
         y, sr = jb.read_wav_mono(out_wav)
         y = jb.fit_length(jb.resample(y, sr, SR), len(dry))
+        gate = res.get("gate") or []
+        if gate:
+            bad = [g for g in gate if g.get("fail")]
+            print(f"  voice gate: {len(gate)} chunk(s) checked (speaker median "
+                  f"{gate[0].get('spk_med')}), {len(bad)} failed first take, "
+                  f"{sum(g['path'].startswith('gate retry') for g in gate)} fixed by retry, "
+                  f"{sum(g['path'] == 'fallback' for g in gate)} fallback")
+        fb = res.get("fallback_chunks") or []
+        if fb:
+            y = vg.fill_fallback(y, self.shifted_dry(dry, match_st), fb, SR)
+            bar = "=" * 70
+            warn(f"{bar}\nVOICE GATE: {len(fb)} chunk(s) still sounded like another voice after 4 retries.\n"
+                 f"They use the WORLD vocal moved {match_st:+g} st to the target voice range instead:\n  "
+                 + ", ".join(f"{a:.1f}-{b:.1f} s" for a, b in fb) + f"\n{bar}")
         if raw is not None:
             from lyricsmith import svc_source as ss
-            y = ss.repitch(y, raw[0], raw[1], SR)
+            y = ss.repitch(y, raw[0] + raw[2], raw[1], SR)     # melody + the pitch-match shift
             if self.keep_dry:
                 jb.write_wav_mono(os.path.join(wd, "svc_repitched.wav"), y, SR)
             print("  SVC source raw: melody set by one WORLD pass on the converted voice")
         if self.focus:                            # --focus on: clarity only on important words
             from lyricsmith import clarity as cl, importance as im
             table = im.word_table(score)
-            y, frep = cl.focus_mix(y, dry, table, SR, self.focus_strength, self.onset_blend, self.clarity_mix)
+            y, frep = cl.focus_mix(y, self.shifted_dry(dry, match_st), table, SR, self.focus_strength,
+                                   self.onset_blend, self.clarity_mix)
             self.focus_report = frep
             print(f"  SVC focus clarity (strength {self.focus_strength:g}): {frep['key']} key / {frep['normal']} "
                   f"normal / {frep['soft']} soft words, {frep['regions']} regions; normal words onset blend "
@@ -287,7 +335,8 @@ class SvcRenderer(Renderer):
         elif self.onset_blend > 0 or self.clarity_mix > 0:
             from lyricsmith import clarity as cl
             spans = cl.consonant_onsets(dry, SR, score) if self.onset_blend > 0 else []
-            y = cl.clarity_mix(cl.onset_blend(y, dry, spans, self.onset_blend, SR), dry, self.clarity_mix, SR)
+            src = self.shifted_dry(dry, match_st)               # same pitch as the converted voice
+            y = cl.clarity_mix(cl.onset_blend(y, src, spans, self.onset_blend, SR), src, self.clarity_mix, SR)
             print(f"  SVC consonant protection: onset blend {self.onset_blend:g} at {len(spans)} word onsets, "
                   f"clarity mix {self.clarity_mix:g} (WORLD > 2 kHz)")
             if self.keep_dry:
@@ -296,7 +345,7 @@ class SvcRenderer(Renderer):
         peak = np.abs(y).max()
         if not np.isfinite(peak) or peak < 1e-6:
             warn("--renderer svc: converted vocal is silent/invalid; using the WORLD vocal")
-            return dry
+            return self.shifted_dry(dry, match_st)
         print(f"SVC done in {res.get('seconds', '?')} s ({res.get('model', self.engine)})")
         y = y / peak * 0.9
         if self.keep_dry:                         # for tools/ab_pack.py: stage 4 + how it was made
@@ -317,5 +366,14 @@ class SvcRenderer(Renderer):
             info["focus"] = {"strength": self.focus_strength, **getattr(self, "focus_report", {})}
         if self.svc_source != "world":
             info["svc_source"] = self.svc_source
+        res = self.last or {}
+        info.update(tts_voice=voice, source=getattr(self, "source", None), code_hash=getattr(self, "code_hash", None),
+                    client=getattr(self, "client", None), gate=res.get("gate"), joins=res.get("joins"),
+                    fallback_chunks=res.get("fallback_chunks") or [], cache=res.get("cache"),
+                    chunks=[{k: c.get(k) for k in ("chunk", "start_s", "end_s", "steps", "device", "cached",
+                                                   "retry_line", "gate_retry")} for c in res.get("chunks", [])])
+        import sys
+        _vr = sys.modules.get("lyricsmith.vocal_renderer")        # loaded only when WORLD really ran
+        info["tts_fallback_lines"] = list(getattr(_vr, "TTS_FALLBACK", [])) if _vr else []
         with open(os.path.join(wd, "render.json"), "w", encoding="utf-8") as f:
             json.dump(info, f, ensure_ascii=False, indent=2)

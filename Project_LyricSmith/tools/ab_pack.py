@@ -36,7 +36,8 @@ RATE_HELP = {
               "<b>clear</b> (can you hear every word?)",
     FOCUS_RATE: "Rate <b>natural</b> (human, not robotic?), <b>clear_important</b> (can you hear the "
                 "<b>bold</b> key words?) and <b>clear_all</b> (every word). Columns are in a different, "
-                "hidden order on every line: judge by ear only",
+                "hidden order on every line: judge by ear only. One column is the plain TTS speech (the reference): "
+                "it is a different voice on purpose",
 }
 
 
@@ -284,6 +285,39 @@ FOCUS_VARIANTS = [
 ]
 
 
+def duplicate_columns(clips, rms_min=0.01):
+    """{column: samples} of ONE line -> [(a, b, rel_rms_diff)] for pairs that are byte-identical or differ
+    by less than rms_min (1 %) of a's RMS."""
+    import hashlib
+    ids = sorted(k for k, v in clips.items() if v is not None and len(v))
+    out = []
+    for n, a in enumerate(ids):
+        for b in ids[n + 1:]:
+            x, y = np.asarray(clips[a], np.float64), np.asarray(clips[b], np.float64)
+            same = hashlib.sha256(x.tobytes()).digest() == hashlib.sha256(y.tobytes()).digest()
+            m = min(len(x), len(y))
+            d = float(np.sqrt(np.mean((x[:m] - y[:m]) ** 2)) / (np.sqrt(np.mean(x[:m] ** 2)) + 1e-12)) if m else 0.0
+            if same or d < rms_min:
+                out.append((a, b, 0.0 if same else round(d, 4)))
+    return out
+
+
+def duplicate_reason(ra, rb):
+    """why two columns can sound the same: from their render.json dicts."""
+    why = []
+    ca, cb = (ra.get("cache") or {}), (rb.get("cache") or {})
+    if ca.get("hits") and cb.get("hits"):
+        why.append("both reused cached Seed-VC chunks")
+    if (ra.get("source") or {}).get("sha") == (rb.get("source") or {}).get("sha"):
+        why.append("same Seed-VC input")
+    post = ("onset_blend", "clarity_mix", "focus", "svc_source")
+    if all(ra.get(k) == rb.get(k) for k in post):
+        why.append("same post-processing flags")
+    else:
+        why.append("flags differ but changed nothing on this line (e.g. no key word)")
+    return "; ".join(why)
+
+
 def blind_order(n_lines, ids, seed=7):
     """-> {line: [variant ids in the shown order]} (seeded, different per line)."""
     rng = np.random.default_rng(seed)
@@ -314,10 +348,11 @@ def focus_main(a, tag, extra):
         vt = f"{tag}_{vid}"
         tags[vid] = vt
         done = os.path.isfile(os.path.join(ROOT, "out", "svc_work", vt, "svc_final.wav"))
-        if a.reuse and done:
+        if a.reuse and done and not a.force_fresh:
             print(f"{vid}: reuse out/svc_work/{vt}"); continue
+        fresh = ["--no-cache"] if a.force_fresh else []
         cmd = [sys.executable, "-m", "lyricsmith.main", "--lyrics", os.path.abspath(lyr), "--renderer", "svc",
-               "--voice-name", a.voice_name, "--tag", "_" + vt, "--seed", str(a.seed)] + flags + extra
+               "--voice-name", a.voice_name, "--tag", "_" + vt, "--seed", str(a.seed)] + flags + fresh + extra
         print(f"\n=== {vid}: {label}\nrender:", " ".join(cmd), flush=True)
         if subprocess.run(cmd, cwd=ROOT).returncode:
             print(f"{vid}: render failed, column missing")
@@ -327,17 +362,40 @@ def focus_main(a, tag, extra):
     with open(os.path.join(ROOT, "out", "svc_work", base, "render.json"), encoding="utf-8") as f:
         render = json.load(f)
     tts = default_tts_fn(render)
-    audio = {}
+    audio, rjs = {}, {}
     for vid, vt in tags.items():
         p = os.path.join(ROOT, "out", "svc_work", vt, "svc_final.wav")
         audio[vid] = jb.resample(*jb.read_wav_mono(p), SR) if os.path.isfile(p) else None
+        try:
+            with open(os.path.join(ROOT, "out", "svc_work", vt, "render.json"), encoding="utf-8") as f:
+                rjs[vid] = json.load(f)
+        except (OSError, ValueError):
+            rjs[vid] = {}
+    print("\nflags each column really used (render.json):")
+    for vid, r in rjs.items():
+        c = r.get("cache") or {}
+        print(f"  {vid}: voice {r.get('tts_voice') or r.get('voice')}, semitone {r.get('semitone')}, "
+              f"source {(r.get('source') or {}).get('kind')} sha {(r.get('source') or {}).get('sha')}, "
+              f"onset {r.get('onset_blend')}, mix {r.get('clarity_mix')}, "
+              f"focus {(r.get('focus') or {}).get('strength')}, fp16 {r.get('fp16')}, "
+              f"cache hits {c.get('hits')}, fallback chunks {len(r.get('fallback_chunks') or [])}")
+    for vid in ("G", "H", "I"):
+        if vid in rjs:
+            print(f"  Seed-VC input of {vid}: {(rjs[vid].get('source') or {}).get('kind')} "
+                  f"(first 3 s sha {(rjs[vid].get('source') or {}).get('sha')})")
     total = max(len(v) for v in audio.values() if v is not None) / SR
     chunks = line_chunks(score, total)
     ids = ["A"] + [v for v, _, _ in FOCUS_VARIANTS]
     order = blind_order(len(score), ids, a.seed + 6)
     cols = [(f"v{i + 1}", str(i + 1)) for i in range(len(ids))]
-    rows, key = [], {}
+    rows, key, dups = [], {}, []
     for k, (ln, (t0, t1)) in enumerate(zip(score, chunks), 1):
+        line_clips = {v: (None if audio.get(v) is None else audio[v][int(t0 * SR):int(t1 * SR)])
+                      for v in tags}
+        for x, y_, d in duplicate_columns(line_clips):
+            dups.append((k, x, y_, d))
+            print(f"WARNING: line {k}: columns {x} and {y_} are the same (diff {100 * d:.2f} %): "
+                  f"{duplicate_reason(rjs.get(x, {}), rjs.get(y_, {}))}")
         for i, vid in enumerate(order[k]):
             if vid == "A":
                 got = tts(ln) if tts else None
@@ -354,7 +412,9 @@ def focus_main(a, tag, extra):
                 row.update(info, file=name)
             rows.append(row)
             key[f"{k}|{st}"] = vid
-    meta = {"mode": "focus-set (blind)", "voice": render.get("voice"), "seed": a.seed, "lines": len(score)}
+    meta = {"mode": "focus-set (blind)", "voice": render.get("voice"), "seed": a.seed, "lines": len(score),
+            "note": "one column is the plain TTS speech: a different voice on purpose (the reference)",
+            "duplicates": [list(d) for d in dups]}
     write_html(os.path.join(pack, "index.html"), rows, meta, cols, FOCUS_RATE, key_html(score))
     write_csv(os.path.join(pack, "ab.csv"), rows, FOCUS_RATE)
     with open(os.path.join(pack, "pack.json"), "w", encoding="utf-8") as f:
@@ -429,6 +489,8 @@ def main(argv=None):
                          "clear_important / clear_all, ab_metrics.csv from tools/diag_stages.py; --reuse skips "
                          "variants already rendered")
     ap.add_argument("--no-metrics", action="store_true", help="--focus-set: skip ab_metrics.csv")
+    ap.add_argument("--force-fresh", action="store_true",
+                    help="--focus-set: render every column again with --no-cache (no reused Seed-VC chunks)")
     a, extra = ap.parse_known_args(argv)
     from make_song import utf8_console
     utf8_console()

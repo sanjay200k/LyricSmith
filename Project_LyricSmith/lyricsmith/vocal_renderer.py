@@ -6,7 +6,7 @@ which is now lyricsmith/main.py). Edits: CACHE now goes one folder up (the modul
 lyricsmith/; still Project_LyricSmith/cache), and ms.midi_hz / ms.syllables are imported
 directly. Needs pyworld (Python 3.11 venv). sing_world.py re-exports every name.
 """
-import asyncio, hashlib, json, os, re, subprocess
+import asyncio, hashlib, json, os, re, subprocess, time
 import numpy as np
 import pyworld as pw
 from scipy import signal
@@ -57,6 +57,8 @@ async def _edge(text, voice, mp3, rate=0):
 
 
 RATE_MIN = -50                 # stretch cap: slowest edge-tts rate asked for (%)
+EDGE_TRIES = 3                 # edge-tts attempts per line before the SAPI fallback (other voice!)
+TTS_FALLBACK = []              # lines spoken by SAPI in this process (a different voice): render.json
 
 
 def tts_for_line(text, voice, syls, stretch_cap=None):
@@ -112,12 +114,22 @@ def tts_line(text, voice, rate=0):
     mp3, js = base + ".mp3", base + ".json"
     marks = None
     if not (os.path.exists(mp3) and os.path.exists(js)):
-        try:
-            marks = asyncio.run(_edge(text, voice, mp3, rate))
-            with open(js, "w", encoding="utf-8") as f:
-                json.dump(marks, f)
-        except Exception as ex:                    # no internet etc.
-            warn(f"edge-tts failed ({ex.__class__.__name__}); SAPI fallback, no word times")
+        err = None
+        for k in range(EDGE_TRIES):                # one flaky request must not switch this line's voice
+            try:
+                marks = asyncio.run(_edge(text, voice, mp3, rate))
+                with open(js, "w", encoding="utf-8") as f:
+                    json.dump(marks, f)
+                err = None
+                break
+            except Exception as ex:                # no internet etc.
+                err = ex
+                if k + 1 < EDGE_TRIES:
+                    time.sleep(1.0 + k)
+        if err is not None:
+            TTS_FALLBACK.append(text)
+            warn(f"edge-tts failed {EDGE_TRIES}x ({err.__class__.__name__}); SAPI fallback for this line: "
+                 f"A DIFFERENT VOICE than the rest of the song, no word times")
             wav = base + "_sapi.wav"
             _sapi(text, wav)
             x, sr0 = sf.read(wav, dtype="float64")
