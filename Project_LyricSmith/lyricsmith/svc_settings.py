@@ -17,6 +17,14 @@ SVC_PRESETS = {
 QUALITIES = ("fast", "balanced", "best")
 DEFAULT_QUALITY = "balanced"
 DEFAULT_SEED = 1234
+# fp32 on the GTX 1650 (2026-12-10, 8 Tamil lines, 25 steps): 115.5 s vs 379.4 s fp16, VRAM 2251 vs 2392 MB,
+# same word metric (MFCC-DTW 5.463 vs 5.460). fp16 stays the default only for `best`.
+FP16_DEFAULT = {"fast": False, "balanced": False, "best": True}
+
+
+def default_fp16(quality=None):
+    """--svc-fp16 not given -> fp16 for this quality preset (fast / balanced: fp32)."""
+    return FP16_DEFAULT.get(quality or DEFAULT_QUALITY, True)
 
 
 def setting_name(steps, cfg, k):

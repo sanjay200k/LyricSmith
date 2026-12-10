@@ -130,7 +130,7 @@ class SvcRenderer(Renderer):
                  world=None, runner=None, keep_dry=True, server="auto", gate=True,
                  quality=None, cfg_rate=None, chunk_lines=None, seed=DEFAULT_SEED, asr_retry=True,
                  asr_max=None, fp16=True, cache=True, job_only=False, onset_blend=0.0, clarity_mix=0.0,
-                 retry_budget_s=180.0):
+                 retry_budget_s=180.0, focus=False, focus_strength=0.7, svc_source="world"):
         if engine not in ENGINES:
             raise ValueError(f"unknown SVC engine {engine!r}; choose from {', '.join(ENGINES)}")
         jb.load_env()
@@ -143,6 +143,10 @@ class SvcRenderer(Renderer):
         self.asr_retry, self.asr_max = bool(asr_retry), asr_max
         self.fp16, self.cache = bool(fp16), bool(cache)
         self.onset_blend, self.clarity_mix = float(onset_blend or 0), float(clarity_mix or 0)   # clarity.py
+        self.focus, self.focus_strength = bool(focus), float(focus_strength)   # clarity.focus_mix
+        if svc_source not in ("world", "raw"):
+            raise ValueError(f"svc_source must be world or raw, not {svc_source!r}")
+        self.svc_source = svc_source       # raw = lyricsmith/svc_source.py (WSOLA TTS -> SVC -> WORLD pitch)
         self.retry_budget_s = None if retry_budget_s is None else float(retry_budget_s)
         self.job_only = bool(job_only)    # write dry_world.wav + job.json, do not convert (sweeps)
         self.workdir = workdir or os.path.join(jb.ROOT, "out", "svc_work")
@@ -186,7 +190,11 @@ class SvcRenderer(Renderer):
         return j
 
     def render_array(self, score, voice, tag="", **opts):
-        dry = self.world.render_array(score, voice, **opts)
+        cap = [] if self.svc_source == "raw" else None
+        if cap is None:
+            dry = self.world.render_array(score, voice, **opts)
+        else:
+            dry = self.world.render_array(score, voice, capture=cap, **opts)
         ok, why = self.available()
         if not ok:
             warn(f"--renderer svc: {why}; using the WORLD vocal")
@@ -197,7 +205,21 @@ class SvcRenderer(Renderer):
         in_wav, out_wav = os.path.join(wd, "dry_world.wav"), os.path.join(wd, "svc_out.wav")
         if os.path.exists(out_wav):
             os.remove(out_wav)                                   # never reuse an old result
-        jb.write_wav_mono(in_wav, dry, SR)
+        raw = None
+        if cap is not None and cap and all("x" in c for c in cap):
+            from lyricsmith import svc_source as ss
+            src, midi, voiced = ss.build(cap, len(dry))
+            semi = ss.speech_semitone(src, midi)
+            raw = (midi, voiced, self.semitone)
+            self.semitone = float(semi)                    # whole steps toward the melody; WORLD does the rest
+            jb.write_wav_mono(in_wav, src, SR)
+            jb.write_wav_mono(os.path.join(wd, "raw_source.wav"), src, SR)
+            print(f"SVC source raw: TTS time-warped (WSOLA, speech pitch kept), Seed-VC shift {semi:+d} st, "
+                  f"then one WORLD pass sets the melody")
+        else:
+            if cap is not None:
+                warn("--svc-source raw: no time map from the WORLD renderer; feeding the WORLD vocal")
+            jb.write_wav_mono(in_wav, dry, SR)
         print(f"SVC ({self.engine}, {self.setting['quality']} = {self.setting['name']}: {self.steps} steps, "
               f"cfg {self.cfg_rate}, {self.chunk_lines} line(s)/chunk) on the WORLD vocal, wait...")
         chunks, lines = line_chunks(score, len(dry) / SR, texts=True)
@@ -212,6 +234,8 @@ class SvcRenderer(Renderer):
             self.last = {"ok": True, "job_only": True, "job_json": jp}
             return dry
         res = self.runner("svc_worker.py", self.job(in_wav, out_wav, chunks, lines), wd)
+        if raw is not None:
+            self.semitone = raw[2]
         self.last = res
         if not res.get("ok") or not os.path.isfile(out_wav):
             warn(f"--renderer svc failed ({res.get('error', 'no output')}); using the WORLD vocal")
@@ -242,7 +266,25 @@ class SvcRenderer(Renderer):
             warn("svc: " + w)
         y, sr = jb.read_wav_mono(out_wav)
         y = jb.fit_length(jb.resample(y, sr, SR), len(dry))
-        if self.onset_blend > 0 or self.clarity_mix > 0:
+        if raw is not None:
+            from lyricsmith import svc_source as ss
+            y = ss.repitch(y, raw[0], raw[1], SR)
+            if self.keep_dry:
+                jb.write_wav_mono(os.path.join(wd, "svc_repitched.wav"), y, SR)
+            print("  SVC source raw: melody set by one WORLD pass on the converted voice")
+        if self.focus:                            # --focus on: clarity only on important words
+            from lyricsmith import clarity as cl, importance as im
+            table = im.word_table(score)
+            y, frep = cl.focus_mix(y, dry, table, SR, self.focus_strength, self.onset_blend, self.clarity_mix)
+            self.focus_report = frep
+            print(f"  SVC focus clarity (strength {self.focus_strength:g}): {frep['key']} key / {frep['normal']} "
+                  f"normal / {frep['soft']} soft words, {frep['regions']} regions; normal words onset blend "
+                  f"{self.onset_blend:g} + clarity mix {self.clarity_mix:g}; auto-repair {frep['repair_passes']} "
+                  f"pass(es){': ' + ', '.join(frep['repaired']) if frep['repaired'] else ''}")
+            if self.keep_dry:
+                jb.write_wav_mono(os.path.join(wd, "svc_clarity.wav"), y, SR)
+            y = pause_gate(y, dry)
+        elif self.onset_blend > 0 or self.clarity_mix > 0:
             from lyricsmith import clarity as cl
             spans = cl.consonant_onsets(dry, SR, score) if self.onset_blend > 0 else []
             y = cl.clarity_mix(cl.onset_blend(y, dry, spans, self.onset_blend, SR), dry, self.clarity_mix, SR)
@@ -271,5 +313,9 @@ class SvcRenderer(Renderer):
                 "engine": self.engine, "setting": self.setting, "semitone": self.semitone,
                 "seed": self.seed, "onset_blend": self.onset_blend, "clarity_mix": self.clarity_mix,
                 "fp16": self.fp16, "ref_wav": os.path.abspath(self.ref_wav) if self.ref_wav else None}
+        if self.focus:
+            info["focus"] = {"strength": self.focus_strength, **getattr(self, "focus_report", {})}
+        if self.svc_source != "world":
+            info["svc_source"] = self.svc_source
         with open(os.path.join(wd, "render.json"), "w", encoding="utf-8") as f:
             json.dump(info, f, ensure_ascii=False, indent=2)

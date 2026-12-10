@@ -13,6 +13,7 @@ from scipy import signal
 FPS = 200.0
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "expression.json")
+LIGHT_HELD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "expr_light_held.json")   # --expression light
 
 DEFAULTS = {
     "scoop":    {"on": True, "cents_min": 30, "cents_max": 80, "ms_min": 60, "ms_max": 120},
@@ -185,7 +186,8 @@ def pitch_parts(syls, offs, cores, N, cfg, rng, gamaka=False, stats=None):
         same_word = prev is not None and prev.get("wid") == e.get("wid")
         # 1. scoop: from below, only at a word start, not on a repeated note
         if sc["on"] and not (prev is not None and prev["note"] == e["note"]) \
-                and not (same_word and cfg["glide"]["on"]):
+                and not (same_word and cfg["glide"]["on"]) \
+                and e["dur_s"] * 1000 >= sc.get("min_note_ms", 0):      # key absent = every note (old)
             c = _u(rng, sc["cents_min"], sc["cents_max"])
             L = min(int(round(_u(rng, sc["ms_min"], sc["ms_max"]) / 1000 * FPS)), max(2, int(n * 0.6)))
             p = np.arange(L) / L

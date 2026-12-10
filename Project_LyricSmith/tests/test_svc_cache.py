@@ -121,6 +121,12 @@ def test_renderer_job_fp16_cache_keys():
     assert 'add_argument("--svc-fp16"' in src and 'add_argument("--no-cache"' in src
 
 
+def test_fp16_default_per_quality():
+    from lyricsmith import svc_settings as ss
+    assert ss.default_fp16("fast") is False and ss.default_fp16("balanced") is False
+    assert ss.default_fp16(None) is False and ss.default_fp16("best") is True
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

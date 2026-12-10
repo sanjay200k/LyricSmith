@@ -125,3 +125,161 @@ def clamp(name, v, hi):
         return None, None
     c = float(np.clip(v, 0.0, hi))
     return c, (f"{name} {v:g} clipped to {c:g} (range 0..{hi:g})" if c != v else None)
+
+
+# ---------------------------------------------------------------- focus (per-word time mask)
+# --focus on: clarity only where it matters (lyricsmith/importance.py classes). The global
+# onset_blend / clarity_mix above stay unchanged (focus off = old output).
+#   key words    strong onset blend over the first 60-90 ms (consonant burst + frication from the
+#                WORLD vocal = S1, time-aligned, energy-matched to SVC, 15-25 ms ramps), plus a body
+#                blend of the WORLD vocal over the FIRST syllable only (0.35-0.5); in Tamil words
+#                the onset of a syllable after a cluster / geminate is protected the same way
+#   normal words the old Tamil defaults: onset blend (0.4) + clarity mix (0.15, > 2 kHz) on the word
+#   soft words   nothing: fully SVC (natural; may smear a little, like a real singer)
+# Held vowels: no mask after HOLD_KEEP_S of a held syllable's vowel (the sustain stays SVC).
+# Auto-repair: a key / normal word whose burst did not survive (word_metrics.burst_kept vs the
+# WORLD vocal) gets a stronger, longer onset blend; at most REPAIR_PASSES passes.
+HELD_S = 0.45
+HOLD_KEEP_S = 0.15
+REPAIR_PASSES = 2
+REPAIR_STEP = 0.25
+
+
+def focus_params(strength):
+    """strength 0..1 -> key-word numbers (0.7 = default: onset 0.88 over 81 ms, ramp 22 ms, body 0.455)."""
+    s = float(np.clip(strength, 0.0, 1.0))
+    return {"onset_amt": min(1.0, 0.6 + 0.4 * s), "onset_len": 0.060 + 0.030 * s,
+            "ramp": 0.015 + 0.010 * s, "body_amt": 0.35 + 0.15 * s}
+
+
+def _cluster_onsets(w):
+    """start times of syllables inside a Tamil word that follow a cluster / geminate."""
+    from lyricsmith import tamil_prosody as tamil
+    tx, st = w.get("texts", []), w.get("syllables", [])
+    return [st[j] for j in range(1, min(len(tx), len(st)))
+            if tamil.has_tamil(tx[j]) and tamil.junction(tx[j - 1], tx[j]) is not None]
+
+
+def focus_regions(table, dry, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.15, boost=None):
+    """importance table + WORLD vocal -> list of regions dict(w, kind, a, b, amt, ramp) in seconds.
+    kind: 'blend' (WORLD replaces SVC by amt) or 'hp' (WORLD > 2 kHz added, amt).
+    boost: {word index: extra onset amount} from auto-repair."""
+    y = np.asarray(dry, dtype=np.float64)
+    rms, zcr, h = _frames(y, sr)
+    P = focus_params(strength)
+    boost = boost or {}
+    regs, wi = [], -1
+    for row in table:
+        for w in row["words"]:
+            wi += 1
+            cls = w["class"]
+            if cls == "soft" or not len(rms):
+                continue
+            a, b = find_onset(rms, zcr, h, sr, w["start"])
+            end = w["end"]
+            fs_end = w.get("first_syllable_end", end)
+            if w.get("held"):                           # never into a held vowel's sustain
+                end = min(end, b + HOLD_KEEP_S) if fs_end - w["start"] >= HELD_S else end
+                fs_end = min(fs_end, b + HOLD_KEEP_S)
+            extra = boost.get(wi, 0.0)
+            if cls == "key":
+                amt = min(1.0, P["onset_amt"] + extra)
+                L = P["onset_len"] + 0.02 * (extra > 0)
+                regs.append(dict(w=wi, kind="blend", a=a - 0.005, b=a + L, amt=amt, ramp=P["ramp"]))
+                if fs_end > b:
+                    regs.append(dict(w=wi, kind="blend", a=b, b=fs_end, amt=P["body_amt"], ramp=P["ramp"]))
+                for t in _cluster_onsets(w):
+                    a2, _ = find_onset(rms, zcr, h, sr, t)
+                    regs.append(dict(w=wi, kind="blend", a=a2 - 0.005, b=a2 + P["onset_len"], amt=amt,
+                                     ramp=P["ramp"]))
+            else:                                       # normal
+                amt = min(1.0, onset_blend + extra)
+                if amt > 0:
+                    regs.append(dict(w=wi, kind="blend", a=a, b=max(b, a + 0.02 + 0.02 * (extra > 0)),
+                                     amt=amt, ramp=FADE_S))
+                if clarity_mix > 0:
+                    regs.append(dict(w=wi, kind="hp", a=a, b=end, amt=clarity_mix, ramp=0.015))
+    return regs
+
+
+def region_mask(regs, n, sr, kind):
+    """per-sample mask 0..1: max over regions of amt x (raised-cosine ramps in, flat, ramps out)."""
+    m = np.zeros(n)
+    for r in regs:
+        if r["kind"] != kind:
+            continue
+        f = max(1, int(r["ramp"] * sr))
+        a, b = int(round(r["a"] * sr)), int(round(r["b"] * sr))
+        lo, hi = max(0, a - f), min(n, b + f)
+        if hi <= lo:
+            continue
+        t = np.arange(lo, hi)
+        up = np.clip((t - (a - f)) / f, 0, 1)
+        dn = np.clip(((b + f) - t) / f, 0, 1)
+        w = 0.5 - 0.5 * np.cos(np.pi * np.minimum(up, dn))
+        m[lo:hi] = np.maximum(m[lo:hi], r["amt"] * w)
+    return m
+
+
+def word_gains(regs, svc, dry, sr):
+    """per-sample gain that brings the WORLD vocal to the SVC level, word by word (blend regions)."""
+    g = np.ones(len(svc))
+    spans = {}
+    for r in regs:
+        a, b = spans.get(r["w"], (r["a"], r["b"]))
+        spans[r["w"]] = (min(a, r["a"]), max(b, r["b"]))
+    for wi, (a, b) in spans.items():
+        i, j = max(0, int((a - 0.1) * sr)), min(len(svc), int((b + 0.1) * sr))
+        if j > i:
+            g[i:j] = _match(dry, svc, i, j)
+    return g
+
+
+def apply_focus(svc, dry, regs, sr, hp_hz=2000.0):
+    from scipy.signal import butter, sosfiltfilt
+    s = np.asarray(svc, dtype=np.float64)
+    d = np.asarray(dry, dtype=np.float64)[:len(s)]
+    if len(d) < len(s):
+        d = np.concatenate([d, np.zeros(len(s) - len(d))])
+    mb, mh = region_mask(regs, len(s), sr, "blend"), region_mask(regs, len(s), sr, "hp")
+    out = s * (1 - mb) + d * word_gains(regs, s, d, sr) * mb
+    if mh.any():
+        hp = sosfiltfilt(butter(4, hp_hz / (sr / 2), btype="high", output="sos"), d * _match(d, s, 0, len(s)))
+        out = out + mh * hp
+    return out
+
+
+def focus_mix(svc, dry, table, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.15,
+              burst_check=None, passes=REPAIR_PASSES):
+    """-> (output, report). burst_check(ref, y) -> True / False / None (default
+    word_metrics.burst_kept). Words whose burst is lost get +REPAIR_STEP onset blend, re-mixed,
+    at most `passes` times (always ends)."""
+    from lyricsmith import word_metrics as wm
+    check = burst_check or (lambda r, y: wm.burst_kept(r, y, sr))
+    flat = [w for row in table for w in row["words"]]
+    boost, repaired, rounds = {}, set(), 0
+    regs = focus_regions(table, dry, sr, strength, onset_blend, clarity_mix)
+    out = apply_focus(svc, dry, regs, sr)
+    for _ in range(passes):
+        lost = []
+        for wi, w in enumerate(flat):
+            if w["class"] == "soft" or boost.get(wi, 0) >= 1.0:
+                continue
+            i, j = max(0, int((w["start"] - 0.12) * sr)), min(len(out), int((w["start"] + 0.15) * sr))
+            if j - i < int(0.05 * sr):
+                continue
+            if check(np.asarray(dry[i:j]), out[i:j]) is False:
+                lost.append(wi)
+        if not lost:
+            break
+        rounds += 1
+        for wi in lost:
+            boost[wi] = boost.get(wi, 0.0) + REPAIR_STEP
+            repaired.add(wi)
+        regs = focus_regions(table, dry, sr, strength, onset_blend, clarity_mix, boost)
+        out = apply_focus(svc, dry, regs, sr)
+    cls = [w["class"] for w in flat]
+    rep = {"strength": strength, "words": len(flat), "key": cls.count("key"), "normal": cls.count("normal"),
+           "soft": cls.count("soft"), "regions": len(regs), "repair_passes": rounds,
+           "repaired": [flat[i]["word"] for i in sorted(repaired)]}
+    return out, rep

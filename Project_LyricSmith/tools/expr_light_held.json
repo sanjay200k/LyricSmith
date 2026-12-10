@@ -1,0 +1,44 @@
+{
+  "_help": "Tamil preset --expression light (2026-12-10): the F_light variant (tools/expr_light.json) but only on HELD vowels: scoop / drift only on notes >= 450 ms, vibrato > 500 ms. Pitch moves start at the vowel onset (onset fix), consonants keep the plain note. No gamaka, jitter, glide, release, breath, dynamics, humanize.",
+  "scoop": {
+    "on": true,
+    "cents_min": 20,
+    "cents_max": 50,
+    "ms_min": 50,
+    "ms_max": 90,
+    "min_note_ms": 450
+  },
+  "drift": {
+    "on": true,
+    "min_note_ms": 450,
+    "cents_min": 3,
+    "cents_max": 8
+  },
+  "jitter": {
+    "on": false
+  },
+  "vibrato": {
+    "on": true,
+    "min_note_ms": 500,
+    "start_frac": 0.4,
+    "rate_min": 5.0,
+    "rate_max": 6.0,
+    "depth_cents": 20,
+    "ramp_frac": 0.35
+  },
+  "glide": {
+    "on": false
+  },
+  "release": {
+    "on": false
+  },
+  "breath": {
+    "on": false
+  },
+  "dynamics": {
+    "on": false
+  },
+  "humanize": {
+    "on": false
+  }
+}

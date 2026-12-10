@@ -107,6 +107,9 @@ def start_server(py, worker="svc_worker.py", server_dir=SERVER_DIR, wait_s=900, 
     if st:
         return st
     os.makedirs(server_dir, exist_ok=True)
+    stale = os.path.join(server_dir, "stop")       # a 'stop' left from an old --stop with no server
+    if os.path.exists(stale):                      # would make the new server exit right after loading
+        os.remove(stale)
     log = open(os.path.join(server_dir, "server.log"), "a", encoding="utf-8")
     cmd = [py, "-u", os.path.join(WORKERS, worker), "--serve", "--idle-min", str(idle_min)]
     kw = dict(stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)

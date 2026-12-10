@@ -32,16 +32,8 @@ CONS_MIN = 6                   # ... and at least 30 ms when the syllable does n
 MURMUR_DB = 7.0                # voiced frames this far below the vowel peak = nasal/liquid murmur
 XF = 2                         # crossfade frames on each side of a cut (2 x 5 ms = 10 ms)
 # --geminate-fix (Tamil preset; off = old path, byte-identical). Needs the onset fix.
-GEM_CLOSURE = (12, 24)         # stop closure = true silence, 60..120 ms ...
-GEM_CLOSURE_FRAC = 0.2         # ... = 0.2 x the line's median syllable length (tempo-scaled)
-GEM_QUIET_DB = 20.0            # closure frames: low-band energy this far below the vowel peaks
-GEM_BURST_MAX = 10             # release burst copied raw (TTS samples 1:1): at most 50 ms
 GEM_SON_SCALE = 1.75           # sonorant geminate (ம்ம ல்ல): consonant 1.75x longer
-VOWEL_MIN = 6                  # the vowel before a closure keeps at least 30 ms
-GEM_PRE_MAX = 30               # closure must start <= 150 ms after vowel i's core, with no other
-GEM_PRE_VOWEL = (6, 6.0)       # vowel in between (>= 6 frames within 6 dB of the vowel peaks; ழ் etc. ok)
-GEM_POST_MAX = GEM_BURST_MAX + 4   # ... and end <= 70 ms before vowel j's core, else: old mapping
-RAW_RAMP_S = 0.002             # 2 ms edges on the raw burst
+GEM_STOP_HOLD = 4              # stop geminate / cluster: closure (coda) never squeezed, held <= 20 ms more
 
 
 # ---------- 1. TTS (whole line, word times, cached) ----------
@@ -450,41 +442,6 @@ def map_syllable_fix(seg, k, T, rng=None, coda_frac=None, coda_scale=None):
     return np.arange(s0, k, dtype=float), m, parts
 
 
-def stop_spans(seg_i, seg_j, F):
-    """--geminate-fix: stop closure between two syllables of one word (சிரிப்|பு, சத்|தம், கேட்|கு).
-    Looks between vowel core i and vowel core j for the FIRST run of quiet frames (low-band energy
-    GEM_QUIET_DB below both vowel peaks). -> (closure start, burst start) source frames; the burst
-    runs from burst start up to core j. None = no clear closure (caller keeps the old mapping):
-    no quiet run, the closure starts > GEM_PRE_MAX after vowel i or another vowel lies before it,
-    or more than GEM_POST_MAX frames lie between the closure and vowel j (the syllable cut is off)."""
-    _, v0, v1, _ = seg_i
-    _, w0, w1, _ = seg_j
-    if w0 - v1 < 3:
-        return None
-    en = F["en"]
-    ref = max(float(en[v0:max(v1, v0 + 1)].max()), float(en[w0:max(w1, w0 + 1)].max()))
-    quiet = en[v1:w0] < ref - GEM_QUIET_DB
-    idx = np.where(quiet)[0]
-    if not len(idx):
-        return None
-    s = int(idx[0])
-    e = s
-    while e + 1 < len(quiet) and quiet[e + 1]:
-        e += 1
-    if s > GEM_PRE_MAX or (w0 - (v1 + e + 1)) > GEM_POST_MAX:
-        return None
-    vs = F["vs"]
-    vref = max(float(vs[v0:max(v1, v0 + 1)].max()), float(vs[w0:max(w1, w0 + 1)].max()))
-    run, (n_min, db) = 0, GEM_PRE_VOWEL
-    for f in range(v1 + 2, v1 + s):                # an extra vowel before the closure -> wrong cut
-        run = run + 1 if vs[f] >= vref - db else 0
-        if run >= n_min:
-            return None
-    c0 = v1 + s
-    b0 = max(c0, min(v1 + e, w0 - 2))              # 1 frame inside the (25 ms smoothed) quiet run
-    return c0, b0
-
-
 def consonant_leads(n_cons, offs, Ts, first_room, caps=None):
     """Frames each onset consonant is placed BEFORE its note start (vowel on the beat).
     lead <= consonant length, <= CONS_MAX; it uses the rest before the note first, then may
@@ -734,10 +691,12 @@ def plan_line(line, voice, octave, rng, expr=None, stretch_cap=None):
 def plan_geminates(items, F, stats):
     """--geminate-fix: Tamil geminates / stop clusters inside a word (tamil_prosody.junction).
     items: [(word, e, seg, k, word start, word index)] -> changes them in place and returns
-    (give, recv): give[i] = "stop" | "son" for the boundary i -> i+1 (syllable i gives its coda),
-    recv[j] = "burst" | "son" (syllable j's onset consonant).
-      stop / cluster: syllable i loses its coda (closure frames), syllable j's consonant starts at
-                      the burst (raw copy), the closure becomes silence in plan_line_fix
+    (give, recv): give[i] = "stop" | "son" for the boundary i -> i+1 (syllable i's coda),
+    recv[j] = "son" (syllable j's onset consonant).
+      stop / cluster: syllable i's coda (the closure) is never squeezed and held at most
+                      GEM_STOP_HOLD frames (20 ms) longer; syllable j's burst stays the original
+                      (copied 1:1 by the onset fix). No silence is inserted (it sounded like a
+                      word break, 2026-12-10).
       sonorant:       syllable i's coda and syllable j's onset are both GEM_SON_SCALE x longer"""
     give, recv = {}, {}
     for i in range(len(items) - 1):
@@ -761,22 +720,16 @@ def plan_geminates(items, F, stats):
                         items[i + 1] = (w2, e2, (dip - 2, max(seg2[1], k2n), seg2[2], seg2[3]), k2n, a2, wi2)
                         stats["son_dip"] = stats.get("son_dip", 0) + 1
             continue
-        sp = stop_spans(seg, seg2, F)
-        if sp is None:
+        if seg[3] - seg[2] < 1:                       # no closure frames found in the coda: nothing to keep
             stats["fallback"] += 1
             continue
-        c0, b0 = sp
-        s0, v0, v1, _ = seg
-        items[i] = (w, e, (s0, v0, v1, c0), min(k, v0), a, wi)       # coda = vowel release only
-        _, w0, w1, s1b = seg2
-        items[i + 1] = (w2, e2, (b0, w0, w1, s1b), max(b0 + 1, min(w0, b0 + GEM_BURST_MAX)), a2, wi2)
-        give[i], recv[i + 1] = "stop", "burst"
+        give[i] = "stop"                              # burst of syllable j: already copied 1:1 (onset fix)
         stats["cluster" if kind == "stop_cluster" else "stop"] += 1
     return give, recv
 
 
 def new_gem_stats():
-    return {"stop": 0, "son": 0, "cluster": 0, "fallback": 0, "short": 0}
+    return {"stop": 0, "son": 0, "cluster": 0, "fallback": 0}
 
 
 def plan_line_fix(line, voice, octave, rng, expr=None, stretch_cap=None, geminate_fix=False,
@@ -784,8 +737,8 @@ def plan_line_fix(line, voice, octave, rng, expr=None, stretch_cap=None, geminat
     """--onset-fix version of plan_line: onset consonants copied 1:1 and placed BEFORE the note
     start (lead <= 120 ms), so the vowel starts on the beat; expression 'cores' start at vowel
     onset (scoop / vibrato / drift / bridges anchor there); consonants keep their aperiodicity.
-    geminate_fix (Tamil): stop geminates/clusters get a silent closure + raw burst; sonorant
-    geminates a longer consonant (plan_geminates). False = the old path exactly."""
+    geminate_fix (Tamil): stop geminates/clusters keep their whole closure (+ <= 20 ms hold);
+    sonorant geminates get a longer consonant (plan_geminates). False = the old path exactly."""
     words = line_words(line)
     if expr is not None:
         flat = xp.humanize([e for _, sy in words for e in sy], expr.cfg, expr.rng, expr.stats)
@@ -822,48 +775,30 @@ def plan_line_fix(line, voice, octave, rng, expr=None, stretch_cap=None, geminat
                 n_cons[j] = int(round(n_cons[j] * GEM_SON_SCALE))
                 caps[j] = 2 * CONS_MAX
     leads, Ts = consonant_leads(n_cons, offs0, Ts0, int(t_first * FPS), caps)
-    tcap = {}
-    if gem:                                           # stop closure: silence taken from note i's tail
-        med = float(np.median([e["dur_s"] for e in syls]))
-        C0 = int(np.clip(round(GEM_CLOSURE_FRAC * med * FPS), *GEM_CLOSURE))
-        for i, kind in give.items():
-            if kind != "stop":
-                continue
-            j = i + 1
-            o2_i = offs0[i] - leads[i] + n_cons[i]    # vowel onset of note i (L0 cancels out)
-            room = offs0[j] - leads[j] - o2_i - VOWEL_MIN
-            C = C0 if room >= C0 else max(0, room)
-            if C < GEM_CLOSURE[0]:
-                gem_stats["short"] += 1
-            tcap[i] = max(2, offs0[j] - leads[j] - C - o2_i)
     L0 = leads[0]
     t0 = t_first - L0 / FPS
     N = int(np.ceil((max(e["start_s"] + e["dur_s"] for e in syls) - t0) * FPS)) + 4
     P = dict(src=np.full(N, -1.0), gain=np.zeros(N), air=np.zeros(N), core=np.zeros(N, bool),
              cons=np.zeros(N, bool), cons_spans=[], onset_fix=True,
              offs=[], cores=[], info=[], syls=syls, t0=t0, N=N, f0s=f0s, sp=sp, ap=ap, expr=expr)
-    prev_end = 0
-    if gem:
-        P["x"], P["raw"], P["closures"] = x, [], []
     for i, (w, e, seg, k, a) in enumerate(items):
         o = offs0[i] + L0                             # note start (beat) in this buffer
         L = leads[i]
         nc = n_cons[i]
         late = max(0, nc - L)                         # consonant frames that did not fit before the beat
         T = min(max(2, Ts[i] - late), N - o - late)
-        if i in tcap:
-            T = min(T, tcap[i])
         hold_cap = TAMIL_HOLD_CODA if e.get("coda") and e.get("style") == "hold" else None
         if give.get(i) == "son":
             cons, m, (o_on, o_v, o_co) = map_syllable_fix(seg, k, max(2, T), rng, hold_cap, GEM_SON_SCALE)
+        elif give.get(i) == "stop":
+            n_co = seg[3] - seg[2]
+            cons, m, (o_on, o_v, o_co) = map_syllable_fix(seg, k, max(2, T), rng, None,   # no hold cap:
+                                                          (n_co + GEM_STOP_HOLD) / n_co)   # it IS the closure
         else:
             cons, m, (o_on, o_v, o_co) = map_syllable_fix(seg, k, max(2, T), rng, hold_cap)
         if recv.get(i) == "son":                      # stretched murmur (steady: interpolation is fine)
             cons = np.linspace(seg[0], k, nc, endpoint=False)
         ca = o - L
-        if recv.get(i) == "burst":                    # raw burst: TTS samples 1:1 at ca
-            P["raw"].append((ca, seg[0], nc))
-            P["closures"].append((prev_end, ca))      # silence: previous vowel end .. burst
         o2 = ca + nc                                  # vowel onset (= o when the lead fits)
         P["src"][ca:o2] = cons
         P["cons"][ca:o2] = True
@@ -882,7 +817,6 @@ def plan_line_fix(line, voice, octave, rng, expr=None, stretch_cap=None, geminat
                               lead=L, note=o, vowel=o2))
         if gem:
             P["info"][-1]["gem"] = (give.get(i), recv.get(i))
-            prev_end = o2 + n
     if expr is not None:
         g = xp.gain_db_parts(syls, P["offs"], N, expr.cfg)
         P["gain"] *= 10 ** ((g["dynamics"] + g["fade"]) / 20)
@@ -927,6 +861,9 @@ def synth_line(P, octave, formant, rng):
     midi = pitch_curve(syls, P["offs"], P["cores"], N, octave, rng, P.get("expr"))
     if fix:
         cons_glide(midi, P["cons_spans"])
+    if P.get("capture") is not None:                  # --svc-source raw: keep the targets (no output change)
+        P["capture"].update(midi=midi.copy(), voiced=v_out.copy(), src=src.copy(), gain=P["gain"].copy(),
+                            t0=P["t0"], N=N)
     if P.get("ablate") == "speechpitch":              # ablation D only (lyricsmith/ablation.py)
         f0 = np.where(v_out, fill_f0(f0s)[np.clip(np.round(s2).astype(int), 0, len(f0s) - 1)], 0.0)
     else:
@@ -935,32 +872,19 @@ def synth_line(P, octave, formant, rng):
                       np.ascontiguousarray(f_ap), SR, FP)
     gs = np.interp(np.arange(len(y)) / SR * FPS, np.arange(N), P["gain"])
     gs = smooth(gs, int(0.010 * SR))                  # 10 ms gain smoothing
-    y = y * gs
-    if P.get("raw"):                                  # --geminate-fix: raw TTS bursts
-        splice_raw(y, P)
-    return y, P["t0"], breath
-
-
-def splice_raw(y, P):
-    """--geminate-fix: replace the WORLD output over each stop burst by the TTS samples 1:1
-    (no stretch, no smoothing; 2 ms edges only), times the plan's (unsmoothed) gain. In place."""
-    x, hop = P["x"], SR * FP / 1000.0
-    r = max(1, int(RAW_RAMP_S * SR))
-    for fo, fs, n in P["raw"]:
-        a, sa = int(round(fo * hop)), int(round(fs * hop))
-        L = min(int(round((fo + n) * hop)) - a, len(x) - sa, len(y) - a)
-        if a < 0 or sa < 0 or L < 2 * r + 1:
-            continue
-        w = np.ones(L)
-        w[:r] = np.linspace(0, 1, r)
-        w[-r:] = np.linspace(1, 0, r)
-        g = float(P["gain"][min(len(P["gain"]) - 1, fo + n // 2)])
-        y[a:a + L] = y[a:a + L] * (1 - w) + x[sa:sa + L] * g * w
+    return y * gs, P["t0"], breath
 
 
 def render_line(line, voice, octave, formant, rng, expr=None, onset_fix=False, stretch_cap=None,
-                geminate_fix=False, gem_stats=None):
-    """-> (audio, start_s, breath) for one line, ONE WORLD synthesis."""
+                geminate_fix=False, gem_stats=None, capture=None):
+    """-> (audio, start_s, breath) for one line, ONE WORLD synthesis. capture: dict filled with
+    the line's time map / gain / target pitch / TTS audio (--svc-source raw); None = old path."""
+    if capture is not None:
+        P = (plan_line_fix(line, voice, octave, rng, expr, stretch_cap, geminate_fix, gem_stats) if onset_fix
+             else plan_line(line, voice, octave, rng, expr, stretch_cap))
+        P["capture"] = capture
+        capture["x"] = tts_for_line(" ".join(w for w, _ in line_words(line)), voice, P["syls"], stretch_cap)[0]
+        return synth_line(P, octave, formant, rng)
     if onset_fix and geminate_fix:
         P = plan_line_fix(line, voice, octave, rng, expr, stretch_cap, True, gem_stats)
         return synth_line(P, octave, formant, rng)
@@ -1009,11 +933,13 @@ def add_phrase_breaths(out, marks, expr):
 
 
 def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None, onset_fix=False,
-                 stretch_cap=None, geminate_fix=False):
+                 stretch_cap=None, geminate_fix=False, capture=None):
     """Score -> dry mono voice at 44.1 kHz. expr = expression.Expr (None = no expression rules).
     onset_fix: consonants protected + led before the beat (plan_line_fix); False = old path.
     stretch_cap: slower TTS when a line would stretch more than this (tts_for_line); None = old path.
-    geminate_fix: Tamil geminates / stop clusters (needs onset_fix); False = old path."""
+    geminate_fix: Tamil geminates / stop clusters (needs onset_fix); False = old path.
+    capture: a list -> one dict per line (time map, gain, target midi / voicing, TTS audio, t0) for
+    --svc-source raw (lyricsmith/svc_source.py). The audio is the same as without it."""
     if geminate_fix and not onset_fix:
         warn("--geminate-fix needs --onset-fix on: geminate fix skipped")
         geminate_fix = False
@@ -1026,7 +952,12 @@ def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None, 
     out = np.zeros(int((end + 2.5) * SR))
     breaths, prev_end, inner = [], None, []
     for li, line in enumerate(lines):
-        if geminate_fix:
+        if capture is not None:
+            cap = {}
+            y, t0, br = render_line(line, voice, octave, formant, rng, expr, onset_fix, stretch_cap,
+                                    geminate_fix, gst, cap)
+            capture.append(cap)
+        elif geminate_fix:
             y, t0, br = render_line(line, voice, octave, formant, rng, expr, onset_fix, stretch_cap,
                                     True, gst)
         else:
@@ -1050,8 +981,8 @@ def render_world(score, voice=VOICE, octave=-1, formant=0.0, seed=1, expr=None, 
         expr.stats["breaths"] += len(breaths)
         add_phrase_breaths(out, inner, expr)
     if gst is not None:
-        print(f"  geminate fix: {gst['stop']} stop, {gst['son']} sonorant, {gst['cluster']} cluster, "
-              f"{gst['fallback']} fallback, {gst['short']} short closure")
+        print(f"  geminate fix: {gst['stop']} stop (closure kept), {gst['son']} sonorant (x{GEM_SON_SCALE:g}), "
+              f"{gst['cluster']} cluster, {gst['fallback']} skipped")
     return out / (np.abs(out).max() + 1e-9) * 0.9
 
 

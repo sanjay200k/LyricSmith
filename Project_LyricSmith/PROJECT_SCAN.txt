@@ -633,6 +633,38 @@ date        commit   item                                                     fi
                        WORLD): fix off 0.272, fix on 0.344; noise baseline (same
                        setting, seed 1 vs 2) 0.272 vs 0.341 -> inside the noise
                        (per line up to +-0.33). Listening pack out\gem_check\.
+                       UPDATE 2026-12-10 (focus work): the stop-closure insertion was
+                       removed (owner: it sounded like a word break); see next entry.
+2026-12-10  (this)      CLEAR WHERE IT MATTERS: STAGE DIAGNOSIS + FOCUS CLARITY       NEW lyricsmith\importance.py
+                       Stage diagnosis tools\diag_stages.py + word metric           NEW lyricsmith\word_metrics.py
+                       (lyricsmith\word_metrics.py: pitch-normalised MFCC-DTW,       NEW lyricsmith\svc_source.py
+                       onset 2-8 kHz share, burst kept, V/UV flips; no ASR).         NEW tools\diag_stages.py
+                       Mean word distance to raw TTS (lower = closer):               NEW tests\test_focus.py (10)
+                         Tamil 8 lines: S0w vocoder only 2.728, S1 WORLD stretch+    lyricsmith\clarity.py (focus_*)
+                         pitch 4.176, S2 +expr 4.174, S3 Seed-VC 5.468, S4 blend+    lyricsmith\vocal_renderer.py
+                         mix 5.440; burst kept 5/5, 1/5, 2/5, 3/5, 4/5 (5 words).    lyricsmith\renderers\svc.py
+                         English 7 lines: 2.663, 4.653, 4.605, 5.701, 5.606; burst   lyricsmith\renderers\world.py
+                         kept 87.5 / 66.7 / 75.0 / 58.3 / 66.7 % of 24 words.        lyricsmith\renderers\job.py
+                       -> biggest step = WORLD (vocoder 2.7 + speech->singing),      lyricsmith\main.py
+                       Seed-VC +1.0..1.3 (incl. timbre), blend/mix -0.03..-0.10.     lyricsmith\tamil_preset.py
+                       Geminate fix: sonorant x1.75 only; stop closure + burst kept  lyricsmith\svc_settings.py
+                       (coda never squeezed, GEM_STOP_HOLD <= 20 ms); stop_spans /   expression.py
+                       splice_raw removed. Importance map (key ~30 %, soft =         tools\expr_light_held.json
+                       fillers), --dump-importance. --focus on|off + --focus-        tools\ab_pack.py (--focus-set)
+                       strength (Tamil preset on 0.7; English off, 0.5 when on):     tools\debug_onsets.py
+                       per-word mask, auto-repair <= 2 passes. --svc-source raw      docs\build_guide.py (diag numbers)
+                       (WSOLA TTS -> Seed-VC -> one WORLD pitch pass); no             tests\test_geminate.py (8)
+                       --single-pass flag (WORLD already one pass). --expression     tests\test_tamil_preset.py (6)
+                       light = held vowels only; Tamil preset expression light +    tests\test_ab_pack.py (10)
+                       ta-IN voice auto-pick (non ta-IN --voice -> PallaviNeural).   tests\test_svc_cache.py (9)
+                       fp32 default for fast/balanced (8 Tamil lines, 25 steps,
+                       GTX 1650: fp32 115.5 s / 2251 MB vs fp16 379.4 s / 2392 MB,
+                       word distance 5.463 vs 5.460). --svc-server start removes a
+                       stale stop file (new server exited right after loading).
+                       ab_pack: N rating columns, --focus-set blind pack A B G H I J
+                       K (key.json), ab_metrics.csv. Packs out\ab\focus_ta,
+                       out\ab\focus_en. Flags off = byte-identical (sha vs HEAD, 4
+                       combos); golden SAME.
 
 ======================================================================
 2. TREE
@@ -676,9 +708,17 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
   tests\test_expression.py   18 tests: expression limits per rule, determinism, --expression off = old
   tests\test_onset.py        11 tests: onset_consonant, 1:1 consonant copy, leads, cut crossfade,
                              voiced-consonant glide, --onset-fix off = old render, on = deterministic
-  tests\test_geminate.py      9 tests: junction tags, stop_spans (+ wrong-cut fallbacks), coda/burst
-                             planning, raw splice 1:1, sonorant coda scale, lead caps, tamil_one
-                             closure = silence, --geminate-fix off = identical (both venvs)
+  tests\test_geminate.py      8 tests: junction tags, stop closure kept (no silence), other words
+                             untouched, closure not squeezed (<= +20 ms), sonorant coda longer,
+                             lead caps, tamil_one closure kept, --geminate-fix off = identical
+  tests\test_focus.py         10 tests: importance classes (Tamil / English / chorus / forced key),
+                             focus mask bounds + ramps, soft words untouched, held sustain free,
+                             auto-repair ends, focus deterministic, word metric, WSOLA (both venvs)
+  lyricsmith\importance.py    word importance 0..1 + key / normal / soft (word_table, dump, to_json)
+  lyricsmith\word_metrics.py  per-word MFCC-DTW (pitch-normalised), onset share, burst kept, V/UV
+  lyricsmith\svc_source.py    --svc-source raw: wsola, build, speech_semitone, repitch
+  tools\diag_stages.py        stage diagnosis S0..S4 (+ variants) -> out\diag\<lang>\report.csv,
+                             summary.txt, stage_means.json, audio per stage
   tests\expr_fixture.py      synthetic line + golden maker (--make-golden; run only at a baseline)
   tests\test_template.py     21 tests: schema valid/invalid/forbidden keys, fit on a tiny SYNTHETIC
                              template (no real song), warnings, repeat reuse, DP, CLI --template,
@@ -925,13 +965,26 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
   --source-voice auto|off   default off: TTS voice (female/male) + octave nearest the reference
   --onset-blend 0..1  WORLD consonant crossfaded in at word starts after SVC (Tamil preset 0.4)
   --clarity-mix 0..0.3  WORLD vocal > 2 kHz under the SVC vocal (Tamil preset 0.15)
-  --tamil-preset auto|on|off  default auto (Tamil script / Tanglish): octave 0, expression off,
+  --tamil-preset auto|on|off  default auto (Tamil script / Tanglish): octave 0, expression light,
                     bpm 80, stretch cap 2, pitch match on, onset blend 0.4, clarity mix 0.15,
-                    geminate fix on
-  --geminate-fix on|off  default off (Tamil preset on; needs --onset-fix on). Tamil geminate /
-                    stop cluster: closure = 60-120 ms silence (0.2 x median syllable), burst copied
-                    1:1 from the TTS, vowel on the beat; sonorant geminate (ம்ம ல்ல) consonant
-                    x1.75 (time from the vowel before). Unclear cut -> old mapping (counted).
+                    geminate fix on, focus on (0.7); a non ta-IN --voice -> ta-IN-PallaviNeural
+  --geminate-fix on|off  default off (Tamil preset on; needs --onset-fix on). Sonorant geminate
+                    (ம்ம ல்ல): consonant x1.75 (time from the vowel before). Stop geminate / cluster
+                    (ப்ப த்த ட்க): TTS closure + burst kept as they are, coda never squeezed, held
+                    <= 20 ms more (GEM_STOP_HOLD). No inserted silence (removed 2026-12-10).
+  --expression on|off|light  light = tools\expr_light_held.json (scoop / drift only on notes
+                    >= 450 ms, vibrato > 500 ms): held vowels only
+  --focus on|off    with --renderer svc: per-word clarity (lyricsmith\importance.py classes):
+                    key = WORLD onset blend + first-syllable body blend, normal = --onset-blend /
+                    --clarity-mix, soft = pure SVC; lost bursts re-blended <= 2 passes
+                    (clarity.focus_mix). Default off; Tamil preset on. off = old code path.
+  --focus-strength 0..1  key-word strength (default 0.7 Tamil preset, 0.5 otherwise)
+  --svc-source world|raw  default world. raw = TTS warped by WSOLA along the WORLD time map ->
+                    Seed-VC (whole-semitone shift) -> ONE WORLD pass sets the melody
+                    (lyricsmith\svc_source.py; extra svc_work files raw_source.wav, svc_repitched.wav)
+  --dump-importance print key / normal / soft per word + importance<tag>.json
+  --svc-fp16 on|off default now per quality: off (fp32) for fast / balanced, on for best
+                    (svc_settings.default_fp16; 2026-12-10 measurement in the CHANGELOG)
   --out-dir DIR     all outputs here (default out\<tag>\; '.' = current folder)
   --svc-retry-budget-s S  total seconds for clarity retries (default 180)
   --stretch-cap N   sung line > N x spoken length -> slower edge-tts (to -50 %); default off

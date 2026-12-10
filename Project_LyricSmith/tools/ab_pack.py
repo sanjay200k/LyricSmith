@@ -29,10 +29,14 @@ STAGES = [("1_tts", "raw TTS"), ("2_world", "WORLD"), ("3_svc_raw", "SVC raw"), 
 STAGE_FILES = {"2_world": "dry_world.wav", "3_svc_raw": "svc_out.wav", "4_svc_final": "svc_final.wav"}
 RATE = ("clear", "voice")
 ABL_RATE = ("natural", "clear")
+FOCUS_RATE = ("natural", "clear_important", "clear_all")
 RATE_HELP = {
     RATE: "Rate <b>clear</b> (can you hear every word?) and <b>voice</b> (does it sound like the target singer?)",
     ABL_RATE: "Rate <b>natural</b> (human, not robotic? A = plain speech is the natural reference) and "
               "<b>clear</b> (can you hear every word?)",
+    FOCUS_RATE: "Rate <b>natural</b> (human, not robotic?), <b>clear_important</b> (can you hear the "
+                "<b>bold</b> key words?) and <b>clear_all</b> (every word). Columns are in a different, "
+                "hidden order on every line: judge by ear only",
 }
 
 
@@ -148,14 +152,16 @@ def write_csv(path, rows, rate=None):
     rate = tuple(rate or RATE)
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["line", "text", "stage", rate[0], rate[1], "notes"])
+        w.writerow(["line", "text", "stage", *rate, "notes"])
         for r in rows:
-            w.writerow([r["line"], r["text"], r["stage"], "", "", ""])
+            w.writerow([r["line"], r["text"], r["stage"], *([""] * len(rate)), ""])
 
 
-def write_html(path, rows, meta, stages=None, rate=None):
+def write_html(path, rows, meta, stages=None, rate=None, text_html=None):
+    """text_html: {line: html of the lyric (e.g. key words in <b>)}; None = plain escaped text."""
     stages, rate = stages or STAGES, tuple(rate or RATE)
-    r0, r1 = rate
+    r0, r1 = rate[0], rate[1]
+    text_html = text_html or {}
     lines = {}
     for r in rows:
         lines.setdefault(r["line"], {"text": r["text"], "cells": {}})["cells"][r["stage"]] = r
@@ -170,9 +176,10 @@ def write_html(path, rows, meta, stages=None, rate=None):
                 audio = f'<audio controls preload="none" src="{html.escape(r["file"])}"></audio>'
             else:
                 audio = '<span class="miss">missing</span>'
-            cells.append(f'<td>{audio}<div class="r">{r0} <select data-k="{k}|{st}|{r0}">{opts}</select>'
-                         f' {r1} <select data-k="{k}|{st}|{r1}">{opts}</select></div></td>')
-        body.append(f'<tr><td>{k}</td><td class="t">{html.escape(lines[k]["text"])}</td>{"".join(cells)}'
+            sel = " ".join(f'{rn} <select data-k="{k}|{st}|{rn}">{opts}</select>' for rn in rate)
+            cells.append(f'<td>{audio}<div class="r">{sel}</div></td>')
+        txt = text_html.get(k) or html.escape(lines[k]["text"])
+        body.append(f'<tr><td>{k}</td><td class="t">{txt}</td>{"".join(cells)}'
                     f'<td><textarea data-k="{k}|notes" rows="3"></textarea></td></tr>')
     info = html.escape(json.dumps(meta, ensure_ascii=False))
     page = f"""<!DOCTYPE html>
@@ -195,7 +202,7 @@ Ratings stay in this browser; press <b>Save ratings</b> to download <code>ab.csv
 <script>
 const KEY = "lyricsmith_ab_" + location.pathname;
 const stages = {json.dumps([s for s, _ in stages])};
-const R0 = {json.dumps(r0)}, R1 = {json.dumps(r1)};
+const RATES = {json.dumps(list(rate))};
 const texts = {json.dumps({k: lines[k]["text"] for k in lines}, ensure_ascii=False)};
 const saved = JSON.parse(localStorage.getItem(KEY) || "{{}}");
 document.querySelectorAll("[data-k]").forEach(el => {{
@@ -204,9 +211,9 @@ document.querySelectorAll("[data-k]").forEach(el => {{
 }});
 const q = s => '"' + String(s).replace(/"/g, '""') + '"';
 document.getElementById("save").onclick = () => {{
-  const out = ["line,text,stage," + R0 + "," + R1 + ",notes"];
+  const out = ["line,text,stage," + RATES.join(",") + ",notes"];
   Object.keys(texts).forEach(k => stages.forEach(st => out.push([k, q(texts[k]), st,
-    saved[k + "|" + st + "|" + R0] || "", saved[k + "|" + st + "|" + R1] || "", q(saved[k + "|notes"] || "")].join(","))));
+    ...RATES.map(r => saved[k + "|" + st + "|" + r] || ""), q(saved[k + "|notes"] || "")].join(","))));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\\ufeff" + out.join("\\n") + "\\n"], {{type: "text/csv"}}));
   a.download = "ab.csv"; a.click();
@@ -255,6 +262,138 @@ def ablation_main(a, tag):
     return 0
 
 
+# ---------- focus set (blind A/B of the focus-clarity variants) ----------
+# every variant = one SVC render of the same lines, same seed / voice / ref; flags given explicitly
+FOCUS_VARIANTS = [
+    ("B", "current best: preset, global onset blend 0.4 + clarity mix 0.15",
+     ["--focus", "off", "--expression", "off", "--onset-blend", "0.4", "--clarity-mix", "0.15"]),
+    ("G", "SVC only (no blend, no mix)",
+     ["--focus", "off", "--expression", "off", "--onset-blend", "0", "--clarity-mix", "0"]),
+    ("H", "single pass + focus 0.7",
+     ["--focus", "on", "--focus-strength", "0.7", "--expression", "off", "--onset-blend", "0.4",
+      "--clarity-mix", "0.15"]),
+    ("I", "H + --svc-source raw",
+     ["--focus", "on", "--focus-strength", "0.7", "--expression", "off", "--onset-blend", "0.4",
+      "--clarity-mix", "0.15", "--svc-source", "raw"]),
+    ("J", "H with focus 1.0",
+     ["--focus", "on", "--focus-strength", "1.0", "--expression", "off", "--onset-blend", "0.4",
+      "--clarity-mix", "0.15"]),
+    ("K", "H + light expression (held vowels only)",
+     ["--focus", "on", "--focus-strength", "0.7", "--expression", "light", "--onset-blend", "0.4",
+      "--clarity-mix", "0.15"]),
+]
+
+
+def blind_order(n_lines, ids, seed=7):
+    """-> {line: [variant ids in the shown order]} (seeded, different per line)."""
+    rng = np.random.default_rng(seed)
+    return {k: [ids[i] for i in rng.permutation(len(ids))] for k in range(1, n_lines + 1)}
+
+
+def key_html(score_lines):
+    """{line: lyric html with the importance-map key words in <b>}."""
+    from lyricsmith import importance as im
+    tab = im.word_table(score_lines)
+    return {r["line"] + 1: " ".join(f"<b>{html.escape(w['word'])}</b>" if w["class"] == "key"
+                                    else html.escape(w["word"]) for w in r["words"]) for r in tab}
+
+
+def focus_main(a, tag, extra):
+    from lyricsmith.renderers import job as jb
+    from lyricsmith.renderers.svc import line_chunks
+    pack = os.path.join(ROOT, "out", "ab", tag)
+    os.makedirs(pack, exist_ok=True)
+    if not a.lyrics or not a.voice_name:
+        print("--focus-set needs --lyrics and --voice-name"); return 1
+    lyr = a.lyrics
+    if a.lines > 0:
+        lyr = os.path.join(pack, "lyrics.txt")
+        print(f"first {trim_lyrics(a.lyrics, a.lines, lyr)} lyric lines -> {lyr}")
+    tags = {}
+    for vid, label, flags in FOCUS_VARIANTS:
+        vt = f"{tag}_{vid}"
+        tags[vid] = vt
+        done = os.path.isfile(os.path.join(ROOT, "out", "svc_work", vt, "svc_final.wav"))
+        if a.reuse and done:
+            print(f"{vid}: reuse out/svc_work/{vt}"); continue
+        cmd = [sys.executable, "-m", "lyricsmith.main", "--lyrics", os.path.abspath(lyr), "--renderer", "svc",
+               "--voice-name", a.voice_name, "--tag", "_" + vt, "--seed", str(a.seed)] + flags + extra
+        print(f"\n=== {vid}: {label}\nrender:", " ".join(cmd), flush=True)
+        if subprocess.run(cmd, cwd=ROOT).returncode:
+            print(f"{vid}: render failed, column missing")
+    base = tags["B"]
+    with open(os.path.join(ROOT, "out", base, f"score_{base}.json"), encoding="utf-8") as f:
+        score = [ln for ln in json.load(f) if ln.get("syllables")]
+    with open(os.path.join(ROOT, "out", "svc_work", base, "render.json"), encoding="utf-8") as f:
+        render = json.load(f)
+    tts = default_tts_fn(render)
+    audio = {}
+    for vid, vt in tags.items():
+        p = os.path.join(ROOT, "out", "svc_work", vt, "svc_final.wav")
+        audio[vid] = jb.resample(*jb.read_wav_mono(p), SR) if os.path.isfile(p) else None
+    total = max(len(v) for v in audio.values() if v is not None) / SR
+    chunks = line_chunks(score, total)
+    ids = ["A"] + [v for v, _, _ in FOCUS_VARIANTS]
+    order = blind_order(len(score), ids, a.seed + 6)
+    cols = [(f"v{i + 1}", str(i + 1)) for i in range(len(ids))]
+    rows, key = [], {}
+    for k, (ln, (t0, t1)) in enumerate(zip(score, chunks), 1):
+        for i, vid in enumerate(order[k]):
+            if vid == "A":
+                got = tts(ln) if tts else None
+                clip = None if got is None else jb.resample(np.asarray(got[0], float), got[1], SR)
+            else:
+                y = audio.get(vid)
+                clip = None if y is None else y[int(t0 * SR):int(t1 * SR)]
+            st = f"v{i + 1}"
+            name = f"{k:02d}_{st}.wav"
+            row = {"line": k, "text": line_text(ln), "stage": st, "file": None}
+            if clip is not None and len(clip) and np.abs(clip).max() > 1e-6:
+                clip, info = loud_match(clip)
+                write_wav16(os.path.join(pack, name), clip)
+                row.update(info, file=name)
+            rows.append(row)
+            key[f"{k}|{st}"] = vid
+    meta = {"mode": "focus-set (blind)", "voice": render.get("voice"), "seed": a.seed, "lines": len(score)}
+    write_html(os.path.join(pack, "index.html"), rows, meta, cols, FOCUS_RATE, key_html(score))
+    write_csv(os.path.join(pack, "ab.csv"), rows, FOCUS_RATE)
+    with open(os.path.join(pack, "pack.json"), "w", encoding="utf-8") as f:
+        json.dump({"meta": meta, "rate": list(FOCUS_RATE), "stages": [list(c) for c in cols], "rows": rows,
+                   "note": "variant names are in key.json - open it only after rating"},
+                  f, ensure_ascii=False, indent=2)
+    with open(os.path.join(pack, "key.json"), "w", encoding="utf-8") as f:
+        json.dump({"key": key, "variants": {"A": "raw TTS", **{v: f"{lab} [{' '.join(fl)}] tag {tags[v]}"
+                                                               for v, lab, fl in FOCUS_VARIANTS}}},
+                  f, ensure_ascii=False, indent=2)
+    if not a.no_metrics:
+        focus_metrics(a, tag, tags, pack)
+    print(f"\n{len(score)} lines x {len(ids)} blind columns -> {pack}")
+    return 0
+
+
+def focus_metrics(a, tag, tags, pack):
+    """Step-0 word metric for every variant -> pack/ab_metrics.csv (not shown in the page)."""
+    import diag_stages as dg
+    extra = [f"{v}={t}" for v, t in tags.items() if v != "B"] + [f"B={tags['B']}"]
+    dg.main(["--lang", tag, "--base", tags["B"], "--extra", *extra])
+    with open(os.path.join(ROOT, "out", "diag", tag, "report.csv"), encoding="utf-8-sig") as f:
+        rep = list(csv.DictReader(f))
+    names = {"S1": "S1_world", "S2": "S2_expression", "S3": "S3_seedvc"}
+    with open(os.path.join(pack, "ab_metrics.csv"), "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["variant", "line", "words", "dtw_mean", "burst_kept_pct", "onset_ratio_median", "vuv_flips_mean"])
+        groups = {}
+        for r in rep:
+            groups.setdefault((names.get(r["stage"], r["stage"]), int(r["line"])), []).append(r)
+        for (v, ln), rs in sorted(groups.items()):
+            bk = [int(r["burst_kept"]) for r in rs if r["burst_kept"] != ""]
+            orr = [float(r["onset_ratio"]) for r in rs if r["onset_ratio"] != ""]
+            w.writerow([v, ln, len(rs), round(np.mean([float(r["dtw"]) for r in rs]), 3),
+                        round(100 * np.mean(bk), 1) if bk else "", round(float(np.median(orr)), 3) if orr else "",
+                        round(np.mean([int(r["vuv_flips"]) for r in rs]), 2)])
+    print("metrics ->", os.path.join(pack, "ab_metrics.csv"))
+
+
 def default_tts_fn(render):
     """stage 1 = the exact TTS the WORLD stage used (same text, voice and stretch cap; cached)."""
     from lyricsmith.vocal_renderer import line_words, tts_for_line
@@ -284,11 +423,18 @@ def main(argv=None):
     ap.add_argument("--from", dest="src", help="--ablation: existing ab_pack render tag (score, voice, SVC)")
     ap.add_argument("--b-expression", default="auto", choices=["auto", "on", "off"],
                     help="--ablation: expression of B/C/D (auto = off for Tamil/Tanglish like the preset)")
-    ap.add_argument("--seed", type=int, default=1, help="--ablation: render seed")
+    ap.add_argument("--seed", type=int, default=1, help="--ablation / --focus-set: render seed")
+    ap.add_argument("--focus-set", action="store_true",
+                    help="blind pack A (raw TTS) + SVC variants B G H I J K (FOCUS_VARIANTS), ratings natural / "
+                         "clear_important / clear_all, ab_metrics.csv from tools/diag_stages.py; --reuse skips "
+                         "variants already rendered")
+    ap.add_argument("--no-metrics", action="store_true", help="--focus-set: skip ab_metrics.csv")
     a, extra = ap.parse_known_args(argv)
     from make_song import utf8_console
     utf8_console()
     tag = a.tag.strip("_")
+    if a.focus_set:
+        return focus_main(a, tag, extra)
     if a.ablation:
         if not a.src:
             ap.error("--ablation needs --from TAG (an existing pack render, e.g. ab_ta)")

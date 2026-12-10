@@ -3,22 +3,27 @@
 Detects Tamil script (any Tamil letter) or Tanglish (Tamil in Latin letters: >= 15 % common
 Tamil words, at least 2). Fills ONLY the options you did not type:
   octave 0           the ta-IN TTS voices are female: their own range, no strain
-  expression off     no scoops/drifts across consonants (they smear short Tamil syllables)
+  expression light   scoop / drift / vibrato on HELD vowels only (tools/expr_light_held.json);
+                     short syllables and consonants keep the plain note (2026-12-10; was off)
   bpm 80             room for every akshara
   stretch cap 2x     a line sung > 2x longer than spoken -> slower TTS instead of longer vowels
   svc pitch match on, onset blend 0.4, clarity mix 0.15   (only used by --renderer svc)
-  geminate fix on    ப்ப த்த: silent closure + raw burst; ம்ம ல்ல: longer consonant (needs onset fix)
+  geminate fix on    ம்ம ல்ல: consonant 1.75x; ப்ப த்த: closure never squeezed (needs onset fix)
+  focus on           SVC clarity only on important words (importance.py; --focus-strength 0.7)
+  voice              Tamil script + a non ta-IN voice -> ta-IN-PallaviNeural (tamil_voice)
 Without the preset (English, or --tamil-preset off) the old defaults stay: octave -1,
-expression on, bpm 80, no stretch cap, onset blend 0, clarity mix 0, geminate fix off.
+expression on, bpm 80, no stretch cap, onset blend 0, clarity mix 0, geminate fix off, focus off.
 """
 import re
 
 from lyricsmith.tamil_prosody import has_tamil
 
-PRESET = {"octave": 0, "expression": "off", "bpm": 80, "stretch_cap": 2.0,
-          "svc_pitch_match": "on", "onset_blend": 0.4, "clarity_mix": 0.15, "geminate_fix": "on"}
+PRESET = {"octave": 0, "expression": "light", "bpm": 80, "stretch_cap": 2.0,
+          "svc_pitch_match": "on", "onset_blend": 0.4, "clarity_mix": 0.15, "geminate_fix": "on",
+          "focus": "on"}
 DEFAULTS = {"octave": -1, "expression": "on", "bpm": None, "stretch_cap": None,
-            "svc_pitch_match": "on", "onset_blend": 0.0, "clarity_mix": 0.0, "geminate_fix": "off"}
+            "svc_pitch_match": "on", "onset_blend": 0.0, "clarity_mix": 0.0, "geminate_fix": "off",
+            "focus": "off"}
 FLAG = {k: "--" + k.replace("_", "-") for k in PRESET}
 
 TANGLISH = set("""
@@ -58,6 +63,20 @@ def resolve(args, lang, mode="auto", given=()):
         setattr(args, k, nv)
         out.append((k, nv, "preset" if use else "default"))
     return out, use
+
+
+TA_VOICE = "ta-IN-PallaviNeural"
+
+
+def tamil_voice(voice, lang):
+    """Tamil script lyrics need a ta-IN edge voice: an English voice gets no audio from edge-tts,
+    falls back to SAPI and crashes pyworld (0xC0000374). -> (voice to use, note or None).
+    Only for lang "ta" (Tanglish is Latin text: any voice can read it)."""
+    if lang != "ta" or (voice and voice.lower().startswith("ta-in")):
+        return voice, None
+    if voice:
+        return TA_VOICE, f"--voice {voice} cannot read Tamil script; using {TA_VOICE}"
+    return TA_VOICE, None
 
 
 def describe(rows, lang):

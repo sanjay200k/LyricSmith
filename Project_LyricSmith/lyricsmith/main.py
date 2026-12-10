@@ -41,6 +41,13 @@ def apply_preset(a):
         a.stretch_cap = None
     if used:
         print(tp.describe(rows, lang))
+        v, note = tp.tamil_voice(a.voice, lang)
+        if v != a.voice:
+            if note:
+                warn(note)
+            else:
+                print(f"Tamil preset: voice {v}")
+            a.voice = v
     return used
 
 
@@ -89,10 +96,11 @@ def main():
     ap_.add_argument("--octave", type=int, default=None, help="shift score octaves (default -1 = male range)")
     ap_.add_argument("--wiggle", type=float, default=0.2, help="chance a melody note moves a step (0 = off)")
     ap_.add_argument("--split-test", help="words to split and print, e.g. \"moonlight little\"")
-    ap_.add_argument("--expression", default=None, choices=["on", "off"],
+    ap_.add_argument("--expression", default=None, choices=["on", "off", "light"],
                      help="phase A expression rules: scoop, drift, jitter, late vibrato, glide, release, "
                           "breaths, phrase dynamics, humanized timing (off = old output). Default on; "
-                          "the Tamil preset makes it off")
+                          "light = tools/expr_light_held.json: scoop/drift/vibrato on held vowels only "
+                          "(Tamil preset)")
     ap_.add_argument("--gamaka", action="store_true",
                      help="gamaka v0: held nedil notes get one step up-and-back mid-note (needs --expression on)")
     ap_.add_argument("--expr-config", default=xp.CONFIG, help="expression settings (default expression.json)")
@@ -103,6 +111,20 @@ def main():
                      help="Tamil geminates (pp tt mm ll) and stop clusters (tk): stop closure = 60-120 ms "
                           "silence, release burst copied 1:1 from the TTS; sonorant geminate consonant 1.75x "
                           "longer. Needs --onset-fix on. Default off; Tamil preset on")
+    ap_.add_argument("--focus", default=None, choices=["on", "off"],
+                     help="with --renderer svc: clarity only where it matters. Key words (importance map) get "
+                          "a strong WORLD consonant onset + first-syllable body blend, normal words the "
+                          "--onset-blend/--clarity-mix values, soft words stay pure SVC; lost bursts are "
+                          "re-blended (max 2 passes). Default off; Tamil preset on")
+    ap_.add_argument("--focus-strength", type=float, default=None,
+                     help="0..1 strength of the key-word blend (default 0.7 Tamil preset, 0.5 otherwise)")
+    ap_.add_argument("--svc-source", default="world", choices=["world", "raw"],
+                     help="with --renderer svc: what Seed-VC converts. world (default) = the WORLD vocal; "
+                          "raw = the raw TTS, only time-warped (WSOLA, speech pitch), then ONE WORLD pass "
+                          "sets the melody on the converted voice")
+    ap_.add_argument("--dump-importance", action="store_true",
+                     help="print the importance map (key / normal / soft per word) and write "
+                          "importance<tag>.json next to the score")
     ap_.add_argument("--template", help="template.json (template engine v0): fit the lyrics into its "
                                         "skeleton ([pallavi]/[charanam] tags) instead of the normal score")
     ap_.add_argument("--layout", default="compact", choices=["compact", "full"],
@@ -126,9 +148,9 @@ def main():
                      help="SVC classifier-free guidance rate 0..1 (default: from --svc-quality = 0.9; old 0.7)")
     ap_.add_argument("--svc-chunk-lines", type=int, default=None,
                      help="lyric lines per SVC chunk (default: from --svc-quality, balanced = 2; old 1)")
-    ap_.add_argument("--svc-fp16", default="on", choices=["on", "off"],
-                     help="with --renderer svc: half precision on the GPU (default on; off = fp32, see "
-                          "out/eval/speed.md)")
+    ap_.add_argument("--svc-fp16", default=None, choices=["on", "off"],
+                     help="with --renderer svc: half precision on the GPU. Default: off (fp32) for "
+                          "--svc-quality fast/balanced (3.3x faster on a GTX 1650, same quality), on for best")
     ap_.add_argument("--no-cache", action="store_true",
                      help="with --renderer svc: always convert; default reuses converted line chunks from "
                           "out/cache/svc when the line audio, reference voice and settings are the same")
@@ -196,7 +218,10 @@ def main():
     if not -0.15 <= a.formant <= 0.15:
         a.formant = float(np.clip(a.formant, -0.15, 0.15)); warn(f"--formant clipped to {a.formant}")
     a.wiggle = float(np.clip(a.wiggle, 0.0, 1.0))
-    apply_preset(a)
+    preset_used = apply_preset(a)
+    if a.focus_strength is None:
+        a.focus_strength = 0.7 if preset_used else 0.5      # English: milder
+    a.focus_strength = float(np.clip(a.focus_strength, 0.0, 1.0))
     od = a.out_dir or os.path.join(ROOT, "out", a.tag.strip("_") or "run")
     os.makedirs(od, exist_ok=True)
     P = lambda name: os.path.join(od, name)                                  # noqa: E731
@@ -235,6 +260,12 @@ def main():
         print(dv.dump_syllables(score)); sys.exit()
     with open(P(f"score{a.tag}.json"), "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False, indent=2)
+    if a.dump_importance:
+        from lyricsmith import importance as im
+        itab = im.word_table(score)
+        with open(P(f"importance{a.tag}.json"), "w", encoding="utf-8") as f:
+            json.dump(im.to_json(itab), f, ensure_ascii=False, indent=2)
+        print(im.dump(itab)); print(im.summary(itab))
     with open(P(f"delivery{a.tag}.txt"), "w", encoding="utf-8") as f:
         for r in report:
             f.write(f"LINE {r['line']}\nINPUT : {r['input']}\nOUTPUT: {r['output']}\n")
@@ -263,8 +294,8 @@ def main():
         a.octave = -1
     check_range(score, a.octave)
     expr = None
-    if a.expression == "on":
-        cfg, notes = xp.load_config(a.expr_config)
+    if a.expression in ("on", "light"):
+        cfg, notes = xp.load_config(a.expr_config if a.expression == "on" else xp.LIGHT_HELD)
         for n_ in notes:
             warn("expression: " + n_)
         expr = xp.Expr(cfg, a.seed, a.gamaka)
@@ -317,12 +348,18 @@ def main():
                 if w:
                     warn(w)
                 setattr(a, name, v)
+            from lyricsmith.svc_settings import default_fp16
+            fp16 = (a.svc_fp16 == "on") if a.svc_fp16 else default_fp16(a.svc_quality)
             kw = dict(ref_wav=ref, engine=a.svc_engine, steps=a.svc_steps, semitone=a.svc_semitone,
                       onset_blend=a.onset_blend, clarity_mix=a.clarity_mix,
                       server=a.svc_server, quality=a.svc_quality, cfg_rate=a.svc_cfg,
                       chunk_lines=a.svc_chunk_lines, seed=a.svc_seed, asr_retry=not a.no_asr_retry,
-                      asr_max=a.svc_asr_max, fp16=a.svc_fp16 == "on", cache=not a.no_cache,
+                      asr_max=a.svc_asr_max, fp16=fp16, cache=not a.no_cache,
                       job_only=a.svc_job_only, retry_budget_s=a.svc_retry_budget_s)
+            if a.focus == "on":                   # focus off = the exact old renderer call
+                kw.update(focus=True, focus_strength=a.focus_strength)
+            if a.svc_source != "world":
+                kw.update(svc_source=a.svc_source)
         elif a.voice_name or a.svc_semitone is not None:
             warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(

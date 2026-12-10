@@ -28,7 +28,7 @@ PREV_PDF = os.path.join(HERE, "LyricSmith_Guide_prev.pdf")
 NUMBERS = os.path.join(HERE, "guide_numbers.json")   # snapshot of every number the guide uses
 IMG = os.path.join(HERE, "img")
 EVAL = os.path.join(ROOT, "out", "eval")
-GUIDE_VERSION = "3.4"   # raise when the guide changes (cover + footer)
+GUIDE_VERSION = "3.5"   # raise when the guide changes (cover + footer)
 H1_SIZE = 18            # chapter title size; check_headings() fails the build if a title would wrap
 CODE_SIZES = [8.0 - 0.2 * k for k in range(9)]   # code font 8.0 .. 6.4 pt: largest size where every line fits
 MAX_IMG_H = 430         # points; keeps a picture + its text on one page
@@ -121,6 +121,14 @@ def collect_numbers():
         for k in ("mean_err", "mean_loss", "kept"):
             if a.get(k) is not None:
                 n[f"run.{tag}.asr_{k}"] = _f(a[k])
+    for p in sorted(glob.glob(os.path.join(ROOT, "out", "diag", "*", "stage_means.json"))):
+        with open(p, encoding="utf-8") as f:        # tools/diag_stages.py (stage diagnosis, 2026-12-10)
+            d = json.load(f)
+        lang = os.path.basename(os.path.dirname(p))
+        for st, m in d.items():
+            for k, v in m.items():
+                if v is not None:
+                    n[f"diag.{lang}.{st}.{k}"] = _f(v) if isinstance(v, float) else str(v)
     if n:
         with open(NUMBERS, "w", encoding="utf-8") as f:
             json.dump({"made": datetime.date.today().isoformat(), "numbers": n, "tables": tables}, f,

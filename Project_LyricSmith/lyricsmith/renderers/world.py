@@ -22,7 +22,7 @@ class WorldRenderer(Renderer):
         return True, ""
 
     def render_array(self, score, voice, octave=-1, formant=0.0, seed=1, expr=None, onset_fix=True,
-                     stretch_cap=None, geminate_fix=False, **_):
+                     stretch_cap=None, geminate_fix=False, capture=None, **_):
         fn = self._fn
         if fn is None:
             from lyricsmith.vocal_renderer import render_world   # imports pyworld: only when used
@@ -30,4 +30,6 @@ class WorldRenderer(Renderer):
         kw = {"stretch_cap": stretch_cap} if stretch_cap else {}   # unset = the exact old call
         if geminate_fix:
             kw["geminate_fix"] = True
+        if capture is not None:
+            kw["capture"] = capture
         return fn(score, voice, octave, formant, seed, expr, onset_fix=onset_fix, **kw)

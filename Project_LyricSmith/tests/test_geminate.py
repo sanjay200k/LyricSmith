@@ -1,6 +1,6 @@
-"""--geminate-fix tests: junction tags (stdlib), stop closure/burst spans, coda/onset planning,
-raw burst splice, sonorant coda scale, consonant-lead caps, and a cached tamil_one render
-(வாழ்க்கை: க்|கை) where the closure is silence. Synthetic unless noted; SKIP without pyworld.
+"""--geminate-fix tests: junction tags (stdlib), stop / sonorant planning, stop closure never
+squeezed (hold <= 20 ms, no inserted silence), sonorant coda scale, consonant-lead caps, a cached
+tamil_one plan (வாழ்க்கை: க்|கை), flag off = identical. Synthetic unless noted; SKIP without pyworld.
 
    .venv311\\Scripts\\python.exe tests\\test_geminate.py      (junction tests also run in the old .venv)
 """
@@ -37,42 +37,16 @@ def test_junction_tags():
     assert tamil.junction("~", "தம்") is None and tamil.junction("சத்", "~") is None
 
 
-def _stop_F():
-    # vowel 0-19, closure 20-35 (-40 dB), burst 36-38 (0 dB, noisy), vowel 39-60
-    en = [10] * 20 + [-40] * 16 + [0] * 3 + [10] * 22
-    vow = [True] * 20 + [False] * 19 + [True] * 22
-    return _F(en, vow)
-
-
-def test_stop_spans_find_closure_and_burst():
-    if not vr:
-        return print("  SKIP (no pyworld)")
-    c0, b0 = vr.stop_spans((0, 2, 20, 30), (30, 39, 60, 61), _stop_F())
-    assert c0 == 20 and 34 <= b0 <= 37, (c0, b0)
-    assert vr.stop_spans((0, 2, 20, 30), (30, 39, 60, 61), _F([10] * 61)) is None    # no quiet run
-    # closure right after vowel i, then ANOTHER vowel before core j (wrong syllable cut) -> old mapping
-    en = [10] * 20 + [-40] * 10 + [10] * 25 + [-40] * 5 + [0] * 2 + [10] * 20
-    assert vr.stop_spans((0, 2, 20, 30), (30, 62, 80, 82), _F(en)) is None
-    # a second vowel (within 6 dB) before the closure -> old mapping
-    en = [10] * 20 + [-5] * 2 + [9] * 8 + [-40] * 10 + [0] * 2 + [10] * 20
-    assert vr.stop_spans((0, 2, 20, 30), (30, 42, 60, 61), _F(en)) is None
-    # a murmur (ழ், 10 dB below) before the closure is fine (வாழ்க்கை)
-    en = [10] * 20 + [0] * 10 + [-40] * 10 + [0] * 2 + [10] * 20
-    c0, b0 = vr.stop_spans((0, 2, 20, 30), (30, 42, 60, 61), _F(en))
-    assert c0 == 30 and 38 <= b0 <= 40
-
-
-def test_plan_geminates_stop_drops_coda_and_starts_at_burst():
+def test_plan_geminates_stop_keeps_closure_no_silence():
     if not vr:
         return print("  SKIP (no pyworld)")
     items = [("சத்தம்", {"t": "சத்"}, (0, 2, 20, 30), 2, 0, 0),
              ("சத்தம்", {"t": "தம்"}, (30, 39, 60, 61), 36, 0, 0)]
+    before = list(items)
     st = vr.new_gem_stats()
-    give, recv = vr.plan_geminates(items, _stop_F(), st)
-    assert give == {0: "stop"} and recv == {1: "burst"} and st["stop"] == 1
-    assert items[0][2] == (0, 2, 20, 20)                         # coda = release before the closure (none here)
-    b0 = items[1][2][0]
-    assert 34 <= b0 <= 37 and items[1][3] == min(39, b0 + vr.GEM_BURST_MAX)
+    give, recv = vr.plan_geminates(items, _F([10] * 61), st)
+    assert give == {0: "stop"} and recv == {} and st["stop"] == 1
+    assert items == before                                       # spans untouched: burst stays original
 
 
 def test_plan_geminates_other_word_untouched():
@@ -80,23 +54,19 @@ def test_plan_geminates_other_word_untouched():
         return print("  SKIP (no pyworld)")
     items = [("சத்", {"t": "சத்"}, (0, 2, 20, 30), 2, 0, 0),
              ("தம்", {"t": "தம்"}, (30, 39, 60, 61), 36, 0, 1)]       # different words
-    give, recv = vr.plan_geminates(items, _stop_F(), vr.new_gem_stats())
+    give, recv = vr.plan_geminates(items, _F([10] * 61), vr.new_gem_stats())
     assert give == {} and recv == {}
 
 
-def test_raw_splice_is_one_to_one():
+def test_stop_closure_not_squeezed_hold_max_20ms():
     if not vr:
         return print("  SKIP (no pyworld)")
-    hop = vr.SR * vr.FP / 1000
-    rng = np.random.default_rng(3)
-    x = rng.standard_normal(int(60 * hop))
-    y = np.full(int(60 * hop), 0.25)
-    P = dict(x=x, raw=[(10, 30, 4)], gain=np.full(60, 0.5))
-    vr.splice_raw(y, P)
-    a, sa, L = int(round(10 * hop)), int(round(30 * hop)), int(round(14 * hop)) - int(round(10 * hop))
-    r = int(vr.RAW_RAMP_S * vr.SR)
-    assert np.allclose(y[a + r:a + L - r], x[sa + r:sa + L - r] * 0.5)   # 1:1 copy x gain
-    assert np.all(y[:a] == 0.25) and np.all(y[a + L:] == 0.25)          # rest untouched
+    seg = (0, 5, 20, 30)                         # coda (closure) 10 frames
+    _, (_, _, co_short) = vr.map_syllable(seg, 18)                         # short note: squeezed
+    scale = (10 + vr.GEM_STOP_HOLD) / 10
+    _, (_, _, co_fix) = vr.map_syllable(seg, 18, coda_scale=scale)
+    _, (_, _, co_long) = vr.map_syllable(seg, 60, coda_scale=scale)
+    assert co_short < 10 and co_fix >= 10 and co_long == 10 + vr.GEM_STOP_HOLD   # hold <= 20 ms
 
 
 def test_sonorant_coda_longer_vowel_shorter():
@@ -126,21 +96,17 @@ def _tamil_one():
     return sc if fx.tamil_cached(sw, sc) else None
 
 
-def test_tamil_one_closure_is_silence():
+def test_tamil_one_stop_closure_kept():
     sc = _tamil_one()
     if sc is None:
         return print("  SKIP (no pyworld or tamil_one line not in cache/)")
     st = vr.new_gem_stats()
     P = vr.plan_line_fix(sc[0], fx.VOICE_TA, -1, np.random.default_rng(1), None, None, True, st)
-    assert st["stop"] >= 1 and P["raw"] and P["closures"], st
-    y, _, _ = vr.synth_line(P, -1, 0.0, np.random.default_rng(1))
-    hop = vr.SR * vr.FP / 1000
-    for (a, b), (fo, _, n) in zip(P["closures"], P["raw"]):
-        assert (b - a) >= vr.GEM_CLOSURE[0] or st["short"], (a, b)
-        mid = y[int((a + 3) * hop):int((b - 1) * hop)]                    # skip the 10 ms gain smoothing
-        assert np.abs(mid).max() < 1e-3 * np.abs(y).max()
-    gi = [k for k, d in enumerate(P["info"]) if d.get("gem", (None, None))[0] == "stop"]
-    assert all(P["info"][k]["out"][1] >= vr.VOWEL_MIN or st["short"] for k in gi)
+    gi = [d for d in P["info"] if d.get("gem", (None, None))[0] == "stop"]
+    assert st["stop"] >= 1 and gi, st
+    for d in gi:                                  # closure frames: never fewer, at most +20 ms
+        assert d["src"][2] <= d["out"][2] <= d["src"][2] + vr.GEM_STOP_HOLD, d
+    assert "raw" not in P and "closures" not in P
 
 
 def test_off_is_identical_and_on_differs():

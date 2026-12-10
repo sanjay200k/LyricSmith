@@ -33,10 +33,10 @@ def test_detect():
 def test_tamil_gets_preset():
     a = ns()
     rows, used = tp.resolve(a, "ta")
-    assert used and (a.octave, a.expression, a.bpm, a.stretch_cap) == (0, "off", 80, 2.0)
+    assert used and (a.octave, a.expression, a.bpm, a.stretch_cap) == (0, "light", 80, 2.0)
     assert (a.svc_pitch_match, a.onset_blend, a.clarity_mix) == ("on", 0.4, 0.15)
-    assert a.geminate_fix == "on"
-    assert tp.describe(rows, "ta").startswith("Tamil preset (Tamil): octave 0, expression off, bpm 80, stretch cap 2x")
+    assert a.geminate_fix == "on" and a.focus == "on"
+    assert tp.describe(rows, "ta").startswith("Tamil preset (Tamil): octave 0, expression light, bpm 80, stretch cap 2x")
 
 
 def test_typed_flags_win():
@@ -51,7 +51,16 @@ def test_english_keeps_old_defaults():
     rows, used = tp.resolve(a, None)
     assert not used and (a.octave, a.expression, a.bpm, a.stretch_cap) == (-1, "on", None, None)
     assert (a.onset_blend, a.clarity_mix, a.svc_pitch_match) == (0.0, 0.0, "on")
-    assert a.geminate_fix == "off"
+    assert a.geminate_fix == "off" and a.focus == "off"
+
+
+def test_tamil_voice_autopick():
+    assert tp.tamil_voice(None, "ta") == ("ta-IN-PallaviNeural", None)
+    v, note = tp.tamil_voice("en-US-GuyNeural", "ta")
+    assert v == "ta-IN-PallaviNeural" and "cannot read Tamil" in note
+    assert tp.tamil_voice("ta-IN-ValluvarNeural", "ta") == ("ta-IN-ValluvarNeural", None)
+    assert tp.tamil_voice("en-US-GuyNeural", "tanglish") == ("en-US-GuyNeural", None)
+    assert tp.tamil_voice(None, None) == (None, None)
 
 
 def test_modes():

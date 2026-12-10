@@ -30,7 +30,7 @@ Guide version 3.4, 2026-12-10. Every number comes from a result file on this PC 
 
 - Lyrics in, sung song out, with one command. Tune and timing are exact (SVC keeps {{en.s25_c0.9_k2.pitch}} % of English moments on the right note, and {{ta.s25_c0.9_k2.pitch}} % in Tamil).
 - **English with SVC.** On the English test song the default SVC setting scores voice match **{{en.s25_c0.9_k2.spk}}** (the talking voice: {{en.world.spk}}; the real singer against themself: {{en.ceiling.spk}}). Word error **{{en.s25_c0.9_k2.err}}** (WER, share of words heard wrong), the same as the voice before conversion ({{en.world.err}}). In short: it sounds much more like the singer, and the words stay as clear.
-- **Tamil with WORLD** (the Tamil preset: octave 0, expression off, 80 bpm). By ear the words are clear. This is the recommended Tamil path today (A4).
+- **Tamil with WORLD** (the Tamil preset: octave 0, light expression on held vowels only, 80 bpm). By ear the words are clear. This is the recommended Tamil path today (A4).
 - Tamil syllables, long and short vowels and hold rules follow real Tamil grammar.
 - Safety net: if anything in SVC fails, the song is still written with the WORLD voice.
 
@@ -43,7 +43,7 @@ Guide version 3.4, 2026-12-10. Every number comes from a result file on this PC 
 
 **Does not work yet**
 
-- **Clear Tamil words with SVC** (see above). The biggest open problem.
+- **Clear Tamil words with SVC** (see above). The biggest open problem. v3.5 adds focus clarity: crisp starts only on the important words (B13). Your blind ratings will decide whether it helps.
 - **Learning delivery from real songs.** The code exists (a pattern database and a learned speed model), but it has only been tried on a tiny made-up test set. Fixed rules still decide fast / slow / hold.
 - A real singing model (SVS) that sings straight from notes: placeholder only.
 - Publishing songs: not allowed yet (A11).
@@ -85,7 +85,7 @@ cd "F:\AI automation\LyricSmith\LyricSmith\MainFIle\LyricSmith\Project_LyricSmit
 **5. Listen.** The last line of each run prints the exact `start` command. For the English song:
 
 ```
-start out\en1\sing_world_en1.wav
+start out\en1\sing_worlden1.wav
 ```
 
 **With a singer's voice (SVC, English, needs `.venv_svs` and a graphics card):**
@@ -127,7 +127,7 @@ You see each line split into Tamil syllables (aksharas) with long / short and th
 .venv311\Scripts\python.exe sing_world.py --lyrics songs\tamil.txt --voice ta-IN-PallaviNeural --tag tamil1
 ```
 
-The program prints `Tamil preset: ...`. That means it chose octave 0, expression off, 80 bpm and a stretch cap of 2. These settings gave the clearest Tamil words by ear.
+The program prints `Tamil preset: ...`. That means it chose octave 0, light expression (held vowels only), 80 bpm, a stretch cap of 2, the geminate fix, and focus clarity (B13). It also switches to ta-IN-PallaviNeural if your `--voice` cannot read Tamil script. These settings gave the clearest Tamil words by ear.
 
 **Step 4: play it.**
 
@@ -199,7 +199,7 @@ The program prints `svc pitch gap` and `svc pitch match`: how far the song is fr
 | `--source-voice auto/off` | Picks a male or female talking voice (and octave) closest to your reference voice | Try `auto` when your voice and the default voice are far apart | off (default) |
 | `--onset-blend 0..1` | Mixes the clear start of each word (the consonant) from the WORLD voice into the SVC voice | Higher if word starts sound blurred; lower if you hear doubled consonants | Tamil 0.4, English 0 |
 | `--clarity-mix 0..0.3` | Mixes a thin, bright copy of the WORLD voice under the SVC voice, for crisper words | Higher if words are dull; lower if the voice sounds "doubled" | Tamil 0.15, English 0 |
-| `--tamil-preset auto/on/off` | For Tamil or Tanglish lyrics: octave 0, expression off, 80 bpm, stretch cap 2, onset blend 0.4, clarity mix 0.15. Settings you type always win | `off` only to compare with the old sound | auto (default) |
+| `--tamil-preset auto/on/off` | For Tamil or Tanglish lyrics: octave 0, expression light, 80 bpm, stretch cap 2, onset blend 0.4, clarity mix 0.15, geminate fix on, focus on (0.7), ta-IN voice. Settings you type always win | `off` only to compare with the old sound | auto (default) |
 | `--stretch-cap N` | If a line is sung more than N times longer than it is spoken, the talking voice speaks slower instead of stretching vowels a lot | Tamil preset uses 2; 0 = off | off (English), 2 (Tamil) |
 | `--speed-source rules/learned/auto` | Who decides fast / normal / slow / hold: fixed rules or the learned model | Keep `rules`: the learned model has no real data yet | rules (default) |
 | `--no-cache` | SVC normally reuses lines it already converted (same audio + same settings). This switch always converts again | Only when testing speed | cache on (default) |
@@ -656,7 +656,7 @@ A SKIP counts as passed in the tiny runner: tests that need pyworld or the TTS c
 |---|---|---|
 | `--lyrics`, `--bpm` (80), `--scale` (minor/major/pentatonic), `--seed`, `--tag`, `--auto on/off`, `--voice` (en-US-GuyNeural), `--backing`, `--beat`, `--formant`, `--octave` (-1), `--wiggle`, `--split-test` | as shown | v1 |
 | `--dump-syllables`, `--heavy-coda-hold` / `--no-heavy-coda-hold` (on) | - | v1 (Tamil step 4, `815125a`) |
-| `--expression on/off` (on; Tamil preset off), `--gamaka`, `--expr-config` (expression.json) | - | v1 (`c5428e8`) |
+| `--expression on/off/light` (on; Tamil preset light, v3.5), `--gamaka`, `--expr-config` (expression.json) | - | v1 (`c5428e8`) |
 | `--onset-fix on/off` | on | v1 (`89bf2ae`) |
 | `--template`, `--layout compact/full` | - / compact | v1 (`68152b7`) |
 | `--renderer world/svc/svs` | world | v2.1 (`32ff9e5`) |
@@ -666,12 +666,13 @@ A SKIP counts as passed in the tiny runner: tests that need pyworld or the TTS c
 | `--svc-quality fast/balanced/best`, `--svc-cfg`, `--svc-chunk-lines` | balanced / 0.9 / 2 | v3.2 (`b5a8ef5`) |
 | `--svc-seed`, `--no-asr-retry`, `--svc-asr-max` | 1234 / check on / 0.25 en, 0.60 ta | v3.2 (`38788b3`) |
 | `--auto-pitch` | off | v3.2 (`38788b3`) |
-| `--svc-fp16 on/off`, `--no-cache`, `--svc-job-only` | on / cache on / off | v3.2 (`c763c8a`) |
+| `--svc-fp16 on/off`, `--no-cache`, `--svc-job-only` | off for fast/balanced, on for best (v3.5) / cache on / off | v3.2 (`c763c8a`) |
 | `--speed-source rules/learned/auto`, `--patterns-db` | rules / patterns.db | v3.2 (`c763c8a`) |
 | `--svc-pitch-match on/off`, `--source-voice auto/off` | on / off | v3.3 (`cf5f3fb`) |
 | `--onset-blend 0..1`, `--clarity-mix 0..0.3` | 0.4 / 0.15 Tamil, 0 English | v3.3 (`cf5f3fb`) |
 | `--tamil-preset auto/on/off`, `--stretch-cap N` | auto / off (Tamil 2) | v3.3 (`cf5f3fb`) |
 | `--out-dir`, `--svc-retry-budget-s` | `out\<tag>\` / 180 | v3.3 (`edcbfcd`) |
+| `--geminate-fix on/off`, `--focus on/off`, `--focus-strength` (0.7 Tamil, 0.5 other), `--svc-source world/raw`, `--dump-importance`, `--expression light` | off (Tamil preset on) / off (Tamil on) / - / world / - / - | v3.5 (B13) |
 
 **Tools.**
 
@@ -685,6 +686,8 @@ A SKIP counts as passed in the tiny runner: tests that need pyworld or the TTS c
 | `tools/tts_lines.py` (.venv311) | `--lyrics`, `--voice`, `--out` | v3.3 (`1e2ab73`) |
 | `tools/sweep_svc.py` (both) | step `prep/run/gate/report`, `--song`, `--only`, `--seeds`, `--tag`, `--voice`, `--octave`, `--voice-name` (test2) | v3.0; prep / seeds v3.2 |
 | `tools/bench_svc.py` (.venv_svs) | `--song`, `--score` (required), `--steps` (15,20,25), `--precision` (fp16,fp32), `--cfg` (0.9), `--chunk-lines` (2), `--seed` (1234) | v3.2 (`c763c8a`) |
+| `tools/diag_stages.py` (.venv311) | `--lang` (folder name), `--base` (SVC render tag), `--extra NAME=TAG ...`, `--geminate` (auto for Tamil), `--out` (out\diag) | v3.5 (B13) |
+| `tools/ab_pack.py --focus-set` (.venv311) | `--lyrics`, `--lines`, `--voice-name`, `--tag`, `--seed` (1), `--reuse`, `--no-metrics`; blind A B G H I J K, key in key.json | v3.5 (B13) |
 | `tools/extract_patterns.py` (any) | `--in` (required), `--db` (patterns.db), `--lang auto/en/ta` | v3.2 (`c763c8a`) |
 | `tools/debug_onsets.py` (.venv311) | `--words`, `--lyrics`, `--out`, `--octave` | v1 (`89bf2ae`) |
 | `workers/svc_worker.py` (.venv_svs) | `JOB.json` / `--serve [--idle-min 30]` / `--stop` (reads `sys.argv`) | v2.1; server v3.0 |
@@ -744,7 +747,7 @@ Old scripts (`make_song.py`, `delivery.py`, `sing_voice.py`, `fit_template.py`, 
 | 2026-12-09 | Consonant onsets by signal around word starts, not from the WORLD plan | the renderer throws the plan away; 30 ms fallback | `--onset-blend 0` |
 | 2026-12-09 | Tamil preset applies to every renderer (owner); golden passes `--tamil-preset off` | the settings help WORLD too; golden must stay the old path | `--tamil-preset off` |
 | 2026-12-09 | Stretch cap = slower TTS instead of capping vowel length | a vowel cap leaves gaps or needs loops | `--stretch-cap 0` |
-| 2026-12-10 | Guide numbers only from files; build fails on a missing number | owner rule: never invent numbers | a `|nm` token in the .md |
+| 2026-12-10 | Guide numbers only from files; build fails on a missing number | owner rule: never invent numbers | mark that number "not measured yet" in the .md |
 
 ## B11. Known limits and roadmap
 
@@ -756,7 +759,7 @@ Old scripts (`make_song.py`, `delivery.py`, `sing_voice.py`, `fit_template.py`, 
 - Zero-shot voice match: about {{en.s25_c0.9_k2.pct}} of the ceiling in English, {{ta.s25_c0.9_k2.pct}} in Tamil. The test reference test2 has 1.79 % clipped frames.
 - `spk_sim` is biased toward SVC (same encoder).
 - Small test songs: one English word = 0.043 WER; seed sweeps on the 50-word set are not measured yet.
-- fp16 is the default, but on the GTX 1650 fp32 converted about 3.5x faster in one benchmark run (A8; not yet repeated). The default was not changed in v3.4 (docs-only work).
+- fp32 is now the default for `fast` / `balanced` (B13: same quality, faster, less VRAM on the GTX 1650).
 - Speed levels come from rules; the learned model has no real data.
 - `--svc-engine soulx` and `--renderer svs` are placeholders.
 - 14 open Tamil grammar cases (`TODO_TAMIL.md`), female-voice range warning at octave 0 fires early.
@@ -769,11 +772,11 @@ Old scripts (`make_song.py`, `delivery.py`, `sing_voice.py`, `fit_template.py`, 
 | 2 | Fine-tune SVC on one voice | 10-30 min of one consenting voice; Seed-VC fine-tune (or RVC training) | Zero-shot copies from one clip; fine-tuning usually improves match and articulation | Medium-high: data collection, training on a 4 GB GPU (slow; may need a cloud GPU), a new venv step | Licence of the base weights still unstated; time; VRAM | [ ] |
 | 3 | Other SVC / SVS models for Tamil | Research RVC, DiffSinger (Tamil voicebanks), others: licences, Tamil support, VRAM | Seed-VC may simply be weak on Tamil consonants | Research only (a few hours); **no install without asking the owner** (downloads > 500 MB need OK) | Licences; Windows support; GPU size | [ ] |
 | 4 | Real pattern data for the speed model | Collect UltraStar / KAR files you may use; `extract_patterns.py`; `evaluate` leave-one-song-out; compare with rules | Drag / hold choice by rules often picks the wrong word | Medium: data + licence check | Copyright of karaoke files: keep the db private | [x] code, [ ] data |
-| 5 | Speed on the GTX 1650 | Finish the bench (fp32, 25 steps); if fp32 wins, consider `--svc-fp16 off` as default (with owner OK + golden SAME) | fp32 was about 3.5x faster at 15 steps | Small: one bench run (~10 min) | Low; VRAM is about the same | [ ] |
+| 5 | Speed on the GTX 1650 | Finish the bench (fp32, 25 steps); if fp32 wins, consider `--svc-fp16 off` as default (with owner OK + golden SAME) | fp32 was about 3.5x faster at 15 steps | Small: one bench run (~10 min) | Low; VRAM is about the same | [x] v3.5 (B13) |
 
 **Done in v3.0-v3.3** (proof = commits in B12): [x] SVC renderer + server + fallbacks; [x] eval + sweep; [x] default preset `balanced`; [x] clarity retry + budget; [x] seed + cache; [x] voice quality report + speaker pick; [x] pitch gap / pitch match / source voice; [x] consonant blend + clarity mix; [x] Tamil preset + stretch cap; [x] `--out-dir out\<tag>\`; [x] doctor; [x] pattern extractor + k-NN model (code); [ ] Tamil SVC clarity by ear; [ ] native listener approval (M6); [ ] listener ratings (M2, M4).
 
-## B12. Changelog v3.0 -> v3.4
+## B12. Changelog v3.0 -> v3.5
 
 > In short: what changed per version, with commit hashes (git log, 2026-12-10).
 
@@ -788,9 +791,90 @@ Old scripts (`make_song.py`, `delivery.py`, `sing_voice.py`, `fit_template.py`, 
 | v3.3 phases 2-4 | `cf5f3fb` | Pitch match + `--source-voice`; `clarity.py` onset blend + clarity mix; `tamil_preset.py` + `--stretch-cap` |
 | v3.3 phase 5 | `edcbfcd` | `--out-dir` (default `out\<tag>\`), early boxed no-reference warning, `--svc-retry-budget-s` |
 | - | `eb0ce39` (2026-12-09 "10:39_12/09/26") | Tamil test scores / delivery files `tamilB`, `tamilC` (data only) |
-| v3.4 | this commit | Guide rewritten: Part A (A1-A12), Part B (B0-B12), Part C appendix, glossary. Builder: numbers read from result files (`docs\guide_numbers.json`), unknown number = build stops, "not measured yet" marker, commands never break mid-word, clickable TOC verified, PDF self-check, `_prev.pdf` kept, new pictures (flow, fallback, folders) |
+| v3.5 | `fa03b04` + this commit | Geminate fix (sonorant x1.75; stop closure kept, no inserted silence), stage diagnosis `tools\diag_stages.py`, word metric, importance map, `--focus` / `--focus-strength`, `--svc-source raw`, `--expression light`, fp32 default for fast/balanced, Tamil voice auto-pick, blind focus pack (`ab_pack.py --focus-set`), guide fixes (B13) |
+| v3.4 | `8027bfd` | Guide rewritten: Part A (A1-A12), Part B (B0-B12), Part C appendix, glossary. Builder: numbers read from result files (`docs\guide_numbers.json`), unknown number = build stops, "not measured yet" marker, commands never break mid-word, clickable TOC verified, PDF self-check, `_prev.pdf` kept, new pictures (flow, fallback, folders) |
 
 **Outdated in v3.1 and fixed in v3.4:** default SVC "pending" (now `balanced`); commands that `cd out\full` with `..\..\` paths (now `--out-dir`); no Tamil preset; "Tamil SVC sounds good" (now: words unclear, not solved); svc picture said 15 steps; roadmap "pick the default"; test counts (147 -> 223); old chapter numbers (now A/B/C).
+
+## B13. Clarity where it matters
+
+> In short: a new measuring tool shows WHERE a Tamil word loses its shape. Each word gets an importance score. With `--focus on`, only the important words get extra clarity, and the rest stays natural. All of it sits behind flags; with the flags off, the old output is byte-identical.
+
+**For the listener (no code).** A real singer does not sing every word equally clearly. Small words (என், உன்னை, "the") can be soft and quick. The words that carry the meaning, and the last word of a line, are crisp. LyricSmith now does the same:
+
+- **key** words (about 30 %) get a crisp consonant start, taken from the clear WORLD voice.
+- **normal** words get the old mild blend.
+- **soft** words stay pure Seed-VC: natural, a little smeared.
+
+You choose the strength with `--focus-strength` (0 = mild, 1 = strongest). Tamil songs get all of this from the Tamil preset.
+
+**Stage diagnosis (`tools\diag_stages.py`).** The tool saves every line at every stage:
+
+| Stage | What it is |
+|---|---|
+| S0 | the raw edge-tts speech |
+| S0w | the same speech through WORLD with nothing changed (calibration) |
+| S1 | WORLD with stretch + pitch |
+| S2 | S1 plus expression |
+| S3 | after Seed-VC |
+| S4 | after onset blend + clarity mix |
+
+Then it compares every word with the S0 word. No speech recogniser is used, so it works for Tamil. Measured on the 8 Tamil test lines (`out\diag\focus_ta\summary.txt`):
+
+| Stage | Word distance to the TTS (lower = closer) | Burst kept |
+|---|---|---|
+| S0w WORLD vocoder only | {{diag.focus_ta.S0w.dtw}} | {{diag.focus_ta.S0w.burst_kept_pct}} % |
+| S1 WORLD stretch + pitch | {{diag.focus_ta.S1.dtw}} | {{diag.focus_ta.S1.burst_kept_pct}} % |
+| S2 + expression | {{diag.focus_ta.S2.dtw}} | {{diag.focus_ta.S2.burst_kept_pct}} % |
+| S3 Seed-VC | {{diag.focus_ta.S3.dtw}} | {{diag.focus_ta.S3.burst_kept_pct}} % |
+| S4 blend + mix (today's Tamil preset) | {{diag.focus_ta.S4.dtw}} | {{diag.focus_ta.S4.burst_kept_pct}} % |
+
+How to read it:
+- The biggest step is the WORLD stage. Part of that step is the vocoder itself (S0w). Part is the change from speech to singing (longer vowels, a new pitch), which every singing renderer must make.
+- Seed-VC adds less on top of that. Part of what it adds is the new voice colour, which is its job.
+- Only {{diag.focus_ta.S0w.burst_words}} words have a clear consonant burst in the TTS, so the burst column is thin evidence.
+
+**Importance map (`lyricsmith\importance.py`, `--dump-importance`).** Each word gets a score from 0 to 1:
+
+| Rule | Points |
+|---|---|
+| Content word | 0.45 (a filler word starts at 0.05; list `TA_LOW` / `EN_LOW`) |
+| Line end | +0.2 |
+| Line start | +0.05 |
+| Chorus line | +0.1 |
+| Rhyme at the line end | +0.1 |
+| Heavy first syllable | +0.05 |
+| Held note | +0.05 |
+| `^` on the word | always 1.0 |
+
+The top 30 % of the non-filler words are **key**. Filler words, and words with a score of 0.2 or less, are **soft**.
+
+**Focus clarity (`clarity.focus_mix`).** `--focus on` builds a time mask per word, with s = `--focus-strength`:
+
+- **Key word:** the WORLD consonant start is blended in at 0.6 + 0.4·s over 60 + 30·s ms, with 15-25 ms smooth ramps and the level matched to Seed-VC. The first syllable's vowel gets 0.35 + 0.15·s of the WORLD voice. Syllables after a Tamil cluster or geminate get their own crisp start.
+- **Held vowel:** after 150 ms it is never touched.
+- **Lost burst:** if a word still loses its burst, its blend goes up by 0.25. This happens at most 2 times (auto-repair).
+
+**One pass (`--svc-source raw`).** Today the voice is made by WORLD and then made again by Seed-VC, which is two re-syntheses. With `raw`, Seed-VC gets the raw TTS instead, only stretched in time (WSOLA, no vocoder). After Seed-VC, one WORLD pass sets the melody. The default stays `world` until your ratings decide.
+
+**fp32.** On the GTX 1650, 8 Tamil lines at 25 steps took {{run.fp16_off.convert_s}} s in fp32 and {{run.fp16_on.convert_s}} s in fp16. Peak VRAM was {{run.fp16_off.peak_vram_mb}} vs {{run.fp16_on.peak_vram_mb}} MB, and the word distance was the same (5.463 vs 5.460). So `fast` and `balanced` now use fp32. `best` keeps fp16. You can always set `--svc-fp16 on|off` yourself.
+
+**For the developer.**
+- Word windows: S0 words come from the edge-tts word times; the later stages use the score times (first syllable − 100 ms .. end + 30 ms).
+- Metric (`lyricsmith\word_metrics.py`):
+  - **dtw:** the mean DTW path cost of 13 MFCC + deltas. The MFCC come from a cepstrum liftered at 1.5 ms, so pitch barely counts, and are CMVN-normalised.
+  - **onset_ratio:** the 2-8 kHz share in the first 80 ms, vs S0.
+  - **burst_kept:** the high-band burst score is at least half that of S0 (`None` when S0 has no burst).
+  - **vuv_flips:** voiced/unvoiced changes.
+- Run it after a pack: `.venv311\Scripts\python.exe tools\diag_stages.py --lang ta --base TAG --extra H=TAG_H`.
+
+**Run from:** `Project_LyricSmith` · **venv:** `.venv311` · **expect:** `MOST CLARITY LOST AT: ...` and `wrote ...report.csv`
+
+```
+.venv311\Scripts\python.exe sing_world.py --lyrics tests\data\ta_40.txt --voice ta-IN-PallaviNeural --renderer svc --voice-name test2 --tag ta_focus --dump-importance
+.venv311\Scripts\python.exe tools\ab_pack.py --focus-set --lyrics tests\data\ta_40.txt --lines 8 --voice-name test2 --tag focus_ta --voice ta-IN-PallaviNeural
+.venv311\Scripts\python.exe tools\diag_stages.py --lang ta --base focus_ta_B --extra H=focus_ta_H
+```
 
 # PART C - Reference appendix
 
@@ -800,7 +884,7 @@ Detail kept from guide v3.1 (file by file, data formats, Tamil front-end, audio,
 
 > In short: Every function per file with inputs, output and call sites (AST scan 2026-12-07), plus the SVC files listed by hand (C1.23-C1.25) and the new eval / sweep tools (C1.28-C1.29).
 
-Every function found by a Python `ast` scan of each file on 2026-12-07: **236 definitions** in 20 code files (plus 6 test files with 96 tests). In those files there are **no classes** except `expression.Expr`. The SVC files of 2026-12-08 (renderers, worker, prepare_voice) are in 4.23-4.26, listed by hand. "Called from" lists real call sites as `file:line function` (AST scan; calls through the re-export wrappers count). "main" = the `if __name__ == "__main__"` block. "used as a value" = the function is passed or picked as a value (e.g. `plan = plan_line_fix if onset_fix else plan_line`). Line numbers are from the current files (the MODULE MAP in PROJECT_SCAN section 2 has the same numbers).
+Every function found by a Python `ast` scan of each file on 2026-12-07: **236 definitions** in 20 code files (plus 6 test files with 96 tests). In those files there are **no classes** except `expression.Expr`. The SVC files of 2026-12-08 (renderers, worker, prepare_voice) are in C1.23-C1.26, listed by hand. "Called from" lists real call sites as `file:line function` (AST scan; calls through the re-export wrappers count). "main" = the `if __name__ == "__main__"` block. "used as a value" = the function is passed or picked as a value (e.g. `plan = plan_line_fix if onset_fix else plan_line`). Line numbers are from the current files (the MODULE MAP in PROJECT_SCAN section 2 has the same numbers).
 
 Thin wrappers (no functions of their own):
 
@@ -1250,10 +1334,10 @@ Tries many Seed-VC settings on **one already rendered song** and ranks them by c
 |---|---|---|---|
 | `run` | .venv_svs | Reads `out/svc_work/<song>/job.json` (its dry WORLD vocal + line chunks) and converts it once per setting with `svc_worker.run_job` (models load once). Skips settings that are already done (`done` :67 = result.json ok + svc_out.wav), so a stopped run resumes. Prints `[n/24] name: ok=... convert ... s peak VRAM ... MB | elapsed, ETA` | `cmd_run` :86, `make_job` :45, `group_chunks` :38 |
 | `gate` | .venv311 | Applies the renderer's pause gate (`lyricsmith.renderers.svc.pause_gate`) to every finished `svc_out.wav` -> `svc_gated.wav`; writes `gated_wav` into that job.json | `cmd_gate` :113 |
-| (eval) | .venv_svs | `eval_svc.py --sweep out\sweep\<song>` scores world + svc + svc_gated of every setting | 4.28 |
+| (eval) | .venv_svs | `eval_svc.py --sweep out\sweep\<song>` scores world + svc + svc_gated of every setting | C1.28 |
 | `report` | any | Reads `out/eval/eval_<tag>.json` (default tag `sweep_<song>`), one row per setting (gated + raw numbers, convert time from result.json), ranks and writes `out/eval/sweep_<song>.md` | `cmd_report` :192, `collect` :138, `rank` :166, `table` :171 |
 
-Grid (`grid` :34): `STEPS` (15, 25, 30) x `CFGS` (0.3, 0.5, 0.7, 0.9) x `CHUNK` (1, 2) = **24 settings**. `CHUNK` = lyric lines per Seed-VC chunk (2 = two line chunks merged into one, `group_chunks`). Names: `s<steps>_c<cfg>_k<lines>`, e.g. `s15_c0.7_k1` (= today's renderer default). `--only a,b` runs a list; names outside the grid are accepted (`pick` :72).
+Grid (`grid` :34): `STEPS` (15, 25, 30) x `CFGS` (0.3, 0.5, 0.7, 0.9) x `CHUNK` (1, 2) = **24 settings**. `CHUNK` = lyric lines per Seed-VC chunk (2 = two line chunks merged into one, `group_chunks`). Names: `s<steps>_c<cfg>_k<lines>`, e.g. `s15_c0.7_k1` (= the renderer default before v3.2; since v3.2 the default is `balanced` = `s25_c0.9_k2`). `--only a,b` runs a list; names outside the grid are accepted (`pick` :72).
 
 Folder layout:
 
@@ -1267,7 +1351,7 @@ out/sweep/run_en.log   console log of the English run (a redirect of the printed
 out/eval/eval_sweep_<song>.json, out/eval/sweep_<song>.md
 ```
 
-New job.json keys, read by `workers/svc_worker.py` (`SeedVC.convert` :135): `cfg_rate` -> Seed-VC `inference_cfg_rate` (default **0.7**) and `length_adjust` (default **1.0**). Missing keys = the old behaviour (test `test_worker_cfg_and_length_defaults_unchanged`). The sweep always writes `length_adjust` 1.0: any other value changes our timing. The renderer (`--renderer svc`) does not set either key yet, so it uses the defaults.
+New job.json keys, read by `workers/svc_worker.py` (`SeedVC.convert` :135): `cfg_rate` -> Seed-VC `inference_cfg_rate` (default **0.7**) and `length_adjust` (default **1.0**). Missing keys = the old behaviour (test `test_worker_cfg_and_length_defaults_unchanged`). The sweep always writes `length_adjust` 1.0: any other value changes our timing. The renderer (`--renderer svc`) writes both keys too: `cfg_rate` from `--svc-quality` (default `balanced` = 0.9; `--svc-cfg X` wins) and `length_adjust` always 1.0.
 
 Rank rule (`rank`): gated WER/CER ascending, then speaker descending, then convert time. "Close match" (`MAX_ERR`, `MIN_SPK`): WER <= 0.18 **and** speaker >= 0.65 (English only; Tamil rows say "n/a (CER)").
 
@@ -1870,7 +1954,7 @@ Measured (PROJECT_SCAN): fit + render of `tests\data\tamil_template.txt` (2 sect
 | timbre / spectral envelope | The colour of a voice (what makes two people on the same note sound different). WORLD keeps the TTS's timbre. |
 | OOM | Out of memory: the model does not fit in VRAM. The worker then tries fewer steps, shorter chunks, then CPU. |
 | CUDA | NVIDIA's GPU toolkit. torch "+cu121" = built for CUDA 12.1. |
-| venv | A separate Python folder with its own packages. LyricSmith uses three (11.4). |
+| venv | A separate Python folder with its own packages. LyricSmith uses three (A12). |
 | pause gate | Silences the SVC vocal where the WORLD vocal has a planned pause (>= 150 ms). |
 | equal-power crossfade | A crossfade with sin/cos curves, so the loudness does not dip in the middle. Used to join SVC line chunks. |
 | template | The abstract skeleton of a reference song (template.json): tempo, bars, sections, slots, contour shapes, energy. No notes, no lyrics. |

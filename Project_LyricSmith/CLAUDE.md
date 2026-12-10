@@ -40,9 +40,17 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 - `--onset-fix on|off` (sing_world, default on): consonant copied 1:1 before the beat, vowel on
   the beat. render_world(onset_fix=False) = old path; check_golden runs with it off.
   Diagnosis: `tools\debug_onsets.py` -> out\debug_onsets\*.png.
-- `--geminate-fix on|off` (default off, Tamil preset on; needs onset fix): Tamil geminates/stop clusters
-  (tamil_prosody.junction) -> silent closure 60-120 ms + burst copied raw from the TTS; ம்ம ல்ல consonant
-  x1.75. Unclear syllable cut -> old mapping. `debug_onsets.py --words சிரிப்பு சத்தம்` shows the spans.
+- `--geminate-fix on|off` (default off, Tamil preset on; needs onset fix): ம்ம ல்ல consonant x1.75; stop
+  geminates / clusters (ப்ப த்த ட்க) keep the TTS closure + burst (coda never squeezed, <= +20 ms). The old
+  silent-closure insertion was removed 2026-12-10 (sounded like a word break). `debug_onsets.py --words சிரிப்பு`.
+- Focus clarity (2026-12-10): `lyricsmith/importance.py` (word -> key/normal/soft, `--dump-importance`),
+  `clarity.focus_mix` (`--focus on|off`, `--focus-strength 0..1`; key words get WORLD onset + first-syllable
+  blend, soft words pure SVC, lost bursts auto-repaired <= 2 passes), `lyricsmith/svc_source.py`
+  (`--svc-source world|raw`: raw = WSOLA-warped TTS -> Seed-VC -> one WORLD pitch pass), `lyricsmith/word_metrics.py`
+  (MFCC-DTW / onset / burst / V-UV per word, no ASR), `tools/diag_stages.py` (S0 TTS .. S4 final per word ->
+  out\diag\<lang>\report.csv + summary.txt), `ab_pack.py --focus-set` (blind A B G H I J K, 3 ratings,
+  ab_metrics.csv, key.json). Tamil preset: focus on 0.7, expression light (tools/expr_light_held.json), ta-IN
+  voice auto-pick. Tests: tests\test_focus.py (10).
 - Template section map by ear: `analyze --sections-override FILE` (docs/sections_override.example.json).
   Repeats of a group share ONE canonical slot pattern (template `groups[]`, fit uses it).
 - Template analyze extras (torch CPU, demucs, librosa, torchcrepe): `requirements-template.txt`,

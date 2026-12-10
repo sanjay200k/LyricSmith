@@ -178,6 +178,21 @@ def test_ablation_needs_from():
         shutil.rmtree(os.path.join(ROOT, "out", "ab", "t_y"), ignore_errors=True)
 
 
+
+def test_focus_blind_order_and_three_ratings():
+    order = ab.blind_order(4, ["A", "B", "G", "H"], 13)
+    assert all(sorted(v) == ["A", "B", "G", "H"] for v in order.values())
+    assert len({tuple(v) for v in order.values()}) > 1                     # not the same order on every line
+    assert order == ab.blind_order(4, ["A", "B", "G", "H"], 13)            # seeded
+    rows = [{"line": 1, "text": "x y", "stage": "v1", "file": None}]
+    with tempfile.TemporaryDirectory() as d:
+        ab.write_csv(os.path.join(d, "ab.csv"), rows, ab.FOCUS_RATE)
+        with open(os.path.join(d, "ab.csv"), encoding="utf-8-sig") as f:
+            assert next(csv.reader(f)) == ["line", "text", "stage", "natural", "clear_important", "clear_all", "notes"]
+        ab.write_html(os.path.join(d, "i.html"), rows, {}, [("v1", "1")], ab.FOCUS_RATE, {1: "<b>x</b> y"})
+        page = open(os.path.join(d, "i.html"), encoding="utf-8").read()
+        assert '|clear_all"' in page and "<b>x</b> y" in page and "B_" not in page
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

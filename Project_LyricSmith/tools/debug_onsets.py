@@ -9,8 +9,8 @@ For each word (found in tests/data/tamil_listen5.txt): prints per syllable, in m
   output: note start (beat), vowel onset, consonant time scale, scoop start, vowel late/early
 and writes out/debug_onsets/<word>.png (source energy/f0/aperiodicity + output f0 OFF vs ON).
 --geminate-fix on (default): a 4th panel = output level (dB) onset fix ON without vs WITH the
-geminate fix; grey = stop closure (silence), red = release burst copied raw from the TTS,
-orange = stretched sonorant consonant. The table adds the closure / burst / sonorant spans in ms.
+geminate fix; grey = stop closure kept (never squeezed), orange = stretched sonorant consonant.
+The table adds the closure / sonorant spans in ms.
 Needs .venv311 (pyworld, matplotlib). Uses the TTS cache (first run downloads the lines).
 """
 import argparse, os, sys
@@ -71,16 +71,10 @@ def level_db(y, n_frames):
 def gem_rows(Pg, idx):
     """per syllable of the word: text lines about the geminate fix spans (ms)."""
     rows = []
-    raw = {fo: n for fo, _, n in Pg.get("raw", [])}
-    clos = {b: b - a for a, b in Pg.get("closures", [])}
     for i in idx:
         d = Pg["info"][i]
         give, recv = d.get("gem", (None, None))
         ca, cb = Pg["cons_spans"][i]
-        if recv == "burst":
-            rows.append(f"  {d['t']:<6} GEM stop: closure {clos.get(ca, 0) * vr.FP:.0f} ms silence, "
-                        f"burst {raw.get(ca, 0) * vr.FP:.0f} ms raw TTS, vowel on the beat "
-                        f"({(d['vowel'] - d['note']) * vr.FP:+.0f} ms)")
         if recv == "son":
             src = d["cons_ms"][1] - d["cons_ms"][0]
             rows.append(f"  {d['t']:<6} GEM sonorant onset: {src:.0f} ms source -> {(cb - ca) * vr.FP:.0f} ms out")
@@ -88,8 +82,8 @@ def gem_rows(Pg, idx):
             rows.append(f"  {d['t']:<6} GEM sonorant coda : {d['src'][2] * vr.FP:.0f} ms source -> "
                         f"{d['out'][2] * vr.FP:.0f} ms out")
         if give == "stop":
-            rows.append(f"  {d['t']:<6} GEM stop: coda = release only, "
-                        f"the closure is silence")
+            rows.append(f"  {d['t']:<6} GEM stop closure (coda): {d['src'][2] * vr.FP:.0f} ms source -> "
+                        f"{d['out'][2] * vr.FP:.0f} ms out (never squeezed, hold <= {vr.GEM_STOP_HOLD * vr.FP:.0f} ms)")
     return rows
 
 
@@ -232,12 +226,11 @@ def main():
                 ax4.plot(tt, db[lo:hi], color=col, label=f"output level dB, {lab}")
             T0 = Pg["t0"] * vr.FPS
             lo, hi = Pg["offs"][idx[0]] - 40, Pg["cores"][idx[-1]][1] + 10
-            for ca, cb in Pg.get("closures", []):
-                if lo <= cb <= hi:
-                    ax4.axvspan((ca + T0) * vr.FP, (cb + T0) * vr.FP, color="grey", alpha=0.3)
-            for fo, _, n in Pg.get("raw", []):
-                if lo <= fo <= hi:
-                    ax4.axvspan((fo + T0) * vr.FP, (fo + n + T0) * vr.FP, color="red", alpha=0.35)
+            for i in idx:
+                d = Pg["info"][i]
+                if d.get("gem", (None, None))[0] == "stop":           # the kept closure (coda)
+                    c0 = Pg["offs"][i] + d["out"][0] + d["out"][1]
+                    ax4.axvspan((c0 + T0) * vr.FP, (c0 + d["out"][2] + T0) * vr.FP, color="grey", alpha=0.3)
             for i in idx:
                 if Pg["info"][i].get("gem", (None, None))[1] == "son":
                     ca, cb = Pg["cons_spans"][i]
@@ -246,7 +239,7 @@ def main():
                 if e["word"] == word:
                     ax4.axvline(e["start_s"] * 1000, color="k", lw=1.5, alpha=0.6)
             ax4.set_ylim(-90, 0)
-            ax4.set_title("OUTPUT level: grey = stop closure (silence), red = burst copied raw from the TTS, "
+            ax4.set_title("OUTPUT level: grey = stop closure kept (never squeezed), "
                           "orange = stretched sonorant consonant, black = beat", fontsize=9)
             ax4.set_xlabel("ms"); ax4.legend(fontsize=8, loc="lower right")
         fig.tight_layout()
