@@ -45,10 +45,13 @@ def word_starts(score):
     return sorted(out)
 
 
-def find_onset(rms, zcr, h, sr, t):
+def find_onset(rms, zcr, h, sr, t, search="v1"):
     """one word start t (s) -> (a, b) consonant span in s. b = vowel onset (energy rises to half the
     local peak with a low zero-crossing rate); a = first noisy frame before it (high ZCR), clipped
-    so the span is 20-40 ms. Nothing clear -> 30 ms centred on t."""
+    so the span is 20-40 ms. Nothing clear -> 30 ms centred on t.
+    search="v2" (2026-12-10): when the window STARTS inside a vowel (the previous word still
+    sounding, legato), that first voiced run belongs to the previous word: skip it and take the
+    first voiced frame after a dip. v1 took the window start (-80 ms) for ~30 % of words."""
     n = len(rms)
     i0, i1 = max(0, int((t + SEARCH[0]) * sr / h)), min(n, int((t + SEARCH[1]) * sr / h) + 1)
     if i1 - i0 < 3:
@@ -61,21 +64,30 @@ def find_onset(rms, zcr, h, sr, t):
     noisy = np.where((seg_z >= ZCR_CONS) & (seg_r >= 0.05 * peak))[0]
     if not len(voiced):
         return t - 0.015, t + 0.015
+    lo = 0
+    if search == "v2" and voiced[0] == 0:
+        cond = (seg_r >= 0.5 * peak) & (seg_z < ZCR_CONS)
+        if cond.all():                                  # one vowel through the window: no onset to find
+            return t - 0.015, t + 0.015
+        lo = int(np.argmax(~cond))                      # first frame after the previous word's vowel
+        voiced = voiced[voiced > lo]
+        if not len(voiced):
+            return t - 0.015, t + 0.015
     vb = voiced[0]
-    before = noisy[noisy < vb]
+    before = noisy[(noisy < vb) & (noisy >= lo)]
     b = (i0 + vb) * h / sr + WIN_S / 2
     a = (i0 + before[0]) * h / sr if len(before) else b - SPAN_MIN
     a = min(max(a, b - SPAN_MAX), b - SPAN_MIN)
     return a, b
 
 
-def consonant_onsets(dry, sr, score):
-    """WORLD vocal + score -> [(a_s, b_s)] consonant spans at word starts."""
+def consonant_onsets(dry, sr, score, search="v1"):
+    """WORLD vocal + score -> [(a_s, b_s)] consonant spans at word starts (search: find_onset)."""
     y = np.asarray(dry, dtype=np.float64)
     rms, zcr, h = _frames(y, sr)
     if not len(rms):
         return []
-    spans = [find_onset(rms, zcr, h, sr, t) for t in word_starts(score)]
+    spans = [find_onset(rms, zcr, h, sr, t, search) for t in word_starts(score)]
     return [(max(0.0, a), b) for a, b in spans if b > a]
 
 
@@ -160,7 +172,7 @@ def _cluster_onsets(w):
             if tamil.has_tamil(tx[j]) and tamil.junction(tx[j - 1], tx[j]) is not None]
 
 
-def focus_regions(table, dry, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.15, boost=None):
+def focus_regions(table, dry, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.15, boost=None, search="v1"):
     """importance table + WORLD vocal -> list of regions dict(w, kind, a, b, amt, ramp) in seconds.
     kind: 'blend' (WORLD replaces SVC by amt) or 'hp' (WORLD > 2 kHz added, amt).
     boost: {word index: extra onset amount} from auto-repair."""
@@ -175,7 +187,7 @@ def focus_regions(table, dry, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.1
             cls = w["class"]
             if cls == "soft" or not len(rms):
                 continue
-            a, b = find_onset(rms, zcr, h, sr, w["start"])
+            a, b = find_onset(rms, zcr, h, sr, w["start"], search)
             end = w["end"]
             fs_end = w.get("first_syllable_end", end)
             if w.get("held"):                           # never into a held vowel's sustain
@@ -189,7 +201,7 @@ def focus_regions(table, dry, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.1
                 if fs_end > b:                          # body: high band only (no second voice's vowel)
                     regs.append(dict(w=wi, kind="hp", a=b, b=fs_end, amt=P["body_amt"], ramp=P["ramp"]))
                 for t in _cluster_onsets(w):
-                    a2, _ = find_onset(rms, zcr, h, sr, t)
+                    a2, _ = find_onset(rms, zcr, h, sr, t, search)
                     regs.append(dict(w=wi, kind="blend", a=a2 - 0.005, b=a2 + P["onset_len"], amt=amt,
                                      ramp=P["ramp"]))
             else:                                       # normal
@@ -273,7 +285,7 @@ def apply_focus(svc, dry, regs, sr, hp_hz=FOCUS_HP_HZ):
 
 
 def focus_mix(svc, dry, table, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.15,
-              burst_check=None, passes=REPAIR_PASSES):
+              burst_check=None, passes=REPAIR_PASSES, search="v1"):
     """-> (output, report). burst_check(ref, y) -> True / False / None (default
     word_metrics.burst_kept). Words whose burst is lost get +REPAIR_STEP onset blend, re-mixed,
     at most `passes` times (always ends)."""
@@ -281,7 +293,7 @@ def focus_mix(svc, dry, table, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.
     check = burst_check or (lambda r, y: wm.burst_kept(r, y, sr))
     flat = [w for row in table for w in row["words"]]
     boost, repaired, rounds = {}, set(), 0
-    regs = focus_regions(table, dry, sr, strength, onset_blend, clarity_mix)
+    regs = focus_regions(table, dry, sr, strength, onset_blend, clarity_mix, search=search)
     out = apply_focus(svc, dry, regs, sr)
     for _ in range(passes):
         lost = []
@@ -299,7 +311,7 @@ def focus_mix(svc, dry, table, sr, strength=0.7, onset_blend=0.4, clarity_mix=0.
         for wi in lost:
             boost[wi] = boost.get(wi, 0.0) + REPAIR_STEP
             repaired.add(wi)
-        regs = focus_regions(table, dry, sr, strength, onset_blend, clarity_mix, boost)
+        regs = focus_regions(table, dry, sr, strength, onset_blend, clarity_mix, boost, search)
         out = apply_focus(svc, dry, regs, sr)
     cls = [w["class"] for w in flat]
     rep = {"strength": strength, "words": len(flat), "key": cls.count("key"), "normal": cls.count("normal"),
