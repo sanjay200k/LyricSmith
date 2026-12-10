@@ -122,6 +122,22 @@ def main():
                      help="with --renderer svc: what Seed-VC converts. world (default) = the WORLD vocal; "
                           "raw = the raw TTS, only time-warped (WSOLA, speech pitch), then ONE WORLD pass "
                           "sets the melody on the converted voice")
+    ap_.add_argument("--onset-search", default="v2", choices=["v2", "v1"],
+                     help="with --renderer svc: how word onsets are found for --onset-blend / --focus. v2 "
+                          "(default, 2026-12-10) skips the previous word's vowel when it is still sounding; "
+                          "v1 = old (put ~30 %% of onsets 80 ms early)")
+    ap_.add_argument("--voice-gate", default="v2", choices=["v2", "v1"],
+                     help="with --renderer svc: v2 (default) = per-chunk log (seed/steps/spk/f0), a chunk "
+                          "more than an octave from the reference singer fails, ASR retakes pass the full "
+                          "gate, joins level-matched in a chain, loud warning when the whole song is far "
+                          "from the reference voice; v1 = old gate")
+    ap_.add_argument("--svc-raw-register", default="on", choices=["on", "off"],
+                     help="with --svc-source raw: on (default) = Seed-VC converts in the target register "
+                          "(its shift includes the pitch match); off = old (TTS register, WORLD moves it "
+                          "an octave after: right pitch, wrong timbre)")
+    ap_.add_argument("--svc-level-match", default="on", choices=["on", "off"],
+                     help="with --renderer svc: on (default) = each converted chunk keeps its level relative "
+                          "to its source (Seed-VC levels chunks on its own); off = old")
     ap_.add_argument("--dump-importance", action="store_true",
                      help="print the importance map (key / normal / soft per word) and write "
                           "importance<tag>.json next to the score")
@@ -360,6 +376,14 @@ def main():
                 kw.update(focus=True, focus_strength=a.focus_strength)
             if a.svc_source != "world":
                 kw.update(svc_source=a.svc_source)
+            if a.onset_search != "v1":            # every *old* value = the exact old renderer call
+                kw.update(onset_search=a.onset_search)
+            if a.voice_gate != "v1":
+                kw.update(gate_v=int(a.voice_gate[1:]))
+            if a.svc_raw_register == "on" and a.svc_source == "raw":
+                kw.update(raw_register=True)
+            if a.svc_level_match == "on":
+                kw.update(level_match=True)
         elif a.voice_name or a.svc_semitone is not None:
             warn("--voice-name/--svc-semitone ignored: need --renderer svc")
         dry = get_renderer(a.renderer, **kw).render_array(

@@ -108,3 +108,8 @@ def importance_hash(score):
     from lyricsmith import importance as im
     tab = im.word_table([ln for ln in score if ln.get("syllables")])
     return settings_hash([[w["word"], w["class"]] for r in tab for w in r["words"]])
+
+
+def wav_sha(y):
+    """sha256 (16 hex) of a whole signal (float32): proof of exactly what Seed-VC got."""
+    return hashlib.sha256(np.asarray(y, dtype=np.float32).tobytes()).hexdigest()[:16]
