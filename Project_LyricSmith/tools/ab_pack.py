@@ -30,6 +30,8 @@ STAGE_FILES = {"2_world": "dry_world.wav", "3_svc_raw": "svc_out.wav", "4_svc_fi
 RATE = ("clear", "voice")
 ABL_RATE = ("natural", "clear")
 FOCUS_RATE = ("natural", "clear_important", "clear_all")
+FINAL_RATE = ("natural", "clear_important", "clear_all", "robotic", "voice_ok")
+YESNO = {"voice_ok"}                       # rated yes / no instead of 1-5
 RATE_HELP = {
     RATE: "Rate <b>clear</b> (can you hear every word?) and <b>voice</b> (does it sound like the target singer?)",
     ABL_RATE: "Rate <b>natural</b> (human, not robotic? A = plain speech is the natural reference) and "
@@ -38,6 +40,11 @@ RATE_HELP = {
                 "<b>bold</b> key words?) and <b>clear_all</b> (every word). Columns are in a different, "
                 "hidden order on every line: judge by ear only. One column is the plain TTS speech (the reference): "
                 "it is a different voice on purpose",
+    FINAL_RATE: "Rate <b>natural</b> (human?), <b>clear_important</b> (the <b>bold</b> key words), "
+                "<b>clear_all</b> (every word), <b>robotic</b> (1 = not robotic, 5 = very robotic: higher is "
+                "WORSE here) and <b>voice_ok</b> (yes = one singer, the target voice, no voice change inside "
+                "the line). Columns are in a different, hidden order on every line: judge by ear only. One "
+                "column is the plain TTS speech (the reference): it is a different voice on purpose",
 }
 
 
@@ -167,6 +174,7 @@ def write_html(path, rows, meta, stages=None, rate=None, text_html=None):
     for r in rows:
         lines.setdefault(r["line"], {"text": r["text"], "cells": {}})["cells"][r["stage"]] = r
     opts = "".join(f"<option>{v}</option>" for v in ["", 1, 2, 3, 4, 5])
+    yn = "".join(f"<option>{v}</option>" for v in ["", "yes", "no"])
     head = "".join(f"<th>{html.escape(lab)}<br><small>{st}</small></th>" for st, lab in stages)
     body = []
     for k in sorted(lines):
@@ -177,7 +185,8 @@ def write_html(path, rows, meta, stages=None, rate=None, text_html=None):
                 audio = f'<audio controls preload="none" src="{html.escape(r["file"])}"></audio>'
             else:
                 audio = '<span class="miss">missing</span>'
-            sel = " ".join(f'{rn} <select data-k="{k}|{st}|{rn}">{opts}</select>' for rn in rate)
+            sel = " ".join(f'{rn} <select data-k="{k}|{st}|{rn}">{yn if rn in YESNO else opts}</select>'
+                           for rn in rate)
             cells.append(f'<td>{audio}<div class="r">{sel}</div></td>')
         txt = text_html.get(k) or html.escape(lines[k]["text"])
         body.append(f'<tr><td>{k}</td><td class="t">{txt}</td>{"".join(cells)}'
@@ -488,13 +497,22 @@ def main(argv=None):
                     help="blind pack A (raw TTS) + SVC variants B G H I J K (FOCUS_VARIANTS), ratings natural / "
                          "clear_important / clear_all, ab_metrics.csv from tools/diag_stages.py; --reuse skips "
                          "variants already rendered")
-    ap.add_argument("--no-metrics", action="store_true", help="--focus-set: skip ab_metrics.csv")
+    ap.add_argument("--final-set", action="store_true",
+                    help="final flow pack (tools/ab_final.py): A raw TTS, B WORLD->SVC, C --svc-source raw, D C+focus, "
+                         "E B+focus, F better of D/E + light expression, G SVC only; ratings natural / "
+                         "clear_important / clear_all / robotic / voice_ok; hidden ab_metrics.csv")
+    ap.add_argument("--strict-dups", action="store_true",
+                    help="--final-set: exit 2 when two columns of a line are the same (< 1 %% RMS difference)")
+    ap.add_argument("--no-metrics", action="store_true", help="--focus-set / --final-set: skip ab_metrics.csv")
     ap.add_argument("--force-fresh", action="store_true",
                     help="--focus-set: render every column again with --no-cache (no reused Seed-VC chunks)")
     a, extra = ap.parse_known_args(argv)
     from make_song import utf8_console
     utf8_console()
     tag = a.tag.strip("_")
+    if a.final_set:
+        import ab_final
+        return ab_final.final_main(a, tag, extra)
     if a.focus_set:
         return focus_main(a, tag, extra)
     if a.ablation:
