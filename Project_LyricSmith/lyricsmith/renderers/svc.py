@@ -256,6 +256,20 @@ class SvcRenderer(Renderer):
             warn("--renderer svc: converted vocal is silent/invalid; using the WORLD vocal")
             return dry
         print(f"SVC done in {res.get('seconds', '?')} s ({res.get('model', self.engine)})")
-        if not self.keep_dry:
+        y = y / peak * 0.9
+        if self.keep_dry:                         # for tools/ab_pack.py: stage 4 + how it was made
+            jb.write_wav_mono(os.path.join(wd, "svc_final.wav"), y, SR)
+            self.write_render_json(wd, voice, opts)
+        else:
             os.remove(in_wav)
-        return y / peak * 0.9
+        return y
+
+    def write_render_json(self, wd, voice, opts):
+        """render.json = the facts ab_pack needs to rebuild stage 1 (raw TTS) and label the pack."""
+        import json
+        info = {"voice": voice, "octave": opts.get("octave"), "stretch_cap": opts.get("stretch_cap"),
+                "engine": self.engine, "setting": self.setting, "semitone": self.semitone,
+                "seed": self.seed, "onset_blend": self.onset_blend, "clarity_mix": self.clarity_mix,
+                "fp16": self.fp16, "ref_wav": os.path.abspath(self.ref_wav) if self.ref_wav else None}
+        with open(os.path.join(wd, "render.json"), "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False, indent=2)

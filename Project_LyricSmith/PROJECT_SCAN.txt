@@ -571,6 +571,23 @@ date        commit   item                                                     fi
                        the PDF subject changes. Tests 223/223 (.venv311, .venv 22 SKIP),
                        golden SAME, doctor 14 OK 2 WARN 0 FIX. Finding (not changed):
                        bench fp32 s15 convert 36.1 s vs fp16 126.6 s on the GTX 1650.
+2026-12-10  (this)      CLEAR WORDS PHASE 0 - LISTENING PACK: NEW tools\ab_pack.py:      NEW tools\ab_pack.py
+                       runs lyricsmith.main --renderer svc --voice-name N --tag _T      lyricsmith\renderers\svc.py
+                       (extra flags passed through, allow_abbrev off; --lines N =       NEW tests\test_ab_pack.py (7)
+                       first N lyric lines -> out\ab\T\lyrics.txt; --reuse = no new
+                       render), then cuts out\svc_work\T\ by svc.line_chunks into
+                       out\ab\T\LL_{1_tts,2_world,3_svc_raw,4_svc_final}.wav (16-bit,
+                       -23 LUFS BS.1770, RMS for clips < 0.45 s, peak <= -1 dBFS).
+                       1_tts = vocal_renderer.tts_for_line of the same words / voice /
+                       stretch cap (cache). index.html (players, clear/voice 1-5,
+                       notes, localStorage, Save -> ab.csv), blank ab.csv, pack.json.
+                       SvcRenderer (keep_dry) now also writes svc_final.wav (= the
+                       returned vocal) + render.json (voice, octave, stretch_cap,
+                       setting, semitone, seed, blend, mix, fp16, ref). WORLD path
+                       untouched: golden SAME. Found (not fixed): Tamil preset keeps
+                       en-US-GuyNeural; English voice + Tamil text -> edge
+                       NoAudioReceived -> SAPI fallback -> pyworld analyse crashes
+                       (0xC0000374, vocal_renderer.py:192). Pass --voice ta-IN-...
 
 ======================================================================
 2. TREE
