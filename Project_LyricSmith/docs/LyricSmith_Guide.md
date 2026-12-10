@@ -4,7 +4,7 @@
 
 This part is for the owner, friends and partners, in plain English. A computer word gets a one-line explanation the first time it is used. More words are in the **Glossary** at the end.
 
-Guide version 3.4, 2026-12-10. Every number comes from a result file on this PC (`docs\guide_numbers.json` lists them). If something was never measured, the guide says "not measured yet". Nothing is guessed.
+Guide version 3.6, 2026-12-10. Every number comes from a result file on this PC (`docs\guide_numbers.json` lists them). If something was never measured, the guide says "not measured yet". Nothing is guessed.
 
 ## A1. What LyricSmith is
 
@@ -155,6 +155,38 @@ Listen to both versions and choose by ear. Use a new `--tag` for every try, so o
 
 Save it, for example as `input_voice_data\me.wav` (mp3, m4a, wav or flac all work).
 
+**1b. Check the recording before you use it** (v3.6). It reads the file only and prints PASS or FAIL with a plain fix:
+
+```
+.venv311\Scripts\python.exe tools\check_recording.py input_voice_data\me.wav
+```
+
+| Check | PASS when |
+|---|---|
+| peak | below -6 dBFS (the loudest note stays well under the top) |
+| clipped frames | 0 % (also finds a clipped take that was turned down later) |
+| quiet room | background noise at or below -60 dBFS, and the voice at least 25 dB above it |
+| length | 30-60 s of singing after the silent ends are cut |
+| sample rate, echo | warnings only: record at 44100 or 48000 Hz; an echo tail over 150 ms means a bare room |
+
+The test voice `test2` FAILS two checks: it is too short, and the background is too loud for a clean voice (it was cut from a song). It is fine for local tests only.
+
+**Three takes to record** (one file each, quiet room, phone or headset mic 10-20 cm away, no music in the headphones bleeding into the mic):
+
+1. `me_tamil.wav`: 30-60 s of a Tamil song you know, your normal singing range.
+2. `me_english.wav`: 30-60 s of an English song.
+3. `me_vowels.wav`: sustained vowels "aa ee oo ai" on 3-4 comfortable notes, 3-4 s each, low to high.
+
+Check each take, then prepare the Tamil one (the voice the songs will use) and render with it:
+
+```
+.venv311\Scripts\python.exe tools\check_recording.py input_voice_data\me_tamil.wav
+.venv311\Scripts\python.exe tools\check_recording.py input_voice_data\me_english.wav
+.venv311\Scripts\python.exe tools\check_recording.py input_voice_data\me_vowels.wav
+.venv311\Scripts\python.exe tools\prepare_voice.py --in input_voice_data\me_tamil.wav --name me
+.venv311\Scripts\python.exe sing_world.py --lyrics songs\tamil.txt --renderer svc --voice-name me --voice ta-IN-PallaviNeural --tag mine1
+```
+
 **2. Prepare it.**
 
 ```
@@ -300,6 +332,10 @@ What it says: on this graphics card, in this one benchmark run, **fp32 was much 
 | A usage-limit message stopped the work in the middle | The AI assistant that helps with the code hit its plan limit; this is not LyricSmith | Wait for the reset. A render you started yourself in PowerShell keeps running |
 | A long run stopped halfway | Windows went to sleep | Settings -> Power: never sleep while plugged in during long runs |
 | Golden check prints `DIFFERENT` | A code change altered the old WORLD path | Do not commit; tell the developer (B8) |
+| Two voices in one song (a "girl" line in a "boy" song) | Before v3.5/v3.6: the clarity blend mixed in the unshifted TTS voice, and `--svc-source raw` converted in the TTS register | Fixed (B14). Check a render with `tools\voice_check.py --tag TAG --spk`; render.json `voice_ok` false = the whole song is far from the reference voice |
+| A new flag seems to change nothing | Several columns share one Seed-VC take; the clarity flags only change consonant onsets, a small part of the sound | `tools\diag_voice.py --packs PACK` shows how much each pair of columns differs (B14) |
+| Results look old after a code change | A server or cache from before the change | Nothing to do: the server restarts itself when the worker code changes ("server restarted: code changed"), and the cache key holds the code hash and every flag. To be sure: `ab_pack.py ... --force-fresh` or `--no-cache` |
+| Not sure a cached take was reused | - | render.json `cache.hits` per render; the pack prints the flags every column really used |
 
 ## A10. FAQ
 
@@ -673,6 +709,7 @@ A SKIP counts as passed in the tiny runner: tests that need pyworld or the TTS c
 | `--tamil-preset auto/on/off`, `--stretch-cap N` | auto / off (Tamil 2) | v3.3 (`cf5f3fb`) |
 | `--out-dir`, `--svc-retry-budget-s` | `out\<tag>\` / 180 | v3.3 (`edcbfcd`) |
 | `--geminate-fix on/off`, `--focus on/off`, `--focus-strength` (0.7 Tamil, 0.5 other), `--svc-source world/raw`, `--dump-importance`, `--expression light` | off (Tamil preset on) / off (Tamil on) / - / world / - / - | v3.5 (B13) |
+| `--onset-search v2/v1`, `--voice-gate v2/v1`, `--svc-raw-register on/off`, `--svc-level-match on/off` | v2 / v2 / on / on (old value = old behaviour) | v3.6 (B14) |
 
 **Tools.**
 
@@ -688,6 +725,10 @@ A SKIP counts as passed in the tiny runner: tests that need pyworld or the TTS c
 | `tools/bench_svc.py` (.venv_svs) | `--song`, `--score` (required), `--steps` (15,20,25), `--precision` (fp16,fp32), `--cfg` (0.9), `--chunk-lines` (2), `--seed` (1234) | v3.2 (`c763c8a`) |
 | `tools/diag_stages.py` (.venv311) | `--lang` (folder name), `--base` (SVC render tag), `--extra NAME=TAG ...`, `--geminate` (auto for Tamil), `--out` (out\diag) | v3.5 (B13) |
 | `tools/ab_pack.py --focus-set` (.venv311) | `--lyrics`, `--lines`, `--voice-name`, `--tag`, `--seed` (1), `--reuse`, `--no-metrics`; blind A B G H I J K, key in key.json | v3.5 (B13) |
+| `tools/ab_pack.py --final-set` (.venv311) | as `--focus-set` + `--force-fresh`, `--strict-dups`; blind A-G, ratings natural / clear_important / clear_all / robotic / voice_ok | v3.6 (B14) |
+| `tools/diag_voice.py` (.venv311) | `--packs PACK ...` (focus_ta focus_en focus_ta2), `--spk` | v3.6 (B14) |
+| `tools/check_recording.py` (both) | `WAV`, `--json` | v3.6 (A5) |
+| `tools/voice_check.py` (.venv311) | `--pack TAG` or `--tag TAG`, `--spk` | v3.5 (B13) |
 | `tools/extract_patterns.py` (any) | `--in` (required), `--db` (patterns.db), `--lang auto/en/ta` | v3.2 (`c763c8a`) |
 | `tools/debug_onsets.py` (.venv311) | `--words`, `--lyrics`, `--out`, `--octave` | v1 (`89bf2ae`) |
 | `workers/svc_worker.py` (.venv_svs) | `JOB.json` / `--serve [--idle-min 30]` / `--stop` (reads `sys.argv`) | v2.1; server v3.0 |
@@ -890,6 +931,58 @@ To find a "wrong voice" line without listening to everything: `.venv311\Scripts\
 .venv311\Scripts\python.exe tools\ab_pack.py --focus-set --lyrics tests\data\ta_40.txt --lines 8 --voice-name test2 --tag focus_ta --voice ta-IN-PallaviNeural
 .venv311\Scripts\python.exe tools\diag_stages.py --lang ta --base focus_ta_B --extra H=focus_ta_H
 ```
+
+## B14. One voice and the final flow test (v3.6)
+
+> In short: v3.6 looked at the packs the owner heard and measured why there were two voices and why columns sounded the same. It fixed four real bugs and built one blind pack per language to choose the flow. Your ratings decide; the numbers below only show what changed.
+
+**What the diagnosis found** (`tools\diag_voice.py`, packs of 2026-12-10; before = focus_ta, after the v3.5 one-voice fix = focus_ta2):
+
+1. **The "girl voice" was the raw-source column.** Before: it sang {{p0.focus_ta.I.f0}} Hz, {{p0.focus_ta.I.f0err}} semitones above the melody (the other columns {{p0.focus_ta.B.f0}} Hz). After the first fix the pitch was right ({{p0.focus_ta2.I.f0err}} st off), but the voice match was only {{p0.focus_ta2.I.spk}} against {{p0.focus_ta2.B.spk}} for the normal path. Seed-VC changed the voice in the high TTS range, and WORLD moved it an octave down afterwards: right notes, another person's sound.
+2. **Columns sounded the same because they were nearly the same.** The clarity columns share one Seed-VC take. After the one-voice fix, focus 0.7 vs 1.0 differed by {{p0.focus_ta2.diff.H-J}} % and focus vs no clarity at all by {{p0.focus_ta2.diff.G-H}} % (before the fix: {{p0.focus_ta.diff.H-J}} % and {{p0.focus_ta.diff.G-H}} %). Not the cache, not a stale server.
+3. **Word starts were found in the wrong place.** For {{p0.focus_ta.onset_edge.v1}} of {{p0.focus_ta.onset_words}} Tamil words and {{p0.focus_en.onset_edge.v1}} of {{p0.focus_en.onset_words}} English words, the consonant was looked for inside the previous word's vowel (80 ms early). Now: {{p0.focus_ta.onset_edge.v2}} and {{p0.focus_en.onset_edge.v2}}.
+4. **Seed-VC set each chunk's loudness itself.** Converted minus source level per chunk: {{p0.focus_ta2.B.level_offsets}} dB.
+
+Not causes: the TTS voice (one voice per song, no SAPI fallback lines), the server (none running, one code version), the cache (packs built with `--no-cache`; the key changes with every flag).
+
+**What changed** (all on by default; the old value gives exactly the old sound):
+
+| Flag | Does | Old behaviour |
+|---|---|---|
+| `--svc-raw-register on` | raw source: Seed-VC converts in the target singer's range | `off` |
+| `--onset-search v2` | word starts are found after the previous vowel | `v1` |
+| `--voice-gate v2` | a chunk more than an octave from the reference singer fails; clarity retakes must pass the gate; joins keep one level; a loud warning and `voice_ok: false` in render.json when the whole song is far from the reference voice; one log line per chunk (seed, steps, voice match, pitch) | `v1` |
+| `--svc-level-match on` | each chunk keeps its loudness relative to the WORLD vocal | `off` |
+
+**The final flow pack.** Same lines, seed, voice and speed in every column, hidden order per line:
+
+| Column | Flow |
+|---|---|
+| A | plain TTS speech (the reference; a different voice on purpose) |
+| B | WORLD -> Seed-VC, consonant blend 0.4 + clarity mix 0.15, no focus, no expression |
+| C | B with the raw TTS as Seed-VC input (`--svc-source raw`) |
+| D | C + focus 0.7 |
+| E | B + focus 0.7 |
+| F | the better of D and E by the word metric, + light expression on held vowels |
+| G | Seed-VC only: no clarity, no expression |
+
+```
+.venv311\Scripts\python.exe tools\ab_pack.py --final-set --force-fresh --lyrics tests\data\ta_40.txt --lines 8 --voice-name test2 --tag final_ta --voice ta-IN-PallaviNeural
+.venv311\Scripts\python.exe tools\ab_pack.py --final-set --force-fresh --lyrics tests\data\en_50.txt --lines 7 --voice-name test2 --tag final_en --voice en-US-GuyNeural --octave -1
+start out\ab\final_ta\index.html
+```
+
+Rate natural, clear_important, clear_all, robotic (5 = very robotic, so higher is worse) and voice_ok. Press **Save ratings** and put `ab.csv` into the pack folder. F was built from **{{final.final_ta.f_pick|nm}}** (Tamil) and **{{final.final_en.f_pick|nm}}** (English).
+
+Hidden metrics, Tamil (per column, mean over the 8 lines; word DTW and bursts vs the plain TTS words):
+
+{{table:final_ta}}
+
+English (7 lines):
+
+{{table:final_en}}
+
+These numbers are not the answer: a lower DTW means closer to the speech words, not nicer singing. The flow is chosen by your ratings.
 
 # PART C - Reference appendix
 

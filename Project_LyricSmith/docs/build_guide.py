@@ -28,7 +28,7 @@ PREV_PDF = os.path.join(HERE, "LyricSmith_Guide_prev.pdf")
 NUMBERS = os.path.join(HERE, "guide_numbers.json")   # snapshot of every number the guide uses
 IMG = os.path.join(HERE, "img")
 EVAL = os.path.join(ROOT, "out", "eval")
-GUIDE_VERSION = "3.5"   # raise when the guide changes (cover + footer)
+GUIDE_VERSION = "3.6"   # raise when the guide changes (cover + footer)
 H1_SIZE = 18            # chapter title size; check_headings() fails the build if a title would wrap
 CODE_SIZES = [8.0 - 0.2 * k for k in range(9)]   # code font 8.0 .. 6.4 pt: largest size where every line fits
 MAX_IMG_H = 430         # points; keeps a picture + its text on one page
@@ -129,6 +129,24 @@ def collect_numbers():
             for k, v in m.items():
                 if v is not None:
                     n[f"diag.{lang}.{st}.{k}"] = _f(v) if isinstance(v, float) else str(v)
+    p0 = os.path.join(ROOT, "out", "diag", "phase0_numbers.json")   # tools/diag_voice.py (2026-12-10)
+    if os.path.isfile(p0):
+        with open(p0, encoding="utf-8") as f:
+            for k, v in json.load(f).items():
+                n[f"p0.{k}"] = str(v)
+    for p in sorted(glob.glob(os.path.join(ROOT, "out", "ab", "final_*", "key.json"))):
+        with open(p, encoding="utf-8") as f:          # tools/ab_final.py metric summary per column
+            d = json.load(f)
+        tag = os.path.basename(os.path.dirname(p))
+        rows = []
+        for v, m in sorted((d.get("metric_summary") or {}).items()):
+            for k, x in m.items():
+                if x is not None:
+                    n[f"final.{tag}.{v}.{k}"] = _f(x) if isinstance(x, float) else str(x)
+            rows.append(dict({k: ("-" if x is None else str(x)) for k, x in m.items()}, column=v))
+        tables[tag] = rows
+        if d.get("f_pick"):
+            n[f"final.{tag}.f_pick"] = d["f_pick"]["winner"]
     if n:
         with open(NUMBERS, "w", encoding="utf-8") as f:
             json.dump({"made": datetime.date.today().isoformat(), "numbers": n, "tables": tables}, f,
@@ -161,6 +179,15 @@ def make_tables(tables):
             out[f"sweep_{song}"] = md_table(["#", "setting", f"{label} (lower = clearer)", "voice match",
                                              "% of real singer", "melody kept %", "convert s"]
                                             + (["close match"] if song == "en_svc" else []), body)
+    for tag in ("final_ta", "final_en"):
+        rows = tables.get(tag)
+        if rows:
+            out[tag] = md_table(["column", "word DTW (lower = clearer)", "bursts kept %", "V/UV flips",
+                                 "speaker (higher = more like the target)", "pitch error st", "level jump dB",
+                                 "fallback chunks"],
+                                [[r["column"], r.get("dtw", "-"), r.get("burst_kept_pct", "-"), r.get("vuv_flips", "-"),
+                                  r.get("spk_sim", "-"), r.get("f0_err_st_abs", "-"), r.get("level_jump_db", "-"),
+                                  r.get("fallback_chunks", "-")] for r in rows])
     if tables.get("bench"):
         names = {r["setting"]: r for r in tables["bench"]}
         body = []

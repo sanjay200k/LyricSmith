@@ -56,6 +56,14 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   ladder, never raw TTS), 40 ms chunk joins, cache key v2 (code hash + client flags), server restarts itself
   when the worker code changed. `tools/voice_check.py --pack TAG --spk` finds wrong-voice lines.
   `ab_pack.py --focus-set --force-fresh`. Tests: tests\test_voice_gate.py (14).
+- Final fix round (2026-12-10, guide v3.6): CLI defaults `--onset-search v2` (skip the previous word's vowel),
+  `--voice-gate v2` (register check vs reference singer, gated ASR retakes, chained join gains, whole-song
+  warning, render.json voice_ok), `--svc-raw-register on` (raw source converts in the target register),
+  `--svc-level-match on` (per-chunk level vs source). Old value of each = exact old call; SvcRenderer /
+  library defaults stay old. Cache key v3 (+ preset name). `tools/diag_voice.py` (read-only phase-0 diagnosis
+  -> out\diag\phase0_report.txt + phase0_numbers.json), `ab_pack.py --final-set` (tools/ab_final.py: A-G,
+  robotic + voice_ok ratings, hidden ab_metrics.csv), `tools/check_recording.py WAV` (PASS/FAIL own-voice take).
+  Tests: tests\test_final_fix.py (14) + tests\test_check_recording.py (6), both venvs.
 - Template section map by ear: `analyze --sections-override FILE` (docs/sections_override.example.json).
   Repeats of a group share ONE canonical slot pattern (template `groups[]`, fit uses it).
 - Template analyze extras (torch CPU, demucs, librosa, torchcrepe): `requirements-template.txt`,
@@ -170,6 +178,9 @@ py delivery.py / sing_world.py ... [--speed-source rules|learned|auto] [--patter
                   stop: .venv_svs\Scripts\python.exe workers\svc_worker.py --stop). auto = use it if running)
                  (.env: SVS_PYTHON, SEEDVC_DIR, SVC_REF_WAV; missing setup = warning + WORLD vocal)
 .venv311\Scripts\python.exe tools\check_golden.py      (SAME / DIFFERENT; run after every refactor step)
+.venv311\Scripts\python.exe tools\ab_pack.py --final-set --force-fresh --lyrics tests\data\ta_40.txt --lines 8 --voice-name test2 --tag final_ta --voice ta-IN-PallaviNeural [--strict-dups]
+.venv311\Scripts\python.exe tools\diag_voice.py --packs final_ta final_en [--spk]
+.venv311\Scripts\python.exe tools\check_recording.py input_voice_data\FILE.wav [--json]
 .venv311\Scripts\python.exe tools\ab_pack.py --lyrics tests\data\ta_40.txt --lines 8 --voice-name test2 --tag ab_ta --voice ta-IN-PallaviNeural
                  [--reuse] [any sing_world flag]  (Tamil needs --voice ta-IN-...: the preset does not pick
                   a Tamil voice; English voice + Tamil text -> SAPI fallback -> pyworld crash 0xC0000374)

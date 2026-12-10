@@ -261,6 +261,50 @@ def code_hash_files():
     return inspect.getsource(sw.code_hash), inspect.getsource(vg.worker_code_hash)
 
 
+def onset_edges(tag, search):
+    """words whose vowel onset sits at the -80 ms search-window edge (find_onset v1 bug)."""
+    from lyricsmith import clarity as cl, importance as im
+    score = load_json(os.path.join(ROOT, "out", tag, f"score_{tag}.json"))
+    dry, sr = jb.read_wav_mono(os.path.join(WORK, tag, "dry_world.wav"))
+    ws = [w for r in im.word_table(score) for w in r["words"]]
+    rms, zcr, h = cl._frames(dry, sr)
+    o = [cl.find_onset(rms, zcr, h, sr, w["start"], search)[1] - w["start"] for w in ws]
+    return sum(x < -0.075 for x in o), len(o)
+
+
+def phase0_numbers(packs, lines, pairs, scans):
+    """flat {key: text} for the guide (docs/build_guide.py: {{p0.KEY}})."""
+    n = {}
+    for pack in packs:
+        for col in sorted({r["column"] for r in lines if r["pack"] == pack}):
+            L = [r for r in lines if r["pack"] == pack and r["column"] == col]
+            sims = [r["spk"] for r in L if r.get("spk") is not None]
+            errs = [abs(r["f0_err_st"]) for r in L if r.get("f0_err_st") is not None]
+            if sims:
+                n[f"{pack}.{col}.spk"] = f"{np.median(sims):.2f}"
+            if errs:
+                n[f"{pack}.{col}.f0err"] = f"{np.median(errs):.1f}"
+            n[f"{pack}.{col}.f0"] = f"{np.median([r['f0'] for r in L]):.0f}"
+            n[f"{pack}.{col}.oct_max"] = f"{max(r['oct_pct'] for r in L):.1f}"
+        by = {}
+        for p in pairs:
+            if p["pack"] == pack:
+                by.setdefault(f"{p['a']}-{p['b']}", []).append(p["rel_rms_diff"])
+        for k, v in by.items():
+            n[f"{pack}.diff.{k}"] = f"{100 * np.median(v):.0f}"
+        for s_ in scans:
+            if s_["pack"] == pack:
+                n[f"{pack}.{s_['column']}.join_jump_db"] = f"{s_['max_join_jump_db']:.1f}"
+                n[f"{pack}.{s_['column']}.level_offsets"] = ", ".join(f"{x:+.1f}" for x in s_["level_offsets_db"])
+        h = f"{pack}_H"
+        if os.path.isfile(os.path.join(WORK, h, "dry_world.wav")):
+            for v in ("v1", "v2"):
+                e, t = onset_edges(h, v)
+                n[f"{pack}.onset_edge.{v}"] = str(e)
+                n[f"{pack}.onset_words"] = str(t)
+    return n
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--packs", nargs="+", default=["focus_ta", "focus_en", "focus_ta2"])
@@ -386,6 +430,9 @@ def main(argv=None):
         w.writeheader(); w.writerows(pairs)
     with open(os.path.join(DIAG, "phase0_scan.json"), "w", encoding="utf-8") as f:
         json.dump({"scan": scans, "masks": masks}, f, indent=1)
+    nums = phase0_numbers(a.packs, all_lines, pairs, scans)
+    with open(os.path.join(DIAG, "phase0_numbers.json"), "w", encoding="utf-8") as f:
+        json.dump(nums, f, indent=1, sort_keys=True)            # docs/build_guide.py reads these
     txt = "\n".join(R)
     with open(os.path.join(DIAG, "phase0_report.txt"), "w", encoding="utf-8") as f:
         f.write(txt + "\n")

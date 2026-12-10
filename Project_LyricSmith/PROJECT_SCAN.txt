@@ -687,6 +687,28 @@ date        commit   item                                                     fi
                        before SAPI (tts_fallback_lines); render.json: tts_voice,
                        source kind/sha, gate, joins, fallback_chunks, chunks, client.
                        ab_pack --force-fresh, per-column flags, duplicate check.
+2026-12-10  14493d8  ONE SONG = ONE VOICE committed (the voice-1 round above).
+2026-12-10  b4ab492..  FINAL FIX ROUND (guide v3.6). Phase 0 = tools\diag_voice.py     NEW tools\diag_voice.py
+            a05666f  (read only) over focus_ta / focus_en (before voice-1) and       NEW tools\ab_final.py
+                       focus_ta2 (after). Ranked: (1) raw source = "girl voice":      NEW tools\check_recording.py
+                       before +12.0 st (393 Hz), after right pitch but speaker 0.37   NEW tests\test_final_fix.py (14)
+                       vs 0.68 (converted in the TTS register, WORLD moved it -12);   NEW tests\test_check_recording.py (6)
+                       (2) "columns the same": B/G/H/J share one Seed-VC take; after  lyricsmith\clarity.py
+                       voice-1 H-J 0 %, G-H 2 % RMS difference; (3) onset finder put  workers\svc_worker.py
+                       9/31 Tamil, 17/50 English onsets 80 ms early (window started   lyricsmith\renderers\svc.py
+                       in the previous vowel); (4) Seed-VC levels chunks (+6.6 ->     lyricsmith\main.py
+                       -0.3 dB vs source). Not causes: TTS voice, stale server,       lyricsmith\voice_gate.py
+                       cache (no SAPI lines, one code hash, --no-cache).              tools\ab_pack.py
+                       Fixes (CLI defaults; old value = old call): --onset-search v2, docs\build_guide.py (v3.6)
+                       --voice-gate v2 (register > 12 st from the reference fails,    tests\test_voice_gate.py
+                       per-chunk log seed/steps/spk/f0, ASR retakes fully gated,      tests\test_ablation.py (SKIP
+                       chained join gains, whole-song warning < 0.50, voice_ok),        without pyworld)
+                       --svc-raw-register on, --svc-level-match on. Cache key v3
+                       (+ preset name); result.json code = hash at job start.
+                       ab_pack --final-set A-G (F = better of D/E by word DTW + light
+                       expression; robotic + voice_ok ratings; --strict-dups; hidden
+                       ab_metrics.csv + speaker / pitch error / level jump).
+                       check_recording.py: PASS/FAIL own-voice take.
 
 ======================================================================
 2. TREE
@@ -1010,6 +1032,10 @@ All scripts: outputs go to the CURRENT folder. All call make_song.utf8_console()
                     Seed-VC (whole-semitone shift) -> ONE WORLD pass sets the melody
                     (lyricsmith\svc_source.py; extra svc_work files raw_source.wav, svc_repitched.wav)
   --dump-importance print key / normal / soft per word + importance<tag>.json
+  --onset-search v2|v1   default v2: onset finder skips the previous word's vowel (v1 = old)
+  --voice-gate v2|v1     default v2: register check, gated ASR retakes, chained joins, voice_ok
+  --svc-raw-register on|off  default on: --svc-source raw converts in the target register
+  --svc-level-match on|off   default on: per-chunk level of the SVC vocal follows its source
   (SVC renderer, always on, 2026-12-10) voice gate per chunk + shifted WORLD fallback, 40 ms
                     joins, cache key v2, server code-hash restart (see CHANGELOG "ONE SONG = ONE VOICE")
   --svc-fp16 on|off default now per quality: off (fp32) for fast / balanced, on for best
