@@ -223,13 +223,16 @@ JOIN_XF_S = 0.04                  # crossfade at a chunk join (inside the overla
 JOIN_MAX_DB = 6.0                 # level match of the later take at a join: at most +-6 dB
 
 
-def join_points(pieces, sr, xf_s=JOIN_XF_S, win_s=0.01):
+def join_points(pieces, sr, xf_s=JOIN_XF_S, win_s=0.01, chain=False):
     """pieces sorted by start -> per overlapping pair (k): the crossfade start sample inside the overlap
     at the quietest 10 ms (sum of both takes), and the gain for the later take so both takes have the
-    same RMS over the overlap (clamped +-JOIN_MAX_DB). -> {k: (x0, n_xf, gain)} for piece k (later)."""
+    same RMS over the overlap (clamped +-JOIN_MAX_DB). -> {k: (x0, n_xf, gain)} for piece k (later).
+    chain=True (voice gate v2): the gain is matched to the earlier take AS SCALED by its own join gain,
+    and a silent side (zero-filled fallback chunk) keeps the earlier gain instead of +-6 dB."""
     import numpy as np
     out = {}
     xf = max(1, int(xf_s * sr))
+    gains = {}
     for k in range(1, len(pieces)):
         i0, j0, c0 = pieces[k - 1]
         i1, j1, c1 = pieces[k]
@@ -242,6 +245,13 @@ def join_points(pieces, sr, xf_s=JOIN_XF_S, win_s=0.01):
         e0, e1 = e0[:m], e1[:m]
         r0, r1 = np.sqrt(np.mean(e0 ** 2)) + 1e-9, np.sqrt(np.mean(e1 ** 2)) + 1e-9
         g = float(np.clip(r0 / r1, 10 ** (-JOIN_MAX_DB / 20), 10 ** (JOIN_MAX_DB / 20)))
+        if chain:
+            gp = gains.get(k - 1, 1.0)
+            if r0 < 1e-6 or r1 < 1e-6:                  # silence on one side: nothing to match
+                g = gp
+            else:
+                g = float(np.clip(gp * r0 / r1, 10 ** (-JOIN_MAX_DB / 20), 10 ** (JOIN_MAX_DB / 20)))
+            gains[k] = g
         w = max(1, int(win_s * sr))
         en = (e0 ** 2 + (g * e1) ** 2)
         if m - xf > w:
@@ -253,7 +263,7 @@ def join_points(pieces, sr, xf_s=JOIN_XF_S, win_s=0.01):
     return out
 
 
-def assemble(pieces, n_out, sr, edge_s=0.01, joins=None):
+def assemble(pieces, n_out, sr, edge_s=0.01, joins=None, chain=False):
     """pieces [(i, j, wave)] -> one track. joins=None (old): where two line chunks overlap, the
     earlier one fades out and the later one fades in over exactly the overlap (equal-power).
     joins="short" (voice gate, 2026-12-10): one 40 ms equal-power crossfade at the quietest point of
@@ -263,7 +273,7 @@ def assemble(pieces, n_out, sr, edge_s=0.01, joins=None):
     out = np.zeros(n_out, dtype=np.float64)
     pieces = sorted(pieces, key=lambda p: p[0])
     if joins == "short":
-        return _assemble_short(pieces, n_out, sr, edge_s)
+        return _assemble_short(pieces, n_out, sr, edge_s, chain)
     edge = max(1, int(edge_s * sr))
     for k, (i, j, c) in enumerate(pieces):
         c = np.asarray(c, dtype=np.float64)[:j - i]
@@ -281,10 +291,10 @@ def assemble(pieces, n_out, sr, edge_s=0.01, joins=None):
     return out
 
 
-def _assemble_short(pieces, n_out, sr, edge_s=0.01):
+def _assemble_short(pieces, n_out, sr, edge_s=0.01, chain=False):
     import numpy as np
     out = np.zeros(n_out, dtype=np.float64)
-    jp = join_points(pieces, sr)
+    jp = join_points(pieces, sr, chain=chain)
     edge = max(1, int(edge_s * sr))
     for k, (i, j, c) in enumerate(pieces):
         c = np.asarray(c, dtype=np.float64)[:j - i].copy()
@@ -395,8 +405,9 @@ def splice(out, i, j, new, sr, fade_in_s=0.25, fade_out_s=0.35):
 
 
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out", "cache", "svc")
-CACHE_VERSION = 2                 # bump when the conversion itself changes (old entries are ignored)
+CACHE_VERSION = 3                 # bump when the conversion itself changes (old entries are ignored)
                                   # v2 (2026-12-10): + code hash + client settings (job['client'])
+                                  # v3 (2026-12-10): + preset name; client holds the fix flags
 
 
 def file_sha(path):
@@ -434,7 +445,7 @@ def cache_key(src, sr, ref_sha, job, steps, seed, on_gpu, fp16):
             "auto_f0": bool(job.get("auto_f0_adjust", False)), "gpu": bool(on_gpu), "fp16": bool(fp16),
             "engine": job.get("engine", "seed-vc"), "model": MODEL_NAME,
             "code": job.get("code_hash") or code_hash(job.get("engine_dir")),
-            "client": job.get("client") or {}}
+            "client": job.get("client") or {}, "preset": (job.get("setting") or {}).get("name")}
     h.update(json.dumps(meta, sort_keys=True).encode("utf-8"))
     return h.hexdigest()
 
@@ -626,7 +637,7 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
             row.update(retried=True, retry_steps=rq["steps"], hyp_retry=hyp2, err_retry=round(err2, 3))
             if base is not None:
                 row["loss_retry"] = round(min(err2, 1.0) - base, 3)
-            if err2 < err and st.get("gate") is not None and not st["gate"](take):
+            if err2 < err and st.get("gate") is not None and not st["gate"](take, i, j):
                 row["gate_rejected"] = True              # clearer but a different voice: first take stays
             elif err2 < err:
                 st["out"] = (splice(out, i, j, take, sr, JOIN_XF_S, JOIN_XF_S) if st.get("gate") is not None
@@ -649,10 +660,14 @@ GATE_SPK_DROP = 0.15              # fail: spk_sim < song median - 0.15
 GATE_SPK_MIN = 0.30               # fail: spk_sim below this, whatever the median
 GATE_F0_ST = 5.0                  # fail: median f0 more than 5 semitones from the expected f0
 GATE_LADDER = ("seed", "steps", "precision", "split")
+GATE_SONG_SPK = 0.50              # v2: whole-song median speaker below this = the song is not the target voice
+GATE_REF_ST = 12.0                # v2: fail: median f0 more than an octave from the reference singer's median
 
 
-def gate_reasons(stat, spk_med, exp_f0):
-    """-> list of reasons why one take fails the gate (empty = pass). stat = {"spk", "f0"}."""
+def gate_reasons(stat, spk_med, exp_f0, ref_f0=None):
+    """-> list of reasons why one take fails the gate (empty = pass). stat = {"spk", "f0"}.
+    ref_f0 (gate v2): the reference singer's median f0; a take more than GATE_REF_ST from it is in
+    another register (a "girl" line in a "boy" song) even when it matches the expected pitch."""
     import math
     why = []
     spk, f0 = stat.get("spk"), stat.get("f0") or 0.0
@@ -665,10 +680,15 @@ def gate_reasons(stat, spk_med, exp_f0):
         st = 12 * math.log2(f0 / exp_f0)
         if abs(st) > GATE_F0_ST:
             why.append(f"pitch {f0:.0f} Hz is {st:+.1f} st from expected {exp_f0:.0f} Hz")
+    if ref_f0 and f0 > 0:
+        st = 12 * math.log2(f0 / ref_f0)
+        if abs(st) > GATE_REF_ST:
+            why.append(f"pitch {f0:.0f} Hz is {st:+.1f} st from the reference singer ({ref_f0:.0f} Hz)")
     return why
 
 
-def gate_pieces(pieces, src, sr, semitone, measure, reconvert, warns, log=print):
+def gate_pieces(pieces, src, sr, semitone, measure, reconvert, warns, log=print, ref_f0=None, seed=None,
+                steps=None):
     """pieces [(i, j, wave)] -> (pieces, chunk stats, fallback ranges [(i, j)]).
     measure(wave) -> (spk or None, f0 Hz); reconvert(step, i, j) -> wave of length j-i (or raises).
     Ladder per failing chunk: GATE_LADDER in order; first take that passes is kept."""
@@ -679,12 +699,18 @@ def gate_pieces(pieces, src, sr, semitone, measure, reconvert, warns, log=print)
         _, f0s = measure(src[i:j])
         stats.append({"start_s": round(i / sr, 2), "end_s": round(j / sr, 2), "spk": spk, "f0": round(f0, 1),
                       "exp_f0": round(f0s * 2 ** (semitone / 12.0), 1) if f0s else None, "path": "svc"})
+        if seed is not None:                            # gate v2: how this take was made
+            stats[-1].update(seed=int(seed) + int(i), steps=steps)
     sims = [st["spk"] for st in stats if st["spk"] is not None]
     med = statistics.median(sims) if sims else None
     out, fallback = [], []
     for k, ((i, j, c), st) in enumerate(zip(pieces, stats)):
         st["spk_med"] = None if med is None else round(med, 3)
-        why = gate_reasons(st, med, st["exp_f0"])
+        why = gate_reasons(st, med, st["exp_f0"], ref_f0)
+        if seed is not None:
+            log(f"voice gate: chunk {k} {i / sr:.2f}-{j / sr:.2f} s seed {st.get('seed')} steps {steps} "
+                f"spk {spk_txt(st['spk'])} f0 {st['f0']:.0f} Hz (expected {st['exp_f0']}) -> "
+                f"{'FAIL' if why else 'ok'}", flush=True)
         if not why:
             out.append((i, j, c)); continue
         st["fail"] = why
@@ -697,7 +723,7 @@ def gate_pieces(pieces, src, sr, semitone, measure, reconvert, warns, log=print)
                 warns.append(f"voice gate {step} retry failed: {type(e).__name__}: {e}"); continue
             spk2, f02 = measure(c2)
             st.setdefault("tries", []).append({"step": step, "spk": spk2, "f0": round(f02, 1)})
-            if not gate_reasons({"spk": spk2, "f0": f02}, med, st["exp_f0"]):
+            if not gate_reasons({"spk": spk2, "f0": f02}, med, st["exp_f0"], ref_f0):
                 took = (step, c2, spk2, f02); break
         if took:
             st.update(path=f"gate retry ({took[0]})", spk=took[2], f0=round(took[3], 1))
@@ -710,6 +736,10 @@ def gate_pieces(pieces, src, sr, semitone, measure, reconvert, warns, log=print)
             warns.append(f"voice gate: chunk {k} ({i / sr:.2f}-{j / sr:.2f} s) still a different voice after "
                          f"{len(GATE_LADDER)} retries -> WORLD fallback (pitch-shifted)")
     return out, stats, fallback
+
+
+def spk_txt(v):
+    return "-" if v is None else f"{v:.2f}"
 
 
 def join_report(pieces, sr, measure, win_s=1.0):
@@ -735,6 +765,7 @@ def run_seedvc_lib(job, repo, engine=None, asr=None):
     import numpy as np
     import soundfile as sf
     t_all = time.time()
+    code_at_start = code_hash(repo)                     # the code this job RUNS (not what is on disk at the end)
     warns = []
     if engine is not None:
         eng, load_s = engine, 0.0
@@ -759,10 +790,12 @@ def run_seedvc_lib(job, repo, engine=None, asr=None):
         pieces, per, peak_alloc, peak_res = convert_ranges(
             eng, y, sr, plan_chunks(job.get("chunks"), len(y), sr), job, steps0, seed, warns, tmp, cache=cache)
         gate_rep, joins, fallback, gate_fn = None, None, [], None
+        ref_f0 = spk_med = None
         if job.get("gate"):
             import numpy as np
-            ref_e = eng.measure(sf.read(job["ref_wav"], dtype="float32", always_2d=True)[0].mean(axis=1),
-                                sf.info(job["ref_wav"]).samplerate)[2]
+            _, ref_f0, ref_e = eng.measure(sf.read(job["ref_wav"], dtype="float32", always_2d=True)[0].mean(axis=1),
+                                           sf.info(job["ref_wav"]).samplerate)
+            v2 = int(job.get("gate_v", 1)) >= 2
 
             def measure(c):
                 spk, f0, _ = eng.measure(np.asarray(c, dtype=np.float64), sr, ref_e)
@@ -778,13 +811,27 @@ def run_seedvc_lib(job, repo, engine=None, asr=None):
                 pcs, info, _, _ = convert_ranges(eng, y, sr, rng, jb_, st_, sd_, warns, tmp,
                                                  label=f"gate {step}", n0=2000, cache=None)
                 per.extend(dict(x, gate_retry=step) for x in info)
-                return assemble([(a - i, b - i, w) for a, b, w in pcs], j - i, sr, joins="short")
+                return assemble([(a - i, b - i, w) for a, b, w in pcs], j - i, sr, joins="short", chain=v2)
 
-            pieces, gate_rep, fallback = gate_pieces(pieces, y, sr, float(job.get("semitone", 0)), measure,
-                                                     reconvert, warns)
-            gate_fn = lambda take: not gate_reasons(dict(zip(("spk", "f0"), measure(take))),   # noqa: E731
-                                                    None, None)
-        out = assemble(pieces, len(y), sr, joins="short" if job.get("gate") else None)
+            semi_ = float(job.get("semitone", 0))
+            pieces, gate_rep, fallback = gate_pieces(
+                pieces, y, sr, semi_, measure, reconvert, warns,
+                **({"ref_f0": ref_f0 or None, "seed": seed, "steps": steps0} if v2 else {}))
+            spk_med = (gate_rep[0].get("spk_med") if gate_rep else None)
+
+            def gate_fn(take, i=None, j=None):
+                if not v2 or i is None:                 # v1: speaker floor only
+                    return not gate_reasons(dict(zip(("spk", "f0"), measure(take))), None, None)
+                _, f0s = measure(y[i:j])                # v2: the full chunk gate for an ASR retake
+                return not gate_reasons(dict(zip(("spk", "f0"), measure(take))), spk_med,
+                                        f0s * 2 ** (semi_ / 12.0) if f0s else None, ref_f0 or None)
+            if v2 and spk_med is not None and spk_med < GATE_SONG_SPK:
+                bar = "=" * 60
+                warns.append(f"{bar} VOICE GATE: the WHOLE song is far from the reference voice (speaker "
+                             f"median {spk_med:.2f} < {GATE_SONG_SPK}); every chunk is equally off, so no "
+                             f"retry can fix it. Check the source register (--svc-source raw?) and pitch match. {bar}")
+        out = assemble(pieces, len(y), sr, joins="short" if job.get("gate") else None,
+                       chain=bool(job.get("gate")) and int(job.get("gate_v", 1)) >= 2)
         if job.get("gate"):
             joins = join_report(pieces, sr, measure)
         conv_s = sum(c["seconds"] for c in per)
@@ -811,7 +858,10 @@ def run_seedvc_lib(job, repo, engine=None, asr=None):
             "fp16": bool(gpu and eng.on_gpu and job.get("fp16", True)), "load_s": load_s,
             "convert_s": round(conv_s, 1),
             "retry_s": round(sum(c["seconds"] for c in per) - conv_s, 1),
-            "audio_s": round(len(y) / sr, 2), "code": code_hash(repo),
+            "audio_s": round(len(y) / sr, 2), "code": code_at_start,
+            "gate_v": int(job.get("gate_v", 1)) if job.get("gate") else None,
+            "ref_f0": round(ref_f0, 1) if ref_f0 else None,
+            "voice_ok": (None if spk_med is None or int(job.get("gate_v", 1)) < 2 else spk_med >= GATE_SONG_SPK),
             "gate": gate_rep, "joins": joins, "fallback_chunks": [[round(i / sr, 3), round(j / sr, 3)]
                                                                   for i, j in fallback]}
 

@@ -178,7 +178,16 @@ def test_cache_key_has_code_and_client_settings():
     assert k != sw.cache_key(src, SR, "r", dict(j, code_hash="bbb"), 25, 1, True, False)
     for flag in ({"focus": False}, {"focus": True, "svc_source": "raw"}, {"focus": True, "expr": "x"}):
         assert k != sw.cache_key(src, SR, "r", dict(j, client=flag), 25, 1, True, False)
-    assert sw.CACHE_VERSION == 2
+    for flag in ({"focus": True, "onset_search": "v2"}, {"focus": True, "svc_level_match": True},
+                 {"focus": True, "svc_raw_register": True}, {"focus": True, "geminate_fix": True}):
+        assert k != sw.cache_key(src, SR, "r", dict(j, client=flag), 25, 1, True, False)
+    for kw in ({"steps": 20}, {"seed": 2}, {"fp16": True}):            # every worker setting too
+        args = dict(steps=25, seed=1, fp16=False)
+        args.update(kw)
+        assert k != sw.cache_key(src, SR, "r", j, args["steps"], args["seed"], True, args["fp16"])
+    assert k != sw.cache_key(src, SR, "r2", j, 25, 1, True, False)        # other reference voice
+    assert k != sw.cache_key(src, SR, "r", dict(j, setting={"name": "s30_c0.9_k1"}), 25, 1, True, False)
+    assert sw.CACHE_VERSION == 3
 
 
 def test_client_settings_stable_and_sensitive():
