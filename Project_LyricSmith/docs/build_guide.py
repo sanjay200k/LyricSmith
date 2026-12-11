@@ -31,7 +31,7 @@ PREV_PDF = os.path.join(HERE, "LyricSmith_Guide_prev.pdf")
 NUMBERS = os.path.join(HERE, "guide_numbers.json")   # snapshot of every number the guide uses
 IMG = os.path.join(HERE, "img")
 EVAL = os.path.join(ROOT, "out", "eval")
-GUIDE_VERSION = "3.7"   # raise when the guide changes (cover + footer)
+GUIDE_VERSION = "3.8"   # raise when the guide changes (cover + footer)
 H1_SIZE = 18            # chapter title size; check_headings() fails the build if a title would wrap
 CODE_SIZES = [8.0 - 0.2 * k for k in range(9)]   # code font 8.0 .. 6.4 pt: largest size where every line fits
 MAX_IMG_H = 430         # points; keeps a picture + its text on one page
@@ -150,6 +150,22 @@ def collect_numbers():
         tables[tag] = rows
         if d.get("f_pick"):
             n[f"final.{tag}.f_pick"] = d["f_pick"]["winner"]
+    for p in sorted(glob.glob(os.path.join(ROOT, "out", "*", "fit_report_*.json"))):
+        with open(p, encoding="utf-8") as f:          # pattern transfer fit (lyricsmith/pattern_fit.py, v3.8)
+            d = json.load(f)
+        tag = os.path.basename(os.path.dirname(p))
+        n[f"px.{tag}.mean_score"] = _f(d["mean_score"], 1)
+        n[f"px.{tag}.refused"] = str(d["refused"])
+        n[f"px.{tag}.lines"] = str(len(d["lines"]))
+        n[f"px.{tag}.max_time_err_pct"] = _f(max(abs(x["fitted_ms"] - x["pattern_ms"]) / x["pattern_ms"] * 100
+                                                 for x in d["lines"] if x["status"] != "refused"), 2)
+    kp = os.path.join(ROOT, "out", "ab", "pattern_xfer", "key.json")
+    if os.path.isfile(kp):                            # tools/ab_transfer.py hidden metrics per column
+        with open(kp, encoding="utf-8") as f:
+            for m in json.load(f).get("metrics", []):
+                for k, x in m.items():
+                    if k not in ("variant", "lang") and x not in (None, ""):
+                        n[f"xfer.{m['variant']}.{k}"] = _f(x, 1) if isinstance(x, float) else str(x)
     gen = {}
     gg.ratings(n, gen)
     gg.results(n, gen)

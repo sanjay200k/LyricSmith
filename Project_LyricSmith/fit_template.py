@@ -407,6 +407,34 @@ def markup_to_plan(path):
     return dict(song=dict(template="custom", speed="normal", lang="en", stanzas=len(stanzas)), lines=out)
 
 
+def pattern_main(a):
+    """--pattern: timing from a pattern json (lyricsmith/pattern_fit.py) -> score{tag}.json + fit_report{tag}.txt/.json
+    in the current folder; --sing renders with sing_world (WORLD chain, -> out/<tag>/), not sing_voice."""
+    import subprocess
+    from lyricsmith import pattern_fit as pf, pattern_schema as ps
+    p = ps.load(a.pattern)
+    bpm, scale = a.bpm or int(round(p["bpm"])), a.scale or "minor"
+    score, rep = dv.build_score(ms.read_lyrics(a.lyrics), bpm, a.seed, scale, True)
+    score, frep = pf.apply(score, p, bpm, pitch=a.pattern_pitch == "on", loose=a.pattern_loose)
+    txt = pf.report_text(frep)
+    print(txt)
+    with open(f"score{a.tag}.json", "w", encoding="utf-8") as f:
+        json.dump(score, f, ensure_ascii=False, indent=2)
+    with open(f"fit_report{a.tag}.txt", "w", encoding="utf-8") as f:
+        f.write(txt)
+    with open(f"fit_report{a.tag}.json", "w", encoding="utf-8") as f:
+        json.dump(frep, f, ensure_ascii=False, indent=1)
+    print(f"wrote score{a.tag}.json fit_report{a.tag}.txt fit_report{a.tag}.json")
+    if not a.sing:
+        return 0
+    cmd = [sys.executable, os.path.join(HERE, "sing_world.py"), "--lyrics", a.lyrics, "--pattern", a.pattern,
+           "--pattern-pitch", a.pattern_pitch, "--tag", a.tag or "_px", "--seed", str(a.seed), "--scale", scale]
+    cmd += (["--pattern-loose"] if a.pattern_loose else []) + (["--bpm", str(a.bpm)] if a.bpm else []) \
+        + (["--voice", a.voice] if a.voice else []) + (["--backing"] if a.backing else [])
+    print("sing:", " ".join(cmd), flush=True)
+    return subprocess.run(cmd).returncode
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--lyrics", default="sing.txt")
@@ -426,6 +454,8 @@ if __name__ == "__main__":
     ap.add_argument("--beat", default="ballad", choices=["pop", "ballad", "none"])
     ap.add_argument("--shifter", default="auto", choices=["auto", "vocoder", "world"],
                     help="with --sing: world keeps formants (needs pyworld); auto = world if installed")
+    from lyricsmith import pattern_fit as pf
+    pf.add_flags(ap)                             # --pattern --pattern-pitch --pattern-loose (pattern transfer)
     a = ap.parse_args()
     ms.utf8_console()
     if a.list:
@@ -439,6 +469,8 @@ if __name__ == "__main__":
             json.dump(plan, f, ensure_ascii=False, indent=2)
         print("wrote", out); sys.exit()
     ms.read_lyrics(a.lyrics)                     # clean exit on missing / empty file
+    if a.pattern:
+        sys.exit(pattern_main(a))
     with open(a.lyrics, encoding="utf-8-sig") as f:
         text = f.read()
     tpl, rows, F = choose(text, a.template)

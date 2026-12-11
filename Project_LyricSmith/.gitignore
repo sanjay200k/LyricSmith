@@ -64,3 +64,8 @@ templates/*.report.txt
 input_voice_data/
 *.m4a
 *.flac
+# pattern transfer (2026-12-11): patterns from real songs are PRIVATE; only the synthetic demo* files are tracked
+patterns/*
+!patterns/demo*.pat
+!patterns/demo*.json
+!patterns/demo*.txt

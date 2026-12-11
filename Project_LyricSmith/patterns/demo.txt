@@ -1,0 +1,80 @@
+PATTERN demo  source hand  lang ta  bpm 84  confidence 1.00  (PRIVATE: timing only, never publish text_ref / notes)
+
+line 0  start 0 ms  dur 3487 ms  gap 700 ms  conf 1.00
+   0    na         179 ms  0.25 b L1 kuril   +0.0 dB note 62
+   1 H  naa        536 ms  0.75 b L3 nedil   +0.0 dB note 65 +150ms
+   2    na         179 ms  0.25 b L1 kuril   +0.0 dB note 67
+   3    na         179 ms  0.25 b L1 kuril   +0.0 dB note 65
+   4    naa        357 ms  0.50 b L2 nedil   +0.0 dB note 69
+   5    na         357 ms  0.50 b L2 kuril   +0.0 dB note 67 +300ms breath
+   6  * naa        357 ms  0.50 b L2 nedil   +3.0 dB note 65
+   7 H  nam        893 ms  1.25 b L4 kuril   +0.0 dB note 62
+line 1  start 4187 ms  dur 3365 ms  gap 700 ms  conf 1.00
+   0    naa        357 ms  0.50 b L2 nedil   +0.0 dB note 65
+   1 H  naa        536 ms  0.75 b L3 nedil   +0.0 dB note 67
+   2    naa        179 ms  0.25 b L1 nedil   +0.0 dB note 69
+   3    nam        357 ms  0.50 b L2 kuril   +0.0 dB note 67 +150ms
+   4    naa        357 ms  0.50 b L2 nedil   +0.0 dB note 70
+   5    na         179 ms  0.25 b L1 kuril   +0.0 dB note 69
+   6  * naa        357 ms  0.50 b L2 nedil   +3.0 dB note 67
+   7 H  na         893 ms  1.25 b L4 kuril   +0.0 dB note 65
+line 2  start 8252 ms  dur 3365 ms  gap 700 ms  conf 1.00
+   0  * naa        357 ms  0.50 b L2 nedil   +3.0 dB note 69
+   1    na         179 ms  0.25 b L1 kuril   +0.0 dB note 67
+   2    na         357 ms  0.50 b L2 kuril   +0.0 dB note 65
+   3    na         179 ms  0.25 b L1 kuril   +0.0 dB note 64 +150ms
+   4    naa        357 ms  0.50 b L2 nedil   +0.0 dB note 65
+   5 H  na         536 ms  0.75 b L3 kuril   +0.0 dB note 67
+   6    naa        357 ms  0.50 b L2 nedil   +0.0 dB note 69
+   7 H  nam        893 ms  1.25 b L4 kuril   +0.0 dB note 62
+line 3  start 12317 ms  dur 3009 ms  gap 700 ms  conf 1.00
+   0    naa        357 ms  0.50 b L2 nedil   +0.0 dB note 62
+   1    na         179 ms  0.25 b L1 kuril   +0.0 dB note 64
+   2    naa        357 ms  0.50 b L2 nedil   +0.0 dB note 65
+   3    na         179 ms  0.25 b L1 kuril   +0.0 dB note 67 +150ms
+   4    naa        179 ms  0.25 b L1 nedil   +0.0 dB note 69
+   5    na         179 ms  0.25 b L1 kuril   +0.0 dB note 67
+   6  * naa        357 ms  0.50 b L2 nedil   +3.0 dB note 65
+   7    na         179 ms  0.25 b L1 kuril   +0.0 dB note 64
+   8 H  naa        893 ms  1.25 b L4 nedil   +0.0 dB note 62
+line 4  start 16026 ms  dur 2681 ms  gap 700 ms  conf 1.00
+   0    da         179 ms  0.25 b L1 kuril   +0.0 dB note 62
+   1    da         179 ms  0.25 b L1 kuril   +0.0 dB note 62
+   2  * dum        357 ms  0.50 b L2 kuril   +3.0 dB note 65
+   3    da         179 ms  0.25 b L1 kuril   +0.0 dB note 64
+   4    daa        357 ms  0.50 b L2 nedil   +0.0 dB note 67
+   5    da         179 ms  0.25 b L1 kuril   +0.0 dB note 65
+   6    dum        179 ms  0.25 b L1 kuril   +0.0 dB note 64
+   7    da         179 ms  0.25 b L1 kuril   +0.0 dB note 62
+   8 H  daa        893 ms  1.25 b L4 nedil   +0.0 dB note 65
+line 5  start 19407 ms  dur 2860 ms  gap 700 ms  conf 1.00
+   0    da         179 ms  0.25 b L1 kuril   +0.0 dB note 65
+   1    da         179 ms  0.25 b L1 kuril   +0.0 dB note 65
+   2    da         179 ms  0.25 b L1 kuril   +0.0 dB note 67
+   3  * daa        357 ms  0.50 b L2 nedil   +3.0 dB note 69
+   4    da         179 ms  0.25 b L1 kuril   +0.0 dB note 67
+   5    daa        357 ms  0.50 b L2 nedil   +0.0 dB note 65
+   6    da         179 ms  0.25 b L1 kuril   +0.0 dB note 64
+   7    da         179 ms  0.25 b L1 kuril   +0.0 dB note 62
+   8    da         179 ms  0.25 b L1 kuril   +0.0 dB note 64
+   9 H  daa        893 ms  1.25 b L4 nedil   +0.0 dB note 62
+line 6  start 22967 ms  dur 3009 ms  gap 700 ms  conf 1.00
+   0    da         179 ms  0.25 b L1 kuril   +0.0 dB note 60
+   1    da         179 ms  0.25 b L1 kuril   +0.0 dB note 62
+   2  * daa        357 ms  0.50 b L2 nedil   +3.0 dB note 65
+   3    da         179 ms  0.25 b L1 kuril   +0.0 dB note 64
+   4    daa        357 ms  0.50 b L2 nedil   +0.0 dB note 67
+   5    da         179 ms  0.25 b L1 kuril   +0.0 dB note 65 +150ms
+   6    daa        357 ms  0.50 b L2 nedil   +0.0 dB note 64
+   7    da         179 ms  0.25 b L1 kuril   +0.0 dB note 65
+   8 H  daa        893 ms  1.25 b L4 nedil   +0.0 dB note 62
+line 7  start 26676 ms  dur 3338 ms  gap 700 ms  conf 1.00
+   0    daa        357 ms  0.50 b L2 nedil   +0.0 dB note 69
+   1    da         179 ms  0.25 b L1 kuril   +0.0 dB note 67
+   2    daa        357 ms  0.50 b L2 nedil   +0.0 dB note 65
+   3    da         179 ms  0.25 b L1 kuril   +0.0 dB note 64 +300ms breath
+   4    dum        179 ms  0.25 b L1 kuril   +0.0 dB note 62
+   5    da         179 ms  0.25 b L1 kuril   +0.0 dB note 64
+   6  * daa        536 ms  0.75 b L3 nedil   +3.0 dB note 65
+   7    da         179 ms  0.25 b L1 kuril   +0.0 dB note 67
+   8 H  daa        893 ms  1.25 b L4 nedil   +0.0 dB note 62

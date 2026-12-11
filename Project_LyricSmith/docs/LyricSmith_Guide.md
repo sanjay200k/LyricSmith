@@ -4,7 +4,7 @@
 
 This part is for the owner, friends and partners. Chapters 1-10 use plain English; a computer word is explained the first time it appears, and chapter 14 (Glossary) has them all. Each chapter starts with a blue "In short" box. Lines marked **For developers** give the exact flag, default, file and function.
 
-Guide version 3.7, 2026-12-10. Every number comes from a result file on this PC (`docs\guide_numbers.json` lists them). A number that was never measured says "not measured". A listening test that nobody has rated yet says "ratings pending". Nothing is guessed. Things that are not finished are marked **experimental** or **in progress**, never "done".
+Guide version 3.8, 2026-12-11. Every number comes from a result file on this PC (`docs\guide_numbers.json` lists them). A number that was never measured says "not measured". A listening test that nobody has rated yet says "ratings pending". Nothing is guessed. Things that are not finished are marked **experimental** or **in progress**, never "done".
 
 ## 1. One-page summary
 
@@ -474,6 +474,8 @@ A real singer does not sing every word equally clearly either: small words can b
 | v3.6 (`02c9be2`) | needed one fair test of the flows | - | final flow pack A-G, robotic + voice_ok ratings, hidden metrics | `ab_pack.py --final-set`, `--strict-dups` | - | Tamil built; English **not built** (low memory) | in progress |
 | v3.6 (`a05666f`) | test voice is poor; no way to check a recording | - | recording check PASS / FAIL | `tools\check_recording.py` | - | test2: {{rec.test2.result}} | tested |
 | v3.7 (`e16ac7e` + this guide) | docs out of date; two `--help` texts wrong | help text not updated with the code | `--geminate-fix` and `--tamil-preset` help corrected; guide rebuilt from the code (flag, tool, test and file tables generated) | - | - | - | done |
+| v3.8 (`f75afff`) | small words rushed (English) or a flat grid (Tamil) | rules give English small words level 1 (0.25 beat) with gate 0.75; a Tamil kuril gets at most 0.5 beat | delivery pattern pass: small-word floor, minimum word ms, small word + next word as one unit | `--small-word-floor`, `--min-word-ms`, `--group-small`, `ab_pack.py --pattern-set` | off / 0 / off | pack not built | experimental |
+| v3.8 (pattern transfer, section 15.12) | timing comes from guess rules, not real singing | no source of human timing per syllable | pattern transfer: a hand pattern, UltraStar or KAR file, or audio + known lyrics -> pattern json; fit new lyrics onto its slots; lyric shape helper | `--pattern`, `--pattern-pitch`, `--pattern-loose`, `tools\extract_pattern.py`, `tools\show_pattern.py`, `tools\lyric_shape.py`, `ab_pack.py --transfer-set` | none (off) / off / off | demo fit score {{px.px1.mean_score}} / 100 on 8 Tamil lines, line time within {{px.px1.max_time_err_pct}} % of the pattern; listening {{ratings.pattern_xfer.status}} | experimental |
 
 **What the v3.6 diagnosis found** (`tools\diag_voice.py`; before = pack `focus_ta`, after the one-voice fix = `focus_ta2`):
 
@@ -1008,6 +1010,8 @@ Status, plans, rules, words, and the full reference generated from the code.
 | Publishing songs | not allowed: Seed-VC training data licence not stated; test2 licence unknown |
 | Old git commits still contain audio files | needs a history rewrite (not done) |
 | 14 open Tamil grammar cases | `TODO_TAMIL.md` |
+| Tamil timing without a pattern | **open**: the rules still give a flat grid (a kuril gets at most 0.5 beat). Pattern transfer (section 15.12) is the way around it; its listening test: {{ratings.pattern_xfer.status}} |
+| Pattern transfer from audio (source B) | **experimental**: no aligner model installed; energy + pitch onsets snapped to the known syllable count. Tested on synthetic tones only; quality on real Tamil singing **not measured** |
 
 ### 11.3 Short answers
 
@@ -1019,7 +1023,7 @@ Status, plans, rules, words, and the full reference generated from the code.
 
 **Can I publish songs?** Not yet. The SVC model's training-data licence is not stated, so it is test-only. The test voice "test2" may never be published. For anything shared you need your own voice (or a singer's written OK), and the model licence must be checked first. Selling songs is not decided yet.
 
-**Does it copy songs?** No. It never stores another song's notes or words. From a reference song it keeps only the skeleton (tempo, sections, rhythm slots).
+**Does it copy songs?** No. A template keeps only the skeleton of a reference song (tempo, sections, rhythm slots). A pattern (section 15.12) keeps the timing of each syllable; for checking it also keeps the reference syllables and notes, but only in the private, git-ignored `patterns\` folder. Songs use their own melody unless you turn on `--pattern-pitch` (test only), and new lyrics must have new words and a new meaning.
 
 **Do I need a graphics card?** Only for SVC. The WORLD voice (and the recommended Tamil path) runs on any Windows PC with Python 3.11 and internet for the first run of each line.
 
@@ -1664,3 +1668,113 @@ Every recorded decision with its date and reason. From v3.2 on the source is `do
 ### 15.11 Every code file
 
 {{section:files:15.11}}
+
+### 15.12 Pattern transfer
+
+> In short: give LyricSmith the timing of a real sung line (by hand, from a karaoke file, or from a recording), and it sings your NEW words with that human timing instead of the flat rule grid. Status: **experimental**. Listening test: {{ratings.pattern_xfer.status}}.
+
+**Why.** The final Tamil ratings were mostly 1 out of 5. The rules are the cause:
+- A Tamil kuril gets at most level 2, which is 0.5 beat (`delivery.build_score`, `BEAT_UNIT` 0.5), so most Tamil syllables get the same length.
+- English small words get level 1 (0.25 beat) with gate 0.75, so they are rushed.
+
+A pattern brings real per-syllable lengths, holds, pauses and stress.
+
+**What it is.** A pattern file (`patterns\NAME.json`, schema `docs\pattern_schema.md`) is a slot map. Each slot is one sung syllable, with:
+- its length in ms and beats, and a level 1-4
+- hold, stress, loudness, pause after, Tamil vowel length
+- an optional note
+
+**Where a pattern comes from (three sources):**
+- **C, hand file.** Type the rhythm yourself (below). No model needed.
+- **A, UltraStar `.txt` or `.kar` / `.mid`.** Exact timing from the file. Uses the parsers of `tools\extract_patterns.py`.
+- **B, a recording plus its known lyrics.**
+  - Your aligner choice on 2026-12-11: no download. No aligner model is installed, so this source finds energy and pitch onsets and snaps them to the known syllable count.
+  - `--separate` runs Demucs, which is installed with its weights cached.
+  - Every line gets a confidence score; lines below 0.5 are flagged.
+  - Tested on synthetic tones only.
+
+**How to make a hand pattern.** One text line per sung line. Each syllable is `text:N`, where N is:
+- 1, 2, 3 or 4 for a level: 0.25, 0.5, 0.75 or 1.25 beat
+- a number of ms
+- a number of beats, written like `1.5b`
+
+Marks after N, in this order:
+- `^` stress
+- `!` hold
+- `@64` a note (only used with `--pattern-pitch on`)
+
+Other marks:
+- A leading `-` keeps the syllable in the same word as the one before.
+- `|` is a short pause (150 ms), `~` a breath (300 ms), `.` the end of the line.
+- Header lines: `#bpm 84`, `#lang ta`, `#gap_ms 700` (the gap between lines).
+
+```text
+#bpm 84
+#lang ta
+na:1 naa:3! | na:1 -na:1 naa:2 -na:2 ~ naa:2^ -nam:4 .
+```
+
+**How to run it** (the demo patterns are synthetic, made up for testing, not from any song):
+
+```
+.venv311\Scripts\python.exe tools\extract_pattern.py --hand patterns\demo_ta.pat -o patterns\demo_ta.json
+.venv311\Scripts\python.exe tools\show_pattern.py patterns\demo_ta.json
+.venv311\Scripts\python.exe tools\lyric_shape.py patterns\demo.json
+.venv311\Scripts\python.exe tools\lyric_shape.py patterns\demo_ta.json --check tests\data\test_ta8.txt
+.venv311\Scripts\python.exe fit_template.py --lyrics tests\data\test_ta8.txt --pattern patterns\demo_ta.json --tag _px1 --sing
+.venv311\Scripts\python.exe sing_world.py --lyrics tests\data\test_ta8.txt --pattern patterns\demo_ta.json --tag _px1
+```
+
+- `show_pattern.py` prints a table and a bar timeline.
+- `lyric_shape.py` prints what new lyrics must match: the syllable count, where the holds are (they need a long vowel), the stress spots and the rhyme position. `--check` gives PASS / FAIL per line, with reasons.
+- `fit_template.py --pattern` writes `score_px1.json` and `fit_report_px1.txt` / `.json` in the current folder. With `--sing` it renders with `sing_world.py`, not the old `sing_voice.py`.
+
+From a real reference (not run: put your own file in `reference_song\` first; patterns from real songs stay private):
+
+```
+.venv311\Scripts\python.exe tools\extract_pattern.py --ultrastar reference_song\my_ref.txt -o patterns\my_ref.json
+.venv311\Scripts\python.exe tools\extract_pattern.py --audio reference_song\my_ref.wav --lyrics reference_song\my_ref_lyrics.txt -o patterns\my_ref.json
+```
+
+**How the fit works** (`lyricsmith/pattern_fit.py`). Lyric line k uses pattern line k; the pattern repeats when the lyrics are longer.
+- **Same syllable count:** one syllable per slot. Neighbouring slot lengths may then swap so that a long vowel gets the hold.
+- **One or two syllables more or fewer:** a small search splits one slot into two or merges two slots into one, at the cheapest place. A split part is never shorter than 90 ms.
+- **More than two off:** the line is refused and keeps the rule timing. `--pattern-loose` stretches it over the pattern line instead.
+- **Where syllables go:**
+  - Nedil or held Tamil syllables, and English long vowels, go onto holds. Kuril and closed syllables stay off them.
+  - Small words get short slots.
+  - Key words (importance map) prefer stressed or held slots.
+- **Word floor:** every word gets at least `--min-word-ms` (when 0: ta 160 / en 130). The time comes from the longest other syllables in the same line.
+- **Result:**
+  - The line keeps the pattern's length (tests check within 2 %).
+  - The output is a normal `score.json`, so WORLD, Seed-VC, clarity and the master work unchanged.
+  - The fit report gives each line a score 0-100, plus each syllable -> slot, the moves made and why.
+  - Demo: mean fit score {{px.px1.mean_score}} on 8 Tamil lines, {{px.px1.refused}} refused, line time within {{px.px1.max_time_err_pct}} %.
+
+**Flags** (all new; without `--pattern` the output is byte-identical, and the golden check prints SAME):
+- `--pattern FILE` (default none). The pattern's bpm is used unless `--bpm` is given.
+- `--pattern-pitch on|off` (default off: our own melody).
+- `--pattern-loose`.
+
+**Listening test.**
+
+```
+.venv311\Scripts\python.exe tools\ab_pack.py --transfer-set --force-fresh --strict-dups --voice-name test2 --tag pattern_xfer
+.venv311\Scripts\python.exe tools\diag_voice.py --packs pattern_xfer
+```
+
+The pack has 4 Tamil lines (columns A, B, C) and 4 English lines (columns D, E, F):
+- A / D: the current default.
+- B / E: `--pattern`, with our own melody.
+- C / F: B + `--pattern-pitch on` (demo pattern only).
+
+Rating:
+- The columns are blind. You rate natural, clear_all, rhythm_ok, robotic and voice_ok.
+- Hidden `ab_metrics.csv`, per column: syllable length spread (B {{xfer.B.syl_dur_std_ms|nm}} ms vs A {{xfer.A.syl_dur_std_ms|nm}} ms), small words under 180 ms (E {{xfer.E.small_under_180_pct|nm}} % vs D {{xfer.D.small_under_180_pct|nm}} %), holds on nedil (B {{xfer.B.holds_on_nedil|nm}} vs A {{xfer.A.holds_on_nedil|nm}}).
+- Ratings: {{ratings.pattern_xfer.status}}.
+
+**Copyright rule.**
+- Learn timing and shape only. A pattern from a real song stays in `patterns\`, and its audio in `reference_song\`. Both are git-ignored and private.
+- `--pattern-pitch` is off by default, so no reference melody goes into a song meant for publishing.
+- New lyrics must differ in words and meaning.
+- Everything made from a real song's pattern is for testing only.

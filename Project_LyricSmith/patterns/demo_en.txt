@@ -1,0 +1,43 @@
+PATTERN demo_en  source hand  lang en  bpm 92  confidence 1.00  (PRIVATE: timing only, never publish text_ref / notes)
+
+line 0  start 0 ms  dur 2445 ms  gap 650 ms  conf 1.00
+   0    da         163 ms  0.25 b L1 open    +0.0 dB note 62
+   1    da         163 ms  0.25 b L1 open    +0.0 dB note 62
+   2  * dum        326 ms  0.50 b L2 closed  +3.0 dB note 65
+   3    da         163 ms  0.25 b L1 open    +0.0 dB note 64
+   4    daa        326 ms  0.50 b L2 open    +0.0 dB note 67
+   5    da         163 ms  0.25 b L1 open    +0.0 dB note 65
+   6    dum        163 ms  0.25 b L1 closed  +0.0 dB note 64
+   7    da         163 ms  0.25 b L1 open    +0.0 dB note 62
+   8 H  daa        815 ms  1.25 b L4 open    +0.0 dB note 65
+line 1  start 3095 ms  dur 2608 ms  gap 650 ms  conf 1.00
+   0    da         163 ms  0.25 b L1 open    +0.0 dB note 65
+   1    da         163 ms  0.25 b L1 open    +0.0 dB note 65
+   2    da         163 ms  0.25 b L1 open    +0.0 dB note 67
+   3  * daa        326 ms  0.50 b L2 open    +3.0 dB note 69
+   4    da         163 ms  0.25 b L1 open    +0.0 dB note 67
+   5    daa        326 ms  0.50 b L2 open    +0.0 dB note 65
+   6    da         163 ms  0.25 b L1 open    +0.0 dB note 64
+   7    da         163 ms  0.25 b L1 open    +0.0 dB note 62
+   8    da         163 ms  0.25 b L1 open    +0.0 dB note 64
+   9 H  daa        815 ms  1.25 b L4 open    +0.0 dB note 62
+line 2  start 6353 ms  dur 2758 ms  gap 650 ms  conf 1.00
+   0    da         163 ms  0.25 b L1 open    +0.0 dB note 60
+   1    da         163 ms  0.25 b L1 open    +0.0 dB note 62
+   2  * daa        326 ms  0.50 b L2 open    +3.0 dB note 65
+   3    da         163 ms  0.25 b L1 open    +0.0 dB note 64
+   4    daa        326 ms  0.50 b L2 open    +0.0 dB note 67
+   5    da         163 ms  0.25 b L1 open    +0.0 dB note 65 +150ms
+   6    daa        326 ms  0.50 b L2 open    +0.0 dB note 64
+   7    da         163 ms  0.25 b L1 open    +0.0 dB note 65
+   8 H  daa        815 ms  1.25 b L4 open    +0.0 dB note 62
+line 3  start 9761 ms  dur 3071 ms  gap 650 ms  conf 1.00
+   0    daa        326 ms  0.50 b L2 open    +0.0 dB note 69
+   1    da         163 ms  0.25 b L1 open    +0.0 dB note 67
+   2    daa        326 ms  0.50 b L2 open    +0.0 dB note 65
+   3    da         163 ms  0.25 b L1 open    +0.0 dB note 64 +300ms breath
+   4    dum        163 ms  0.25 b L1 closed  +0.0 dB note 62
+   5    da         163 ms  0.25 b L1 open    +0.0 dB note 64
+   6  * daa        489 ms  0.75 b L3 open    +3.0 dB note 65
+   7    da         163 ms  0.25 b L1 open    +0.0 dB note 67
+   8 H  daa        815 ms  1.25 b L4 open    +0.0 dB note 62

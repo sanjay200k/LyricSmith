@@ -27,7 +27,7 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   that prints Tamil still needs `PYTHONIOENCODING=utf-8`.
 - sing_world.py = best renderer (WORLD). export.py = .mid/.lrc. eval_voice.py = measurements.
   Renders go to `out\` (git-ignored). FIX_REPORT.txt lists the 2026-12-05 fix round.
-- Tests: 291 test functions in 24 files `tests\test_*.py` (all synthetic / mocked, no GPU). Per-file counts and
+- Tests: 325 test functions in 26 files `tests\test_*.py` (all synthetic / mocked, no GPU). Per-file counts and
   the last pass/fail per venv: guide section 15.3 (generated). Run all + golden:
   `.venv311\Scripts\python.exe docs\check_guide.py --tests` (-> out\docs\test_results.json). Test lyric set:
   tests\data\en_50 / tanglish_50 / ta_40. Decisions: docs\DECISIONS.md.
@@ -72,6 +72,13 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
   library defaults stay old. Cache key v3 (+ preset name). `tools/diag_voice.py` (read-only phase-0 diagnosis
   -> out\diag\phase0_report.txt + phase0_numbers.json), `ab_pack.py --final-set` (tools/ab_final.py: A-G,
   robotic + voice_ok ratings, hidden ab_metrics.csv), `tools/check_recording.py WAV` (PASS/FAIL own-voice take).
+- Pattern transfer (2026-12-11, guide v3.8, section 15.12): `--pattern patterns\X.json` (sing_world / lyricsmith.main /
+  fit_template.py; default none = golden SAME) takes per-syllable timing from a pattern (`lyricsmith/pattern_fit.py`:
+  1:1 + swaps, +-2 split/merge, more = refused or `--pattern-loose`, word floor `--min-word-ms`, auto when 0).
+  `--pattern-pitch on` = reference notes (test only, default off). Sources `tools\extract_pattern.py`: --hand (text),
+  --ultrastar, --kar, --audio + --lyrics (heuristic onsets, NO aligner model: MMS_FA ~1.2 GB needs the owner's OK).
+  `tools\show_pattern.py`, `tools\lyric_shape.py [--check LYRICS]`, `ab_pack.py --transfer-set` (ta A/B/C, en D/E/F).
+  patterns/* and reference_song/ are git-ignored (private); only synthetic patterns/demo* are tracked.
 - Template section map by ear: `analyze --sections-override FILE` (docs/sections_override.example.json).
   Repeats of a group share ONE canonical slot pattern (template `groups[]`, fit uses it).
 - Template analyze extras (torch CPU, demucs, librosa, torchcrepe): `requirements-template.txt`,
@@ -96,6 +103,8 @@ lyrics.txt ──(fit_template.py: template)──> marked_X.txt / plan_X.json
 | lyricsmith/pitch_gap.py | song vs reference pitch -> suggested --svc-semitone; plan_match (--svc-pitch-match, default on); pick_source (--source-voice auto) | suggest_semitone, in_key, median_f0, gap_report, plan_match, pick_source |
 | lyricsmith/features.py + speed_model.py | per-syllable features + numpy k-NN speed level from patterns.db (--speed-source) | syllable_features, vector, rule_level, SpeedModel, choose, level_for, evaluate |
 | lyricsmith/clarity.py + tamil_preset.py | v3.3 Tamil clarity: consonant onset blend + clarity mix after SVC; Tamil/Tanglish preset (fills untyped flags) | consonant_onsets, onset_blend, clarity_mix, detect, resolve |
+| lyricsmith/pattern_schema.py, pattern_sources.py, pattern_audio.py, pattern_fit.py | pattern transfer v3.8: schema `pattern/1` (docs/pattern_schema.md), hand / UltraStar / KAR parsers, audio + known lyrics (.venv311, librosa), fit onto slots -> normal score | validate, load, save, parse_hand, to_hand, parse_ultrastar_text, parse_kar_bytes, extract, apply, fit_line, from_args |
+| tools/extract_pattern.py, show_pattern.py, lyric_shape.py, ab_transfer.py | make a pattern; print table + timeline; lyric shape + --check PASS/FAIL; ab_pack --transfer-set | |
 | tools/extract_patterns.py | YOUR UltraStar/.mid/.kar -> patterns.db (SQLite, git-ignored) | parse_ultrastar, parse_smf, rows_for, build_db |
 | tools/ab_pack.py | listening pack: SVC render (or --reuse) -> out\ab\<T>\ per-line wavs 1_tts / 2_world / 3_svc_raw / 4_svc_final (-23 LUFS), index.html (rate + Save -> ab.csv), ab.csv, pack.json. SvcRenderer saves svc_final.wav + render.json for it. | build_pack, loud_match, trim_lyrics |
 | tools/bench_svc.py, tools/doctor.py, tools/spk_pick.py | speed table (fp16/fp32 x steps); setup check OK/FIX; CAMPPlus leave-one-out ref pick (.venv_svs) | |
@@ -186,12 +195,16 @@ py delivery.py / sing_world.py ... [--speed-source rules|learned|auto] [--patter
                   stop: .venv_svs\Scripts\python.exe workers\svc_worker.py --stop). auto = use it if running)
                  (.env: SVS_PYTHON, SEEDVC_DIR, SVC_REF_WAV; missing setup = warning + WORLD vocal)
 .venv311\Scripts\python.exe tools\check_golden.py      (SAME / DIFFERENT; run after every refactor step)
-.venv311\Scripts\python.exe docs\build_guide.py        (guide md -> PDF v3.7; numbers from out\ -> docs\guide_numbers.json;
+.venv311\Scripts\python.exe docs\build_guide.py        (guide md -> PDF v3.8; numbers from out\ -> docs\guide_numbers.json;
                  tables flags/tools/tests/decisions/code files generated by docs\guide_gen.py; old PDF -> _prev.pdf)
 .venv311\Scripts\python.exe docs\check_guide.py [--tests] [--no-dry]   (docs vs code: flag table = --help, doc flags exist,
                  guide commands checked or marked "not run", refs, empty cells; --tests = all tests both venvs + golden)
 .venv311\Scripts\python.exe tools\ab_pack.py --final-set --force-fresh --lyrics tests\data\ta_40.txt --lines 8 --voice-name test2 --tag final_ta --voice ta-IN-PallaviNeural [--strict-dups]
 .venv311\Scripts\python.exe tools\diag_voice.py --packs final_ta final_en [--spk]
+.venv311\Scripts\python.exe tools\extract_pattern.py --hand patterns\demo_ta.pat -o patterns\demo_ta.json
+.venv311\Scripts\python.exe tools\show_pattern.py patterns\demo_ta.json      (lyric_shape.py patterns\demo.json [--check L])
+.venv311\Scripts\python.exe fit_template.py --lyrics tests\data\test_ta8.txt --pattern patterns\demo_ta.json --tag _px1 --sing
+.venv311\Scripts\python.exe tools\ab_pack.py --transfer-set --force-fresh --strict-dups --voice-name test2 --tag pattern_xfer
 .venv311\Scripts\python.exe tools\check_recording.py input_voice_data\FILE.wav [--json]
 .venv311\Scripts\python.exe tools\ab_pack.py --lyrics tests\data\ta_40.txt --lines 8 --voice-name test2 --tag ab_ta --voice ta-IN-PallaviNeural
                  [--reuse] [any sing_world flag]  (Tamil needs --voice ta-IN-...: the preset does not pick

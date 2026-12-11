@@ -1,4 +1,4 @@
-# LyricSmith - Project State (2026-12-10, guide v3.7)
+# LyricSmith - Project State (2026-12-11, guide v3.8)
 
 Paste-ready for the Notion page "LyricSmith - Project State" (same sections). Numbers: `docs/guide_numbers.json`.
 
@@ -9,9 +9,19 @@ Paste-ready for the Notion page "LyricSmith - Project State" (same sections). Nu
 - One voice per song: fixed and checked (72 voice rows in the final Tamil pack, 0 suspect; 282 rows over 4 packs, 0 suspect).
 - Final Tamil flow pack (`out\ab\final_ta`, 8 lines, A-G): built, **ratings pending**.
 - Final English flow pack: **not measured** (stopped twice by Claude Code when the PC ran low on memory).
-- Docs: guide v3.7, every table of flags, tools, tests and code files generated from the code.
+- Docs: guide v3.8, every table of flags, tools, tests and code files generated from the code.
+- Pattern transfer (v3.8): new lyrics sung with the timing of a reference pattern. Built and tested on synthetic
+  data; listening pack `out\ab\pattern_xfer`: **ratings pending** (rule: stays "ratings pending" until real ratings exist).
 
-## What changed today
+## What changed on 2026-12-11 (v3.8)
+- Pattern transfer: `--pattern patterns\X.json` takes per-syllable timing (holds, pauses, stress) from a
+  reference instead of the rules. Sources: hand pattern text, UltraStar / KAR, audio + known lyrics
+  (heuristic, no aligner model). `--pattern-pitch` off by default (own melody).
+- Tools: `tools\extract_pattern.py`, `tools\show_pattern.py`, `tools\lyric_shape.py` (shape for new lyrics, PASS / FAIL check).
+- Pack `ab_pack.py --transfer-set` (Tamil A/B/C + English D/E/F, blind). Ratings pending.
+- Copyright: patterns and reference audio private and git-ignored; outputs from real-song patterns = test only.
+
+## What changed on 2026-12-10
 - Found why there was a "girl voice": the `--svc-source raw` column. First 12 semitones too high; after the
   one-voice fix right pitch but voice match only 0.37 (normal path 0.68). Fixed by `--svc-raw-register on`;
   in the final pack raw-source voice match is 0.603 vs 0.679 for the normal path.
@@ -43,12 +53,14 @@ Paste-ready for the Notion page "LyricSmith - Project State" (same sections). Nu
 ## Not solved
 - Clear Tamil words after Seed-VC (the speech encoder hears Tamil badly; whisper cannot judge Tamil singing).
 - Which flow is best: ratings pending (Tamil), not measured (English).
+- Tamil timing without a pattern: the rules still give a flat grid (a kuril gets at most 0.5 beat).
+- Pattern transfer: ratings pending; source B (audio) on real Tamil singing not measured.
 - Own clean voice: recording guide ready, no recording yet.
 - Old git history still holds audio files.
 
 ## Next steps (ranked)
 1. Record 3 own-voice takes (Tamil song, English song, sustained vowels), pass `check_recording.py`, prepare `me`.
-2. Rate `out\ab\final_ta`; build `final_en` after closing Brave, Discord and other big apps, then rate it.
+2. Rate `out\ab\pattern_xfer` (pattern transfer) and `out\ab\final_ta`; build `final_en` after closing Brave, Discord and other big apps, then rate it.
 3. Decide the default flow from the ratings (`--svc-source`, focus on/off).
 4. If Tamil is still unclear: fine-tune Seed-VC on your own voice (needs approval).
 5. Real pattern data for the speed model (your own UltraStar / KAR files).

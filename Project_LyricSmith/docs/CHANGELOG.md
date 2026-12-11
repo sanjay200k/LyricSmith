@@ -3,6 +3,35 @@
 Short version of guide chapter 3 (`docs\LyricSmith_Guide.pdf`). Why each choice was made: `docs/DECISIONS.md`.
 Numbers come from `docs/guide_numbers.json`. Status words: done, tested, experimental, in progress.
 
+## v3.8 - 2026-12-11: pattern transfer (human timing from a reference)
+
+- Why: final Tamil ratings mostly 1/5. The rules give a Tamil kuril at most 0.5 beat (a flat grid) and English
+  small words 0.25 beat with gate 0.75.
+- New pattern file `pattern/1` (`docs/pattern_schema.md`, `lyricsmith/pattern_schema.py`): per syllable ms, beats,
+  level, hold, vowel type, stress, loudness, pause, optional note; validator; json + readable txt.
+- Three sources (`tools/extract_pattern.py`):
+  - C, hand pattern text: exact round trip.
+  - A, UltraStar / KAR: reuses the `tools/extract_patterns.py` parsers, plus a tempo read.
+  - B, audio + known lyrics: energy + pitch onsets snapped to the syllable count, with a confidence per line.
+    There is no aligner model, and no download was done.
+- Fit (`lyricsmith/pattern_fit.py`):
+  - Same syllable count = 1:1 + swaps; off by 1-2 = split / merge; off by more = refused or `--pattern-loose`.
+  - Long vowels go to holds, and the word floor is kept.
+  - The line keeps the pattern's length; output is a normal `score.json`.
+- Flags (sing_world, `lyricsmith.main`, `fit_template.py`): `--pattern` (none), `--pattern-pitch` (off),
+  `--pattern-loose`. Without `--pattern` the output is unchanged (golden SAME).
+- `fit_template.py --pattern ... --sing` renders with sing_world (WORLD chain), not sing_voice.
+- Helpers: `tools/show_pattern.py` (table + bar timeline), `tools/lyric_shape.py` (shape for new lyrics,
+  `--check` PASS / FAIL).
+- Pack `ab_pack.py --transfer-set`: Tamil A/B/C + English D/E/F = default / pattern / pattern + pattern pitch.
+  Blind; ratings natural / clear_all / rhythm_ok / robotic / voice_ok; hidden `ab_metrics.csv`.
+- Demo: `patterns/demo_ta.pat`, `demo_en.pat`, `demo.pat` (synthetic) and `tests/data/test_ta8.txt`,
+  `test_en8.txt` (original lines).
+- Tests: `tests/test_pattern_transfer.py`.
+- Also in v3.8 (code from 2026-12-10, documented now): delivery pattern pass `--small-word-floor`,
+  `--min-word-ms`, `--group-small`, `ab_pack.py --pattern-set`. Status: experimental, pack not built.
+- Status: experimental; listening ratings pending; source B quality on real Tamil singing not measured.
+
 ## v3.7 - 2026-12-10: documents match the code
 
 - Guide rebuilt in 15 chapters (summary, how it works, changes, upgrades, why Tamil is hard, results, how to run,

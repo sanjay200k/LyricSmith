@@ -33,9 +33,9 @@ def apply_preset(a):
             lang = tp.detect(f.read())
     except OSError:
         lang = None
-    given = {"bpm"} if a.template else set()        # a template brings its own tempo
+    given = {"bpm"} if (a.template or a.pattern) else set()   # a template / pattern brings its own tempo
     rows, used = tp.resolve(a, lang, a.tamil_preset, given)
-    if a.template and a.bpm is None:
+    if (a.template or a.pattern) and a.bpm is None:
         rows = [r for r in rows if r[0] != "bpm"]
     if a.stretch_cap is not None and a.stretch_cap <= 0:
         a.stretch_cap = None
@@ -147,6 +147,8 @@ def main():
     ap_.add_argument("--layout", default="compact", choices=["compact", "full"],
                      help="with --template: compact = sung sections until every lyric block is used; "
                           "full = whole template timeline")
+    from lyricsmith import pattern_fit as _pf
+    _pf.add_flags(ap_)                                     # --pattern --pattern-pitch --pattern-loose
     ap_.add_argument("--renderer", default="world", choices=["world", "svc", "svs"],
                      help="world = edge-tts + WORLD (default); svc = WORLD vocal + singing voice "
                           "conversion in .venv_svs (needs --svc-ref); svs = singing model (not built "
@@ -267,12 +269,23 @@ def main():
         print(fit_text)
         report = []
     else:
+        if a.bpm is None and a.pattern:
+            from lyricsmith import pattern_fit as pf
+            a.bpm = int(round(pf.pattern_bpm(a.pattern)))   # --bpm typed = override the pattern tempo
         if a.bpm is None:
             a.bpm = 80
         lines = ms.read_lyrics(a.lyrics)
         score, report = dv.build_score(lines, a.bpm, a.seed, a.scale, a.auto == "on", wiggle=a.wiggle,
                                        heavy_coda_hold=a.heavy_coda_hold,
                                        speed_model=dv.speed_model_from_args(a))
+    pfit_text = None
+    if a.pattern and not a.template:
+        from lyricsmith import pattern_fit as pf
+        score, pfrep = pf.from_args(score, a, a.bpm)   # pattern transfer: timing from the pattern
+        pfit_text = pf.report_text(pfrep)
+        print(pfit_text)
+    elif a.pattern:
+        warn("--pattern is ignored with --template")
     from lyricsmith import word_pattern as wp
     score, prep = wp.from_args(score, a, a.bpm)          # v3.8 pattern pass; all flags off = skipped
     if prep:
@@ -285,6 +298,11 @@ def main():
     if prep:
         with open(P(f"fit{a.tag}.txt"), "w", encoding="utf-8") as f:
             f.write((fit_text + "\n" if fit_text else "") + wp.report_text(prep))
+    if pfit_text:
+        with open(P(f"fit_report{a.tag}.txt"), "w", encoding="utf-8") as f:
+            f.write(pfit_text)
+        with open(P(f"fit_report{a.tag}.json"), "w", encoding="utf-8") as f:
+            json.dump(pfrep, f, ensure_ascii=False, indent=1)
     if a.dump_importance:
         from lyricsmith import importance as im
         itab = im.word_table(score)
