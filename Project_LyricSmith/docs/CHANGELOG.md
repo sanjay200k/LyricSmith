@@ -3,6 +3,22 @@
 Short version of guide chapter 3 (`docs\LyricSmith_Guide.pdf`). Why each choice was made: `docs/DECISIONS.md`.
 Numbers come from `docs/guide_numbers.json`. Status words: done, tested, experimental, in progress.
 
+## v3.9 - 2026-12-11: owner explainer + honest results (docs only)
+
+- New `docs\HOW_IT_WORKS.md` + `docs\HOW_IT_WORKS.pdf` (21 pages, built by `docs\build_how_it_works.py`, which
+  reuses the guide builder). It explains every step, the timing rules with a worked example from the real code,
+  the voice chain, how quality is checked, every result so far, ranked causes and next steps.
+- Results recorded:
+  - Pattern transfer with the synthetic demo pattern: **no improvement by the owner's ear** (Tamil A/B/C).
+    Blind ratings of `out\ab\pattern_xfer`: ratings pending.
+  - Final Tamil pack: the owner's partial ratings (`Downloads\ab (1).csv`) copied into `out\ab\final_ta\ab.csv`.
+    32 of 56 rows rated; every column's mean is below 2.3 out of 5.
+- `docs\owner_ear.json`: owner listening notes that have no rating file -> `ear.*` in `guide_numbers.json`.
+- `diag_voice.py` numbers restored: a run with only `pattern_xfer` had emptied `phase0_numbers.json`,
+  `voice_consistency.csv` and `pack_columns.csv` for the other packs. Re-run with every pack; the guide's
+  command now names every pack.
+- Guide v3.9: status lines, 11.2, 15.12 (pattern status), chapter 3 row. No code changes; golden SAME.
+
 ## v3.8 - 2026-12-11: pattern transfer (human timing from a reference)
 
 - Why: final Tamil ratings mostly 1/5. The rules give a Tamil kuril at most 0.5 beat (a flat grid) and English

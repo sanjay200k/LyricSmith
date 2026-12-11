@@ -26,7 +26,7 @@ import guide_gen as gg  # noqa: E402
 PY311 = os.path.join(ROOT, ".venv311", "Scripts", "python.exe")
 PY314 = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
 DOCS = ["docs/LyricSmith_Guide.md", "CLAUDE.md", "README.md", "docs/DECISIONS.md", "docs/CHANGELOG.md",
-        "docs/NOTION_SYNC.md"]
+        "docs/NOTION_SYNC.md", "docs/HOW_IT_WORKS.md"]
 # flags read from sys.argv (no argparse) or flags of other programs named in the text
 ARGV_FLAGS = {"--make": "tools/check_golden.py", "--serve": "workers/svc_worker.py", "--stop": "workers/svc_worker.py",
               "--idle-min": "workers/svc_worker.py", "--semi-tone-shift": "Seed-VC's own inference.py flag",

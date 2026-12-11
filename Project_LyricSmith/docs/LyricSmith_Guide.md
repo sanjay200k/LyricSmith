@@ -4,7 +4,7 @@
 
 This part is for the owner, friends and partners. Chapters 1-10 use plain English; a computer word is explained the first time it appears, and chapter 14 (Glossary) has them all. Each chapter starts with a blue "In short" box. Lines marked **For developers** give the exact flag, default, file and function.
 
-Guide version 3.8, 2026-12-11. Every number comes from a result file on this PC (`docs\guide_numbers.json` lists them). A number that was never measured says "not measured". A listening test that nobody has rated yet says "ratings pending". Nothing is guessed. Things that are not finished are marked **experimental** or **in progress**, never "done".
+Guide version 3.9, 2026-12-11. New owner-facing explainer: `docs\HOW_IT_WORKS.md` / `docs\HOW_IT_WORKS.pdf` (how every step works, the timing rules with a worked example, honest results). Every number comes from a result file on this PC (`docs\guide_numbers.json` lists them). A number that was never measured says "not measured". A listening test that nobody has rated yet says "ratings pending". Nothing is guessed. Things that are not finished are marked **experimental** or **in progress**, never "done".
 
 ## 1. One-page summary
 
@@ -17,7 +17,7 @@ Guide version 3.8, 2026-12-11. Every number comes from a result file on this PC 
 5. Optionally **Seed-VC** re-creates the vocal in a singer's voice colour (SVC). It needs the graphics card.
 6. A **voice gate** checks every piece of the converted voice, and **focus clarity** makes the important words crisp.
 7. The program mixes and saves `out\<tag>\sing_world<tag>.wav` (plus mp3, mid, lrc). If anything fails, you still get a song.
-8. **Status:** {{ratings.final_ta.status}} for the final Tamil pack; the English pack is not built yet (the PC ran low on memory). Tamil clarity with SVC is **not solved**.
+8. **Status:** final Tamil pack: {{ratings.final_ta.status}} (partial; mostly 1 out of 5); the English pack is not built yet (the PC ran low on memory). Pattern transfer with the demo pattern: no improvement by the owner's ear ({{ear.pattern_xfer.date}}). Tamil clarity with SVC is **not solved**.
 
 ![Lyrics to song](img/flow.png)
 
@@ -475,6 +475,7 @@ A real singer does not sing every word equally clearly either: small words can b
 | v3.6 (`a05666f`) | test voice is poor; no way to check a recording | - | recording check PASS / FAIL | `tools\check_recording.py` | - | test2: {{rec.test2.result}} | tested |
 | v3.7 (`e16ac7e` + this guide) | docs out of date; two `--help` texts wrong | help text not updated with the code | `--geminate-fix` and `--tamil-preset` help corrected; guide rebuilt from the code (flag, tool, test and file tables generated) | - | - | - | done |
 | v3.8 (`f75afff`) | small words rushed (English) or a flat grid (Tamil) | rules give English small words level 1 (0.25 beat) with gate 0.75; a Tamil kuril gets at most 0.5 beat | delivery pattern pass: small-word floor, minimum word ms, small word + next word as one unit | `--small-word-floor`, `--min-word-ms`, `--group-small`, `ab_pack.py --pattern-set` | off / 0 / off | pack not built | experimental |
+| v3.9 (docs, 2026-12-11) | the whole system was not explained in one place; the final Tamil ratings were still in Downloads | - | `docs\HOW_IT_WORKS.md` + `.pdf` (owner explainer); the owner's partial final Tamil ratings copied into the pack; owner-ear notes file; diag numbers restored | - | - | final Tamil {{ratings.final_ta.status}}, mostly 1 out of 5; pattern transfer: no gain by ear | done |
 | v3.8 (pattern transfer, section 15.12) | timing comes from guess rules, not real singing | no source of human timing per syllable | pattern transfer: a hand pattern, UltraStar or KAR file, or audio + known lyrics -> pattern json; fit new lyrics onto its slots; lyric shape helper | `--pattern`, `--pattern-pitch`, `--pattern-loose`, `tools\extract_pattern.py`, `tools\show_pattern.py`, `tools\lyric_shape.py`, `ab_pack.py --transfer-set` | none (off) / off / off | demo fit score {{px.px1.mean_score}} / 100 on 8 Tamil lines, line time within {{px.px1.max_time_err_pct}} % of the pattern; listening {{ratings.pattern_xfer.status}} | experimental |
 
 **What the v3.6 diagnosis found** (`tools\diag_voice.py`; before = pack `focus_ta`, after the one-voice fix = `focus_ta2`):
@@ -517,7 +518,7 @@ Not causes: the TTS voice (one voice per song, no Windows-voice lines), the serv
 
 ## 6. Results
 
-> In short: honest results from the files on this PC. Tamil: the final pack is built and measured, but nobody has rated it yet ({{ratings.final_ta.status}}). English final pack: not measured. The only real ratings so far are from the Tamil ablation pack. What works best by ear is not proven yet.
+> In short: honest results from the files on this PC. Tamil: the final pack is built, measured and partly rated ({{ratings.final_ta.status}}, mostly 1 out of 5). English final pack: not measured. The only real ratings so far are from the Tamil ablation pack. What works best by ear is not proven yet.
 
 ### 6.1 Final Tamil flow pack (`out\ab\final_ta`)
 
@@ -608,7 +609,7 @@ What it says: on this graphics card **fp32 was much faster than fp16** (fp32 = f
 ### 6.6 What works best, and what is not proven
 
 - **Works:** English with SVC (voice much closer to the singer, words as clear as before). Tamil with WORLD and the Tamil preset (clear by ear). One voice per song (voice gate). The fallback (a song is always written).
-- **Best guess, not proven:** for Tamil SVC, the ablation ratings favour the SVC voice for naturalness. Which final flow (B-G) is best is **ratings pending**.
+- **Best guess, not proven:** for Tamil SVC, the ablation ratings favour the SVC voice for naturalness. Which final flow (B-G) is best is **not decided**: the partial ratings are mostly 1 out of 5 in every column.
 - **Not proven:** that focus clarity, the raw source or the geminate fix make Tamil words clearer by ear (ratings pending). English final pack: not measured.
 
 ## 7. How to run
@@ -999,7 +1000,7 @@ Status, plans, rules, words, and the full reference generated from the code.
 | Item | Status |
 |---|---|
 | Clear Tamil words with SVC | **not solved**; by ear many words are unclear; whisper-medium error {{cmp.tamilC_medium.err_a}} before and {{cmp.tamilC_medium.err_b}} after SVC on the same 8 lines |
-| Which flow is best (final pack B-G) | **ratings pending** (Tamil); English pack **not measured** |
+| Which flow is best (final pack B-G) | **not decided**: Tamil {{ratings.final_ta.status}}, mostly 1 out of 5 in every column; English pack **not measured** |
 | Focus clarity, raw source, geminate fix by ear | **experimental**, ratings pending |
 | Own clean voice reference | **in progress**: recording guide ready (chapter 8); test2 fails the check |
 | Learned speed model | **experimental**: code done, only a 3-song test fixture, no real data; default `rules` |
@@ -1010,7 +1011,7 @@ Status, plans, rules, words, and the full reference generated from the code.
 | Publishing songs | not allowed: Seed-VC training data licence not stated; test2 licence unknown |
 | Old git commits still contain audio files | needs a history rewrite (not done) |
 | 14 open Tamil grammar cases | `TODO_TAMIL.md` |
-| Tamil timing without a pattern | **open**: the rules still give a flat grid (a kuril gets at most 0.5 beat). Pattern transfer (section 15.12) is the way around it; its listening test: {{ratings.pattern_xfer.status}} |
+| Tamil timing without a pattern | **open**: the rules still give a flat grid (a kuril gets at most 0.5 beat). Pattern transfer (section 15.12) was built for it. With the synthetic demo pattern the owner heard **no improvement** ({{ear.pattern_xfer.date}}); blind ratings: {{ratings.pattern_xfer.status}}. Next: a hand pattern from a real song section |
 | Pattern transfer from audio (source B) | **experimental**: no aligner model installed; energy + pitch onsets snapped to the known syllable count. Tested on synthetic tones only; quality on real Tamil singing **not measured** |
 
 ### 11.3 Short answers
@@ -1671,7 +1672,7 @@ Every recorded decision with its date and reason. From v3.2 on the source is `do
 
 ### 15.12 Pattern transfer
 
-> In short: give LyricSmith the timing of a real sung line (by hand, from a karaoke file, or from a recording), and it sings your NEW words with that human timing instead of the flat rule grid. Status: **experimental**. Listening test: {{ratings.pattern_xfer.status}}.
+> In short: give LyricSmith the timing of a real sung line (by hand, from a karaoke file, or from a recording), and it sings your NEW words with that human timing instead of the flat rule grid. Status: **experimental**. Owner's ear ({{ear.pattern_xfer.date}}): "{{ear.pattern_xfer.text}}" with the synthetic demo pattern. Blind ratings: {{ratings.pattern_xfer.status}}. Plain-English walk-through: `docs\HOW_IT_WORKS.md`, section 3.
 
 **Why.** The final Tamil ratings were mostly 1 out of 5. The rules are the cause:
 - A Tamil kuril gets at most level 2, which is 0.5 beat (`delivery.build_score`, `BEAT_UNIT` 0.5), so most Tamil syllables get the same length.
@@ -1760,7 +1761,7 @@ From a real reference (not run: put your own file in `reference_song\` first; pa
 
 ```
 .venv311\Scripts\python.exe tools\ab_pack.py --transfer-set --force-fresh --strict-dups --voice-name test2 --tag pattern_xfer
-.venv311\Scripts\python.exe tools\diag_voice.py --packs pattern_xfer
+.venv311\Scripts\python.exe tools\diag_voice.py --packs focus_ta focus_en focus_ta2 final_ta pattern_xfer --spk
 ```
 
 The pack has 4 Tamil lines (columns A, B, C) and 4 English lines (columns D, E, F):
@@ -1771,7 +1772,14 @@ The pack has 4 Tamil lines (columns A, B, C) and 4 English lines (columns D, E, 
 Rating:
 - The columns are blind. You rate natural, clear_all, rhythm_ok, robotic and voice_ok.
 - Hidden `ab_metrics.csv`, per column: syllable length spread (B {{xfer.B.syl_dur_std_ms|nm}} ms vs A {{xfer.A.syl_dur_std_ms|nm}} ms), small words under 180 ms (E {{xfer.E.small_under_180_pct|nm}} % vs D {{xfer.D.small_under_180_pct|nm}} %), holds on nedil (B {{xfer.B.holds_on_nedil|nm}} vs A {{xfer.A.holds_on_nedil|nm}}).
-- Ratings: {{ratings.pattern_xfer.status}}.
+- Ratings: {{ratings.pattern_xfer.status}}. Owner's ear ({{ear.pattern_xfer.date}}): {{ear.pattern_xfer.text}}.
+- `diag_voice.py` rewrites `out\diag\phase0_numbers.json`, `voice_consistency.csv` and `pack_columns.csv` with ONLY the packs you name. Always name every pack (as above). On 2026-12-11 a run with only `pattern_xfer` emptied the numbers of the other packs until it was re-run.
+
+**Status 2026-12-11 (v3.9).**
+- The pattern changed the timing: Tamil syllable length spread {{xfer.A.syl_dur_std_ms}} ms (A) -> {{xfer.B.syl_dur_std_ms}} ms (B).
+- The English demo pattern made small words shorter: {{xfer.D.small_under_180_pct}} % (D) -> {{xfer.E.small_under_180_pct}} % (E) under 180 ms.
+- English columns D-F: pitch error {{p0.pattern_xfer.D.f0err}} / {{p0.pattern_xfer.E.f0err}} / {{p0.pattern_xfer.F.f0err}} st against the score (rendered with `--octave -1`). Cause **not checked**; it may be the diagnosis, not the song.
+- The demo pattern is synthetic, so this does not show that pattern transfer is useless. Next: a hand pattern (source C) of 4 lines from a real song section you own, in a new blind pack.
 
 **Copyright rule.**
 - Learn timing and shape only. A pattern from a real song stays in `patterns\`, and its audio in `reference_song\`. Both are git-ignored and private.

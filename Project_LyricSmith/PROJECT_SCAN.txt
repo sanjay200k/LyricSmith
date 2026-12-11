@@ -746,6 +746,13 @@ date        commit   item                                                     fi
                        (off) --pattern-loose on sing_world + fit_template (--sing ->     lyricsmith\main.py
                        sing_world). No --pattern = golden SAME. ab_pack --transfer-set   fit_template.py tools\ab_pack.py
                        (ta A/B/C + en D/E/F). patterns/* git-ignored except demo*.      .gitignore docs\*
+2026-12-11  (this)   v3.9 DOCS ONLY. Owner explainer docs\HOW_IT_WORKS.md/.pdf (21 p,  NEW docs\HOW_IT_WORKS.md/.pdf
+                       worked timing example from the real build_score). Results:       NEW docs\build_how_it_works.py
+                       pattern_xfer demo pattern = no gain by owner's ear (blind        NEW docs\owner_ear.json
+                       ratings pending); final_ta owner ratings (Downloads\ab (1).csv)  NEW docs\img\how_flow.png
+                       -> out\ab\final_ta\ab.csv, 32/56 rows, every column < 2.3/5.      docs\guide_gen.py (ear.*)
+                       diag_voice phase0 files restored (a one-pack run had emptied      docs\build_guide.py (3.9)
+                       them). Guide v3.9. No pipeline code changed; golden SAME.         docs\check_guide.py docs\*.md
 
 ======================================================================
 2. TREE
@@ -765,7 +772,8 @@ CODE (all TRK)   (line counts after refactor day 1; see MODULE MAP below)
                                         fit.py (template + lyrics -> score.json), schema.py
   templates\                 NAME.template.json (abstract skeleton) + NAME.report.txt (IGN)
   docs\template_schema.md    template.json schema v1 (every key, units, how fit uses it)
-  docs\LyricSmith_Guide.md/.pdf  the guide (v3.7, 15 chapters); _prev.pdf = the version before
+  docs\LyricSmith_Guide.md/.pdf  the guide (v3.9, 15 chapters); _prev.pdf = the version before
+  docs\HOW_IT_WORKS.md/.pdf  owner explainer (11 sections); PDF by docs\build_how_it_works.py
   docs\build_guide.py        guide md -> PDF (ReportLab + uharfbuzz Tamil shaping, pymupdf TOC check)
   docs\guide_gen.py          generated guide tables: flags, tools, tests, decisions, code files, ratings, results
   docs\check_guide.py        docs vs code checks; --tests = all tests both venvs + golden
@@ -1925,7 +1933,12 @@ CURRENT (2026-12-10, guide chapter 11)
  N6  memory: Claude Code stops background runs when RAM runs low; close big apps before packs.
  N7  Tamil flat 0.5-beat grid ....... OPEN  without a pattern the rules still give a kuril <= 0.5 beat.
                                             Pattern transfer (--pattern, v3.8) is the workaround; pack
-                                            out\ab\pattern_xfer: ratings pending.
+                                            out\ab\pattern_xfer: synthetic demo pattern = no gain by the
+                                            owner's ear (2026-12-11), blind ratings pending. Next: hand
+                                            pattern from a real song section.
+ N9  diag_voice.py overwrites phase0_numbers.json / voice_consistency.csv / pack_columns.csv with only the
+     packs named (2026-12-11: a pattern_xfer-only run emptied the guide's p0/vc/pack numbers). Docs now
+     name every pack; the tool itself is unchanged.
  N8  pattern source B (audio) ....... EXPERIMENTAL  heuristic onsets, synthetic test only; real Tamil
                                             alignment quality not measured; no aligner model (needs OK).
 

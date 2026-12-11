@@ -1,0 +1,11 @@
+{
+ "about": "Owner listening notes that have no rating file on this PC. Read by docs/guide_gen.py into guide_numbers.json as ear.<key>. Edit by hand; never invent entries. When a rating file exists (out/ab/<pack>/ab.csv), the file wins and the note is removed.",
+ "notes": [
+  {
+   "key": "pattern_xfer",
+   "date": "2026-12-11",
+   "text": "Tamil A/B/C: still the same, no improvement",
+   "source": "owner listening, chat message 2026-12-11 (not a blind rating; out/ab/pattern_xfer/ab.csv is still empty)"
+  }
+ ]
+}

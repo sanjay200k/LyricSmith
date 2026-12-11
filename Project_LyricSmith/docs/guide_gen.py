@@ -475,6 +475,11 @@ def ratings(n, tables):
 
 # ---------------------------------------------------------------- other results
 def results(n, tables):
+    ear = os.path.join(HERE, "owner_ear.json")       # owner listening notes without a rating file (v3.9)
+    if os.path.isfile(ear):
+        for e in json.load(open(ear, encoding="utf-8")).get("notes", []):
+            for k in ("text", "date", "source"):
+                n[f"ear.{e['key']}.{k}"] = e[k]
     vc = os.path.join(ROOT, "out", "diag", "voice_consistency.csv")
     if os.path.isfile(vc):
         allr = list(csv.DictReader(open(vc, encoding="utf-8-sig")))
