@@ -348,6 +348,17 @@ def test_run_numbers_use_the_error_cap():
     assert n["run.t2.asr_mean_loss"] == "not recomputed"
 
 
+# ---------- 13: decision log ----------
+def test_decision_table_is_one_table_sorted_by_date():
+    lines = open(os.path.join(ROOT, "docs", "DECISIONS.md"), encoding="utf-8").read().splitlines()
+    first = lines.index("| Date | Phase | Decision | Why | Undo |")
+    rows = [k for k, ln in enumerate(lines) if ln.startswith("| 20")]
+    assert rows == list(range(first + 2, first + 2 + len(rows))), "a blank line breaks the table"
+    dates = [lines[k][2:12] for k in rows]
+    assert dates == sorted(dates)
+    assert len(gg.decisions_table().splitlines()) == len(rows) + 2
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
