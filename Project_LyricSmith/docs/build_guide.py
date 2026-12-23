@@ -1130,6 +1130,18 @@ def print_breaks():
         print(f"   {what[kind]}: {line[:110]}")
 
 
+def keep_previous(pdf, prev):
+    """copy the built PDF to _prev.pdf, only when its version is known and is not the current one."""
+    if not os.path.isfile(pdf):
+        return
+    old = pdf_version(pdf)
+    if old is None:
+        print("previous PDF: version unknown (pymupdf missing or a very old build), kept", os.path.basename(prev))
+    elif old != GUIDE_VERSION:                # rebuilds of the same version keep _prev
+        shutil.copyfile(pdf, prev)
+        print(f"kept the previous PDF (v{old}) as", prev)
+
+
 def headings(md_text):
     """[(level 1-4, title)] of the Markdown headings, without # lines inside code blocks."""
     out, fence = [], False
@@ -1277,9 +1289,7 @@ def build():
     toc.dotsMinLevel = 0
     story += [toc, PageBreak()]
     story += md_to_flowables(md_text, S, avail)
-    if os.path.isfile(PDF) and pdf_version(PDF) != GUIDE_VERSION:   # rebuilds of the same version keep _prev
-        shutil.copyfile(PDF, PREV_PDF)
-        print("kept the previous PDF as", PREV_PDF)
+    keep_previous(PDF, PREV_PDF)
     doc.multiBuild(story)
     print("wrote", PDF)
     check_pdf(md_text, doc.body_page)
