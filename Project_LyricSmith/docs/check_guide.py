@@ -1,7 +1,8 @@
 """Checks for the guide and the other project docs (docs only; light: no renders, no GPU).
 
     .venv311\\Scripts\\python.exe docs\\check_guide.py            doc checks (about 1-2 min)
-    .venv311\\Scripts\\python.exe docs\\check_guide.py --tests    + every tests\\test_*.py in .venv311 and .venv
+    .venv311\\Scripts\\python.exe docs\\check_guide.py --tests    + every tests\\test_*.py in .venv311 and .venv (3.14,
+                                                               optional: a missing package = skipped)
                                                                + tools\\check_golden.py -> out\\docs\\test_results.json
 
 Checks (any failure -> exit 1):
@@ -234,6 +235,37 @@ def check_english(md):
         print("6 english: OK (only Latin text, Tamil examples and romanization marks)")
 
 
+def own_modules():
+    """names of our own Python modules: a missing one is a bug, never an environment problem."""
+    out = {"lyricsmith", "text_frontend"}
+    for d in (".", "tools", "workers", "docs", "tests"):
+        out |= {os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ROOT, d, "*.py"))}
+    return out
+
+
+def test_outcome(venv, code, out):
+    """-> (text for the table, failure message or None). code None = that Python does not exist.
+    .venv (3.14) is optional: tests that stop only because an outside package is missing there are
+    "skipped (env)". Everything else that does not pass is a failure, in both venvs."""
+    optional = venv == ".venv"
+    if code is None:
+        return ("skipped (env: no Python)", None) if optional else ("no Python", f"{venv} not found")
+    m = re.findall(r"(\d+)/(\d+) passed", out)
+    skips = len(re.findall(r"\bSKIP\b", out))
+    lost = [x.split(".")[0] for x in re.findall(r"^ModuleNotFoundError: No module named '([^']+)'", out, re.M)]
+    env = optional and lost and not set(lost) & own_modules()
+    names = ", ".join(sorted(set(lost)))
+    if not m:
+        if env:
+            return f"skipped (env: no {names})", None
+        return f"no result (exit {code})", f"no 'N/N passed' line (exit {code}): {out.strip()[-200:]}"
+    a, b = map(int, m[-1])
+    if a != b and env and len(lost) == b - a == len(re.findall(r"^FAIL ", out, re.M)):
+        return f"{a}/{b} ({b - a} skipped, env: no {names})", None
+    text = f"{a}/{b}" + (f" ({skips} skip)" if skips else "") + ("" if code == 0 else f" exit {code}")
+    return text, (f"{a}/{b}, exit {code}" if a != b or code else None)
+
+
 def run_tests():
     res = {"files": {}, "total": {}}
     tot = {".venv311": [0, 0, 0], ".venv": [0, 0, 0]}
@@ -241,18 +273,14 @@ def run_tests():
         f = os.path.basename(p)
         res["files"][f] = {}
         for venv, py in ((".venv311", PY311), (".venv", PY314)):
-            code, out = run([p], timeout=900, py=py)
+            code, out = run([p], timeout=900, py=py) if os.path.isfile(py) else (None, "")
+            res["files"][f][venv], problem = test_outcome(venv, code, out)
             m = re.findall(r"(\d+)/(\d+) passed", out)
-            skips = len(re.findall(r"\bSKIP\b", out))
             if m:
-                a, b = map(int, m[-1])
-                res["files"][f][venv] = f"{a}/{b}" + (f" ({skips} skip)" if skips else "") + ("" if code == 0 else f" exit {code}")
-                tot[venv][0] += a; tot[venv][1] += b; tot[venv][2] += skips
-                if a != b or code:
-                    fail("tests", f"{f} in {venv}: {a}/{b}, exit {code}")
-            else:
-                res["files"][f][venv] = f"no result (exit {code})"
-                fail("tests", f"{f} in {venv}: no 'N/N passed' line (exit {code}): {out.strip()[-200:]}")
+                tot[venv][0] += int(m[-1][0]); tot[venv][1] += int(m[-1][1])
+                tot[venv][2] += len(re.findall(r"\bSKIP\b", out))
+            if problem:
+                fail("tests", f"{f} in {venv}: {problem}")
             print(f"   {f:28s} {venv:9s} {res['files'][f][venv]}")
     for venv, (a, b, s) in tot.items():
         res["total"][venv] = f"**{a}/{b}**" + (f" ({s} skip)" if s else "")
