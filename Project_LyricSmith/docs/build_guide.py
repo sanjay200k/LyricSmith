@@ -792,7 +792,7 @@ def inline(t, tamil=False, link=True):
 ANCHORS = set()          # heading numbers: "A5", "11", "11.9", "5.3b" (filled by collect_anchors)
 HEAD_NUM = re.compile(r"^([ABC]\d{1,2}(?:\.\d{1,2}[a-z]?)?|\d{1,2}(?:\.\d{1,2}[a-z]?)?)\.?\s")
 LINK_TOKEN = re.compile(r"(?<![\w.#])([ABC]\d{1,2}(?:\.\d{1,2}[a-z]?)?|\d{1,2}\.\d{1,2}[a-z]?|\d{1,2})"
-                        r"(?![\w%-]|\.\d)")
+                        r"(?![\w%-]|\.\d|\s?(?:ms|s|dBTP|dB|LUFS|st|kHz|Hz|MB|GB|x|beats?)\b|\s?%)")   # "3.5 s" = a value
 LINK_CUE = re.compile(r"(chapters?|sections?|see|Part [AB]|\(|, | and | or | - )\s*$", re.I)
 
 
