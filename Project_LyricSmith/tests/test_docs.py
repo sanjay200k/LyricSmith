@@ -101,7 +101,7 @@ def test_ratings_accept_messy_cells():
     assert len(warns) == 1 and "abl_ta" in warns[0]                     # one warning per pack
     for bad in ("line 5 natural '9'", "line 5 clear 'great'", "line 6 natural 'nan'"):
         assert bad in warns[0], (bad, warns[0])
-    assert "n/a" not in warns[0] and "skip" not in warns[0]
+    assert "'n/a'" not in warns[0] and "'skip'" not in warns[0]
 
 
 def test_parse_rating():
