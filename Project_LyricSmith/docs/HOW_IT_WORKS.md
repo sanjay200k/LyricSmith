@@ -495,7 +495,7 @@ A **venv** is a separate Python folder with its own packages.
 .venv311\Scripts\python.exe tools\ab_pack.py --transfer-set --force-fresh --strict-dups --voice-name test2 --tag pattern_xfer2
 start out\ab\pattern_xfer\index.html
 .venv311\Scripts\python.exe tools\diag_voice.py --packs focus_ta focus_en focus_ta2 final_ta pattern_xfer --spk
-.venv311\Scripts\python.exe tools\check_recording.py input_voice_data\FILE.wav
+.venv311\Scripts\python.exe tools\check_recording.py voices\test2_ref.wav
 .venv311\Scripts\python.exe tools\lyric_shape.py patterns\demo_ta.json --check tests\data\test_ta8.txt
 .venv311\Scripts\python.exe tools\show_pattern.py patterns\demo_ta.json
 .venv311\Scripts\python.exe docs\check_guide.py --tests

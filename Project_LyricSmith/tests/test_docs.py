@@ -359,6 +359,42 @@ def test_decision_table_is_one_table_sorted_by_date():
     assert len(gg.decisions_table().splitlines()) == len(rows) + 2
 
 
+# ---------- 15: commands of HOW_IT_WORKS are checked too ----------
+def test_how_it_works_commands_have_no_placeholder():
+    md = cg.expanded(cg.HOW)
+    assert "{{" not in md and "check_recording.py" in md
+    with patched((cg, "FAIL", []), (cg, "help_of", lambda t: ({"--x"}, "", 0))):
+        quiet(cg.check_commands, md, False, "HOW_IT_WORKS.md")
+        bad = [f for f in cg.FAIL if "placeholder" in f or "script not found" in f]
+    assert bad == [], bad
+
+
+def test_placeholder_command_fails_unless_not_run():
+    cmd = "```\n.venv311\\Scripts\\python.exe tools\\check_recording.py input_voice_data\\%s.wav\n```\n"
+    for before, name, n in (("Try this:\n\n", "FILE", 1), ("Try (not run):\n\n", "FILE", 0),
+                            ("Try (not run):\n\n", "me_x", 0), ("Try this:\n\n", "me_x", 1)):
+        with patched((cg, "FAIL", []), (cg, "help_of", lambda t: (set(), "", 0))):
+            quiet(cg.check_commands, before + cmd % name, False, "x.md")
+            assert (len(cg.FAIL) > 0) == bool(n), (before, name, cg.FAIL)
+
+
+# ---------- 17: a missing package in the optional .venv is not a failure ----------
+def test_missing_package_in_314_venv_is_skipped():
+    tb = "Traceback (most recent call last):\n  File \"t.py\"\n"
+    missing = tb + "ModuleNotFoundError: No module named 'scipy.signal'\n"
+    ours = tb + "ModuleNotFoundError: No module named 'delivery'\n"
+    fail = tb + "AssertionError\n"
+    c = lambda code, out, venv=".venv": cg.test_outcome(venv, code, out)
+    assert c(1, missing) == ("skipped (env: no scipy)", None)
+    assert c(1, "PASS test_a\nFAIL test_b\n1/2 passed\n" + missing)[0] == "1/2 (1 skipped, env: no scipy)"
+    assert c(1, "PASS test_a\nFAIL test_b\n1/2 passed\n" + missing)[1] is None
+    assert c(1, ours)[1] and c(1, "PASS test_a\nFAIL test_b\n1/2 passed\n" + ours)[1]                 # our own bug
+    assert c(1, "FAIL test_a\nFAIL test_b\n0/2 passed\n" + missing + fail)[1]                          # one real failure
+    assert c(1, missing, ".venv311")[1]                                                                # main venv: never skipped
+    assert c(0, "SKIP x\n5/5 passed\n") == ("5/5 (1 skip)", None)
+    assert c(None, "")[0] == "skipped (env: no Python)" and c(None, "", ".venv311")[1]
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

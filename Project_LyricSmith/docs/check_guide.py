@@ -7,7 +7,7 @@
 Checks (any failure -> exit 1):
   1 flags     the flag table of the guide == the options of `sing_world.py --help`
   2 docflags  every --flag in the docs exists in some tool's --help (or a known sys.argv flag)
-  3 commands  every python command in a ``` block: script exists, every flag is in its --help,
+  3 commands  every python command in a ``` block of the guide and of HOW_IT_WORKS.md: script exists, every flag is in its --help,
               input files exist (else the text before the block must say "not run");
               sing_world commands are dry-run with --dump-syllables (no audio)
   4 refs      no old references (4.23-4.28, (11.4), A/B/C chapter numbers), every "chapter N" /
@@ -60,12 +60,16 @@ def help_of(target):
     return HELP[target]
 
 
-def expanded_guide():
-    """the guide text with every {{...}} filled in, as the PDF was built (build_guide.expand_numbers)."""
+GUIDE = os.path.join(HERE, "LyricSmith_Guide.md")
+HOW = os.path.join(HERE, "HOW_IT_WORKS.md")
+
+
+def expanded(path):
+    """a doc's text with every {{...}} filled in, as its PDF was built (build_guide.expand_numbers)."""
     import build_guide as bg
     nums, tables = bg.collect_numbers()
-    md = open(bg.MD, encoding="utf-8").read()
-    return bg.expand_numbers(md, nums, tables)
+    with open(path, encoding="utf-8") as f:
+        return bg.expand_numbers(f.read(), nums, tables)
 
 
 FLAG_TITLE = "Every flag of sing_world.py"
@@ -133,9 +137,12 @@ def blocks(md):
     return out
 
 
-def check_commands(md, dry=True):
+def check_commands(md, dry=True, doc="LyricSmith_Guide.md"):
     n_ok, n_nr = 0, 0
+    def fail(check, msg):                                # name the doc in every message
+        globals()["fail"](check, f"{doc}: {msg}")
     for before, body in blocks(md):
+        not_run = "not run" in before.lower()
         for ln in body.splitlines():
             ln = ln.strip()
             if re.match(r"start ['\"]{2}", ln):
@@ -150,7 +157,7 @@ def check_commands(md, dry=True):
                 target, rest = args[0].replace("\\", "/"), args[1:]
                 if not os.path.isfile(os.path.join(ROOT, target)):
                     fail("commands", f"script not found: {target} in: {ln}"); continue
-            if re.search(r"\b(FILE|FOLDER|TAG|NAME|PACK|SONG)\b|<[a-z]+>", " ".join(rest)):
+            if re.search(r"\b(FILE|FOLDER|TAG|NAME|PACK|SONG)\b|<[a-z]+>", " ".join(rest)) and not not_run:
                 fail("commands", f"placeholder name in: {ln}")
             if target.endswith(("svc_worker.py", "check_golden.py", "check_guide.py", "build_guide.py")) or target.startswith("tests/"):
                 n_ok += 1; continue
@@ -170,7 +177,7 @@ def check_commands(md, dry=True):
                     missing.append(a)
             future = any(x in ln for x in FUTURE)
             if missing or future:
-                if "not run" in before.lower():
+                if not_run:
                     n_nr += 1
                 else:
                     fail("commands", f"input {missing or 'own voice'} does not exist and the text does not say "
@@ -182,7 +189,7 @@ def check_commands(md, dry=True):
                     fail("commands", f"dry run failed ({code}): {ln}\n      {out.strip().splitlines()[-1][:160]}")
                     continue
             n_ok += 1
-    print(f"3 commands: {n_ok} checked (--help flags + inputs; sing_world dry-run), {n_nr} marked 'not run'")
+    print(f"3 commands ({doc}): {n_ok} checked (--help flags + inputs; sing_world dry-run), {n_nr} marked 'not run'")
 
 
 def check_refs(md):
@@ -264,10 +271,11 @@ def run_tests():
 def main():
     if "--tests" in sys.argv:
         run_tests()
-    md = expanded_guide()
+    md = expanded(GUIDE)
     check_flags(md)
     check_docflags()
     check_commands(md, dry="--no-dry" not in sys.argv)
+    check_commands(expanded(HOW), dry="--no-dry" not in sys.argv, doc="HOW_IT_WORKS.md")
     check_refs(md)
     check_tables(md)
     check_english(md)
