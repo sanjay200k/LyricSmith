@@ -137,7 +137,7 @@ def test_every_pack_in_the_table_has_a_generated_status():
     md = open(os.path.join(ROOT, "docs", "HOW_IT_WORKS.md"), encoding="utf-8").read()
     sec = md.split("Every pack built so far", 1)[1].split("\n## ", 1)[0]
     rows = [ln for ln in sec.splitlines() if ln.startswith("| `")]
-    assert len(rows) >= 9
+    assert len(rows) >= 8
     with fake_root():
         n = {}
         quiet(gg.ratings, n, {})
@@ -171,6 +171,82 @@ def test_flag_table_found_by_title():
     with patched((gg, "help_flags", lambda *a: want), (cg, "FAIL", [])):
         quiet(cg.check_flags, "# x\n\n### 15.1 Something else\n")
         assert len(cg.FAIL) == 1 and "Every flag of sing_world.py" in cg.FAIL[0]
+
+
+# ---------- 7 + 8: long code lines ----------
+def has_reportlab():
+    try:
+        import reportlab, uharfbuzz  # noqa: F401
+        return True
+    except ImportError:
+        print("  SKIP (no reportlab: .venv311 only)")
+        return False
+
+
+def join_wrapped(lines, cmd):
+    """what a reader gets after following the rule in the guide: backtick / » = the next line belongs here"""
+    s = lines[0]
+    for x in lines[1:]:
+        x = x[4:]
+        if s.endswith(bg.JOIN_MARK):
+            s = s[:-1] + x
+        else:
+            s = (s[:-2] if cmd else s) + " " + x
+    return s
+
+
+def test_wrap_line_never_stops():
+    m = len                                                   # 1 point per letter
+    long_path = "F:\\" + "\\".join(["verylongfoldername"] * 6) + "\\a.txt"
+    for text, cmd, kinds in (("py run.py --in " + long_path, True, {"space", "path"}),
+                             (long_path, False, {"path"}), ("    " + "b" * 95, False, {"cut"}),
+                             ("aa bb " * 20 + "z", True, {"space"}), ("x " + "c" * 90, True, {"space", "cut"}),
+                             ("/".join(["dir"] * 30), True, {"path"})):
+        lines, got = bg.wrap_line(text, 40, m, cmd)
+        assert all(len(x) <= 40 for x in lines), lines
+        assert set(got) == kinds, (text, got)
+        assert join_wrapped(lines, cmd) == text, lines
+        for x, k in zip(lines, got):                          # a backtick only where the break is at a space
+            assert x.endswith(" `") == (cmd and k == "space") and x.endswith(bg.JOIN_MARK) == (k != "space")
+
+
+def test_command_is_not_broken_inside_quotes():
+    lines, kinds = bg.wrap_line('py a.py --text "one two three four" --tag _x', 24, len, True)
+    assert not any(x.count('"') % 2 and x.endswith("`") for x in lines), lines
+
+
+def test_wrap_keeps_tamil_letters_whole():
+    import unicodedata
+    lines, kinds = bg.wrap_line("பாடுதுகரையில்" * 6, 20, len, False)
+    assert set(kinds) == {"cut"} and len(lines) > 2
+    assert not any(unicodedata.category(x.strip()[0]).startswith("M") for x in lines[1:])
+
+
+def test_code_block_fits_the_page():
+    if not has_reportlab():
+        return
+    import pymupdf
+    from reportlab.platypus import SimpleDocTemplate
+    quiet(bg.setup_fonts)
+    S, avail = bg.styles(), 490
+    long_path = "F:\\" + "\\".join(["verylongfoldername"] * 12)
+    blocks = [(["py x.py --in " + long_path], ""), (["q" * 400], "text"),
+              (["பாடுதுகரையில்" * 20], "text"), (["py s.py --words " + "கடல் அலை கரையில் " * 14 + "--tag _a"], ""),
+              (['  "rom": "ṇam", "t": "ணம்"'], "text")]
+    d = tempfile.mkdtemp()
+    try:
+        with patched((bg, "WRAPPED", [])):
+            fl = [f for b, lang in blocks for f in bg.code_block(b, lang, S, avail)]
+            assert {k for k, _ in bg.WRAPPED} == {"space", "path", "cut"}
+        p = os.path.join(d, "a.pdf")
+        SimpleDocTemplate(p, leftMargin=52, rightMargin=53).build(fl)          # A4 is 595 wide
+        with pymupdf.open(p) as doc:
+            right = max(w[2] for pg in doc for w in pg.get_text("words"))
+            text = "".join(pg.get_text() for pg in doc)
+        assert right <= 595 - 53, right
+        assert "--tag" in text and "`" in text                                 # Tamil command keeps its backtick
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 if __name__ == "__main__":

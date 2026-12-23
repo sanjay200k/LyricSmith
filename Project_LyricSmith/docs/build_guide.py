@@ -18,7 +18,7 @@ Steps: 1) draw 7 flowcharts with matplotlib -> docs/img/*.png
        3) ReportLab: cover (title, date, git short hash), table of contents with page
           numbers (part / chapter / section), page numbers in the footer. Blue / white / black only.
 """
-import datetime, glob, json, os, re, shutil, subprocess, sys
+import datetime, glob, json, os, re, shutil, subprocess, sys, unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guide_gen as gg   # generated tables: flags, tools, tests, files, ratings, results (docs/guide_gen.py)
@@ -34,12 +34,14 @@ EVAL = os.path.join(ROOT, "out", "eval")
 GUIDE_VERSION = "3.9"   # raise when the guide changes (cover + footer)
 H1_SIZE = 18            # chapter title size; check_headings() fails the build if a title would wrap
 CODE_SIZES = [8.0 - 0.2 * k for k in range(9)]   # code font 8.0 .. 6.4 pt: largest size where every line fits
+CODE_SIZES_LAST = [6.2, 6.0]                     # only when a line has no place to break
+JOIN_MARK = "\u00bb"     # » at the end of a code line: a path was broken here, join it with the next line
 MAX_IMG_H = 430         # points; keeps a picture + its text on one page
 NOT_MEASURED = "not measured"
 # Placeholders that must never reach the PDF (check_placeholders fails the build).
 # Whole-word TODO (TODO_TAMIL.md is a file name, not a placeholder); "??" only outside `code`.
 PLACEHOLDER = re.compile(r"\[\[[^\]]*\]\]|\bTBD\b|\bTODO\b|\bFIXME\b|\bXXX\b|<placeholder>|\{\{|\}\}", re.I)
-WRAPPED = []            # code lines that had to break (report at the end)
+WRAPPED = []            # (kind space / path / cut, code line) of every forced break (report at the end)
 
 
 # ---------------------------------------------------------------- 0. numbers from files on disk
@@ -892,40 +894,87 @@ def make_table(rows, S, avail):
     return t
 
 
+def wrap_line(line, width, measure, cmd):
+    """one code line -> (lines that fit `width`, kinds of the breaks). measure(text) = its width.
+    1) at a space: a command gets PowerShell's backtick, so the wrapped text still pastes and runs
+       (never inside quotes, where a backtick does not continue the line);
+    2) after a \\ or / of a path: the line ends with JOIN_MARK, the reader joins the two parts;
+    3) no such place: anywhere (not before a Tamil vowel sign), also with JOIN_MARK.
+    Every cut must take some text along, so it cannot loop on the indent of a continuation line."""
+    out, kinds = [], []
+    while measure(line) > width:
+        lead = len(line) - len(line.lstrip())
+        spots = {"space": [], "path": [], "cut": []}
+        for k in range(lead + 1, len(line)):
+            if line[k] == " ":
+                if not (cmd and (line[:k].count('"') % 2 or line[:k].count("'") % 2)):
+                    spots["space"].append(k)
+            elif line[k - 1] in "\\/":
+                spots["path"].append(k)
+            if not unicodedata.category(line[k]).startswith("M") and line[k] != " " and line[k - 1] != " ":
+                spots["cut"].append(k)
+        kind = cut = None
+        for kd in ("space", "path", "cut"):
+            tail = (" `" if cmd else "") if kd == "space" else JOIN_MARK
+            cut = next((k for k in reversed(spots[kd]) if measure(line[:k] + tail) <= width), None)
+            if cut:
+                kind = kd; break
+        if not cut:                              # not even one letter fits: leave the rest as it is
+            break
+        kinds.append(kind)
+        out.append(line[:cut] + tail)
+        line = "    " + line[cut + (kind == "space"):]
+    return out + [line], kinds
+
+
+def code_width(size, tamil=False):
+    """-> function: width of a code line at this size, in the fonts code_block() really uses."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    if not tamil:
+        return lambda s: stringWidth(s, "Mono", size)
+    from reportlab.pdfbase.ttfonts import shapeStr
+
+    def width(s):
+        w = 0
+        for tok in re.split(r"(\s+)", s):
+            if tok and tok != fix_missing(tok):          # Latin word with marks (ṇ ā): set in the mono font
+                w += stringWidth(tok, "Mono", size)
+            elif tok:
+                sh = shapeStr(tok, "Tamil", size, force=True)
+                w += sum(g.x_advance for g in sh.__shapeData__) * size / 1000
+        return w
+    return width
+
+
 def code_block(buf, lang, S, avail):
-    """``` block -> one Paragraph that never wraps by itself.
-    1) the largest mono size 8.0 .. 6.4 pt where every line fits;
-    2) a line still too long breaks at a SPACE (never inside a word or path). Commands (``` or
-       ```powershell) get PowerShell's continuation backtick at the break, so the wrapped text still
-       pastes and runs; ```text blocks just indent the continuation."""
+    """``` block -> one Paragraph that never wraps by itself and never leaves the box.
+    1) the largest size 8.0 .. 6.4 pt where every line fits; 2) else wrap_line() at 6.4 pt;
+    3) a line with neither a space nor a path to break at: down to 6.0 pt before it is cut anywhere.
+    Tamil blocks use the same steps with the widths of the shaped Tamil font."""
     from reportlab.platypus import Paragraph
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.pdfbase.pdfmetrics import stringWidth
-    txt = "\n".join(buf)
-    ta = has_tamil(txt)
-    if ta:                                   # Tamil text: shaped font, keep the old path
-        body = esc(txt).replace("\n", "<br/>").replace("  ", "&nbsp; ")
-        return [Paragraph(fix_missing(body), S["code_ta"])]
-    width = avail - 22                       # indents + border padding of the code style
-    size = next((z for z in CODE_SIZES if max((stringWidth(b, "Mono", z) for b in buf), default=0) <= width),
-                CODE_SIZES[-1])
+    ta = has_tamil("\n".join(buf))
+    width = avail - (24 if ta else 22)       # indents + border padding of the code style
     cmd = lang in ("", "powershell", "ps", "ps1")
-    lines = []
-    for b in buf:
-        while stringWidth(b, "Mono", size) > width:
-            tail = " `" if cmd else ""
-            cut = None
-            for k in range(len(b) - 1, 0, -1):
-                if b[k] == " " and stringWidth(b[:k] + tail, "Mono", size) <= width:
-                    cut = k; break
-            if cut is None:                  # one word longer than the line: cannot break safely
-                sys.exit(f"build stopped: code line has no space to break at: {b[:80]}")
-            WRAPPED.append(b)
-            lines.append(b[:cut] + tail)
-            b = "    " + b[cut + 1:]
-        lines.append(b)
-    body = "<br/>".join(esc(x).replace(" ", "&nbsp;") for x in lines)
-    st = ParagraphStyle("code%.1f" % size, parent=S["code"], fontSize=size, leading=size * 1.32)
+    for size in CODE_SIZES + CODE_SIZES_LAST:
+        w = code_width(size, ta)
+        fits = max((w(b) for b in buf), default=0) <= width
+        done = [([b], []) for b in buf] if fits else [wrap_line(b, width, w, cmd) for b in buf]
+        cut = any("cut" in kinds for _, kinds in done)
+        if fits or (size <= CODE_SIZES[-1] and not cut) or size == CODE_SIZES_LAST[-1]:
+            break
+    for b, (_, kinds) in zip(buf, done):
+        WRAPPED.extend((k, b) for k in kinds)
+    lines = [x for ls, _ in done for x in ls]
+    if ta:                                   # real spaces between words: one shaped word = one font
+        def ta_line(x):
+            lead = len(x) - len(x.lstrip(" "))
+            return "&nbsp;" * lead + fix_missing(esc(x[lead:])).replace("  ", "&nbsp; ")
+        body = "<br/>".join(map(ta_line, lines))
+    else:
+        body = "<br/>".join(esc(x).replace(" ", "&nbsp;") for x in lines)
+    st = ParagraphStyle("code%.1f%s" % (size, ta), parent=S["code_ta" if ta else "code"], fontSize=size,
+                        leading=size * 1.32)
     return [Paragraph(body, st)]
 
 
@@ -1073,6 +1122,14 @@ def pdf_version(path):
         return None
 
 
+def print_breaks():
+    """report every forced break in a code block: at a space, inside a path, or anywhere."""
+    what = {"space": "at a space", "path": "inside a path (join by hand)", "cut": "no space or path (join by hand)"}
+    print(f"forced breaks in code blocks: {len(WRAPPED)}")
+    for kind, line in WRAPPED:
+        print(f"   {what[kind]}: {line[:110]}")
+
+
 def check_pdf(md_text):
     """Open the built PDF: page count, no placeholder text, TOC entries are links, wrapped code report."""
     try:
@@ -1095,10 +1152,8 @@ def check_pdf(md_text):
             sys.exit(f"build stopped: placeholder text in the PDF: {sorted(set(bad))}")
         if toc_links < n_head:
             sys.exit(f"build stopped: only {toc_links} TOC links for {n_head} headings")
-    print(f"PDF check: OK (no placeholders; every TOC entry is a link; {len(WRAPPED)} long code line(s) "
-          f"broken at a space)")
-    for w in WRAPPED:
-        print("   wrapped:", w[:90])
+    print("PDF check: OK (no placeholders; every TOC entry is a link)")
+    print_breaks()
 
 
 # ---------------------------------------------------------------- 5. document
@@ -1185,7 +1240,8 @@ def build():
              Spacer(1, 8),
              Paragraph("Commands: a long command is broken at a space and the line ends with a backtick "
                        "(<font face='Mono'>`</font>); PowerShell reads it as one command, so you can copy it "
-                       "as it is. The .md file has every command on one line.", S["body"]),
+                       f"as it is. A line that ends with <font face='Mono'>{JOIN_MARK}</font> was broken inside a long "
+                       "path: remove the mark and join it with the next line. The .md file has every command on one line.", S["body"]),
              Paragraph("Every number comes from a result file on disk (<font face='Mono'>docs\\guide_numbers.json"
                        "</font> lists them). Missing = \"not measured\"; no listener ratings yet = \"ratings pending\".", S["body"]),
              Paragraph("Rebuild: <font face='Mono'>.venv311\\Scripts\\python.exe docs\\build_guide.py</font>",
