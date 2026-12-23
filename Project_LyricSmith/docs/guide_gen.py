@@ -475,6 +475,10 @@ def ratings(n, tables):
             rows, at = [], []                         # at = line number of each row in the file
             for r in rd:
                 rows.append(r); at.append(rd.line_num)
+        if not {"line", "stage"} <= set(rd.fieldnames or []):
+            print(f"WARN: ratings {tag}: old pack format, skipped (ab.csv has no `line` / `stage` column)")
+            n[f"ratings.{tag}.status"] = NOT_MEASURED + " (old format)"
+            continue
         cols = [c for c in RATE_COLS if rows and c in rows[0]]
         agg, rated, bad = {}, 0, []
         for r, ln in zip(rows, at):
