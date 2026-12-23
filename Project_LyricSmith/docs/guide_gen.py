@@ -428,13 +428,16 @@ def test_counts(n):
 
 
 def ratings(n, tables):
-    """per pack and variant: mean of every rating column (voice_ok = % yes) -> n['ratings.<pack>.<V>.<col>']."""
+    """per pack and variant: mean of every rating column (voice_ok = % yes) -> n['ratings.<pack>.<V>.<col>'].
+    Returns the list of rating files read."""
+    src = []
     for tag in ("abl_ta", "final_ta", "final_en", "focus_ta2", "focus_en2", "pattern_xfer"):
         d = os.path.join(ROOT, "out", "ab", tag)
         p = os.path.join(d, "ab.csv")
         if not os.path.isfile(p):
             n[f"ratings.{tag}.status"] = NOT_MEASURED + " (pack not built)"
             continue
+        src.append(p)
         key = {}
         kp = os.path.join(d, "key.json")
         if os.path.isfile(kp):
@@ -471,10 +474,13 @@ def ratings(n, tables):
                     line.append(PENDING)
             body.append(line)
         tables[f"ratings_{tag}"] = md_table(["variant"] + [c + (" (1-5)" if c != "voice_ok" else "") for c in cols], body)
+    return src
 
 
 # ---------------------------------------------------------------- other results
 def results(n, tables):
+    """voice check, pack columns, recording check, peaks ... Returns the list of files under out/ read."""
+    src = []
     ear = os.path.join(HERE, "owner_ear.json")       # owner listening notes without a rating file (v3.9)
     if os.path.isfile(ear):
         for e in json.load(open(ear, encoding="utf-8")).get("notes", []):
@@ -482,6 +488,7 @@ def results(n, tables):
                 n[f"ear.{e['key']}.{k}"] = e[k]
     vc = os.path.join(ROOT, "out", "diag", "voice_consistency.csv")
     if os.path.isfile(vc):
+        src.append(vc)
         allr = list(csv.DictReader(open(vc, encoding="utf-8-sig")))
         bad = lambda r: (r.get("suspect") or "").strip() not in ("", "0", "no", "False")
         n["vc.all_rows"] = str(len(allr)); n["vc.all_suspect"] = str(sum(map(bad, allr)))
@@ -492,6 +499,7 @@ def results(n, tables):
         n["vc.chunks"] = str(sum(1 for r in rows if r.get("level") == "chunk"))
     pc = os.path.join(ROOT, "out", "diag", "pack_columns.csv")
     if os.path.isfile(pc):
+        src.append(pc)
         rows = list(csv.DictReader(open(pc, encoding="utf-8-sig")))
         for r in rows:
             if r["pack"] == "final_ta":
@@ -501,6 +509,7 @@ def results(n, tables):
         n["pack.final_ta.under1"] = str(sum(1 for r in ft if float(r["rel_rms_diff"]) < 0.01))
     rc = os.path.join(ROOT, "out", "diag", "check_recording_test2.json")
     if os.path.isfile(rc):
+        src.append(rc)
         txt = open(rc, encoding="utf-8").read()
         d = json.loads(txt[txt.index("\n{") + 1:] if not txt.lstrip().startswith("{") else txt)
         for k in ("voice_length_s", "peak_dbfs", "clip_pct", "noise_floor_dbfs", "snr_db", "echo_ms", "rms_dbfs"):
@@ -530,6 +539,7 @@ def results(n, tables):
         pass
     kp = os.path.join(ROOT, "out", "ab", "final_ta", "key.json")
     if os.path.isfile(kp):
+        src.append(kp)
         k = json.load(open(kp, encoding="utf-8"))
         if k.get("f_pick"):
             n["final.final_ta.f_why"] = k["f_pick"]["why"]
@@ -545,6 +555,7 @@ def results(n, tables):
     for tag in ("final_ta", "focus_ta"):
         p = os.path.join(ROOT, "out", "diag", tag, "stage_means.json")
         if os.path.isfile(p):
+            src.append(p)
             d = json.load(open(p, encoding="utf-8"))
             names = {"S0w": "S0w same TTS through WORLD, nothing changed", "S1": "S1 WORLD stretch + pitch",
                      "S2": "S2 + expression", "S3": "S3 Seed-VC", "S4": "S4 + onset blend + clarity mix"}
@@ -552,3 +563,4 @@ def results(n, tables):
                      str(d[s]["vuv_flips"])] for s in ("S0w", "S1", "S2", "S3", "S4") if s in d]
             tables[f"stages_{tag}"] = md_table(["stage", "word distance to the TTS (lower = closer)",
                                                 "consonant burst kept", "voiced/unvoiced flips"], body)
+    return src

@@ -70,12 +70,14 @@ def parse_md_table(path):
 def collect_numbers():
     """Read every result file the guide quotes -> flat dict {key: text}. Missing source = key absent.
     Sources: out/eval/sweep_*.md, out/eval/compare_*.json, out/bench/*/*/result.json,
-    out/svc_work/*/result.json. Snapshot -> docs/guide_numbers.json (used when out/ is absent)."""
-    n, tables = {}, {}
+    out/svc_work/*/result.json, out/diag, out/ab. Snapshot -> docs/guide_numbers.json, written ONLY if at
+    least one of these files was read; without any (other PC) the committed snapshot is used unchanged."""
+    n, tables, src = {}, {}, []           # src = result files really read
     for song in ("en_svc", "ta_svc"):
         p = os.path.join(EVAL, f"sweep_{song}.md")
         if not os.path.isfile(p):
             continue
+        src.append(p)
         rows = parse_md_table(p)
         tables[f"sweep_{song}"] = rows
         lang = song[:2]
@@ -95,6 +97,7 @@ def collect_numbers():
     for p in sorted(glob.glob(os.path.join(EVAL, "compare_*.json"))):
         with open(p, encoding="utf-8") as f:
             d = json.load(f)
+        src.append(p)
         tag = d["tag"]
         for k, v in d["summary"].items():
             n[f"cmp.{tag}.{k}"] = _f(v)
@@ -104,6 +107,7 @@ def collect_numbers():
     for p in sorted(glob.glob(os.path.join(ROOT, "out", "bench", "*", "*", "result.json"))):
         with open(p, encoding="utf-8") as f:
             d = json.load(f)
+        src.append(p)
         name = os.path.basename(os.path.dirname(p))
         rtf = d["convert_s"] / d["audio_s"] if d.get("audio_s") else None
         row = {"setting": name, "convert_s": _f(d["convert_s"], 1), "audio_s": _f(d["audio_s"], 2),
@@ -116,6 +120,7 @@ def collect_numbers():
     for p in sorted(glob.glob(os.path.join(ROOT, "out", "svc_work", "*", "result.json"))):
         with open(p, encoding="utf-8") as f:
             d = json.load(f)
+        src.append(p)
         tag = os.path.basename(os.path.dirname(p))
         for k in ("seconds", "convert_s", "load_s", "audio_s", "retry_s", "peak_vram_mb", "retries"):
             if d.get(k) is not None:
@@ -127,6 +132,7 @@ def collect_numbers():
     for p in sorted(glob.glob(os.path.join(ROOT, "out", "diag", "*", "stage_means.json"))):
         with open(p, encoding="utf-8") as f:        # tools/diag_stages.py (stage diagnosis, 2026-12-10)
             d = json.load(f)
+        src.append(p)
         lang = os.path.basename(os.path.dirname(p))
         for st, m in d.items():
             for k, v in m.items():
@@ -134,12 +140,14 @@ def collect_numbers():
                     n[f"diag.{lang}.{st}.{k}"] = _f(v) if isinstance(v, float) else str(v)
     p0 = os.path.join(ROOT, "out", "diag", "phase0_numbers.json")   # tools/diag_voice.py (2026-12-10)
     if os.path.isfile(p0):
+        src.append(p0)
         with open(p0, encoding="utf-8") as f:
             for k, v in json.load(f).items():
                 n[f"p0.{k}"] = str(v)
     for p in sorted(glob.glob(os.path.join(ROOT, "out", "ab", "final_*", "key.json"))):
         with open(p, encoding="utf-8") as f:          # tools/ab_final.py metric summary per column
             d = json.load(f)
+        src.append(p)
         tag = os.path.basename(os.path.dirname(p))
         rows = []
         for v, m in sorted((d.get("metric_summary") or {}).items()):
@@ -153,6 +161,7 @@ def collect_numbers():
     for p in sorted(glob.glob(os.path.join(ROOT, "out", "*", "fit_report_*.json"))):
         with open(p, encoding="utf-8") as f:          # pattern transfer fit (lyricsmith/pattern_fit.py, v3.8)
             d = json.load(f)
+        src.append(p)
         tag = os.path.basename(os.path.dirname(p))
         n[f"px.{tag}.mean_score"] = _f(d["mean_score"], 1)
         n[f"px.{tag}.refused"] = str(d["refused"])
@@ -161,27 +170,32 @@ def collect_numbers():
                                                  for x in d["lines"] if x["status"] != "refused"), 2)
     kp = os.path.join(ROOT, "out", "ab", "pattern_xfer", "key.json")
     if os.path.isfile(kp):                            # tools/ab_transfer.py hidden metrics per column
+        src.append(kp)
         with open(kp, encoding="utf-8") as f:
             for m in json.load(f).get("metrics", []):
                 for k, x in m.items():
                     if k not in ("variant", "lang") and x not in (None, ""):
                         n[f"xfer.{m['variant']}.{k}"] = _f(x, 1) if isinstance(x, float) else str(x)
     gen = {}
-    gg.ratings(n, gen)
-    gg.results(n, gen)
+    src += gg.ratings(n, gen)
+    src += gg.results(n, gen)
     gg.test_counts(n)
     tables["_gen"] = gen
-    if n:
+    if src:
         with open(NUMBERS, "w", encoding="utf-8") as f:
             json.dump({"made": datetime.date.today().isoformat(), "numbers": n, "tables": tables}, f,
                       ensure_ascii=False, indent=1, sort_keys=True)
+        print(f"numbers: read from {len(src)} result file(s) on disk, snapshot written to {NUMBERS}")
         return n, tables
-    if os.path.isfile(NUMBERS):                    # out/ missing (other PC): use the committed snapshot
-        print("numbers: out/ not found, using", NUMBERS)
+    if os.path.isfile(NUMBERS):                    # no result file (other PC): use the committed snapshot
         with open(NUMBERS, encoding="utf-8") as f:
             d = json.load(f)
-        return d["numbers"], d["tables"]
-    return {}, {}
+        print(f"numbers: no result files under {os.path.join(ROOT, 'out')}, using the saved snapshot of "
+              f"{d.get('made', '?')} (not changed)")
+        saved = d["tables"]
+        return {**n, **d["numbers"]}, {**tables, **saved, "_gen": {**gen, **(saved.get("_gen") or {})}}
+    print("numbers: no result files and no snapshot; only counts from the code are known")
+    return n, tables
 
 
 def md_table(head, rows):
