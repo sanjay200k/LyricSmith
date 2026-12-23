@@ -307,6 +307,33 @@ def test_cover_parts_from_headings():
     assert "chapters 1-10" not in src and "chapters 11-15" not in src
 
 
+# ---------- 9: Tamil can be searched and copied ----------
+def test_tamil_text_layer():
+    if not has_reportlab():
+        return
+    import pymupdf
+    from reportlab.platypus import SimpleDocTemplate
+    quiet(bg.setup_fonts)
+    S = bg.styles()
+    text = "கடல் அலை கரையில் **பாடுது** மெல்ல (ல்) கொண்டு போகும் kaṭal alai"
+    d = tempfile.mkdtemp()
+    try:
+        p = os.path.join(d, "a.pdf")
+        fl = [bg.para(text, S, "body"), bg.para("wrap: " + "காலை வெயில் " * 30, S, "body"),
+              bg.make_table([["word", "x"], ["பாடுது", "பா \\| டு \\| து"]], S, 480)] \
+            + bg.code_block(["py a.py --words சிரிப்பு --tag _a"], "", S, 480)
+        SimpleDocTemplate(p).build(fl)
+        with pymupdf.open(p) as doc:
+            got = " ".join("".join(pg.get_text() for pg in doc).split())
+            hits = doc[0].search_for("கரையில்")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    for w in ("கடல் அலை கரையில்", "பாடுது", "மெல்ல", "கொண்டு போகும்", "பா | டு | து", "--words சிரிப்பு --tag", "kaṭal alai"):
+        assert w in got, (w, got[:300])
+    assert got.count("காலை வெயில்") >= 27 and got.count("காலை") == 30     # a line end may split a pair
+    assert hits and hits[0].width > 5
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

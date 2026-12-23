@@ -714,10 +714,84 @@ def setup_fonts():
             addMapping(fam, 0, it, fam); addMapping(fam, 1, it, fam + "-Bold")
     addMapping("Mono", 0, 0, "Mono"); addMapping("Mono", 1, 0, "Mono")
     TAMIL_CHARS = set(TTFont("probe", ta).face.charToGlyph)
+    install_actual_text()
     print("fonts:", lat, "|", mono, "|", ta)
 
 
 TAMIL_CHARS = set()
+
+
+# ---------------------------------------------------------------- 2b. searchable Tamil
+def install_actual_text():
+    """Make shaped Tamil searchable. Shaping reorders and replaces letters (ல + ை is DRAWN as ை ல), and
+    ReportLab writes the drawn order into the PDF text layer, so search and copy got broken words. Here every
+    shaped glyph remembers the letters it was made from, and each changed letter is written with
+    /ActualText (PDF standard: "this is the real text"). The drawing itself does not change. Safe to call twice."""
+    from reportlab.pdfbase import ttfonts
+    from reportlab.pdfgen import textobject
+    from reportlab.platypus import paragraph
+    if hasattr(textobject.PDFTextObject, "_plain_format"):
+        return
+
+    class SourceGlyph(ttfonts.ShapeData):         # same tuple + .src = the letters of this glyph
+        src = None
+
+    shape = ttfonts.shapeFragWord
+
+    def shape_with_source(w, *a, **k):
+        new = shape(w, *a, **k)
+        if new is w:
+            return w
+        text = "".join(s for f, s in w[1:] if not hasattr(f, "cbDefn"))
+        strs = [x[1] for x in new[1:] if isinstance(x, tuple) and isinstance(x[1], ttfonts.ShapedStr)]
+        glyphs = [g for s in strs for g in s.__shapeData__]
+        starts = sorted({g.cluster for g in glyphs})
+        end = dict(zip(starts, starts[1:] + [len(text)]))
+        seen = set()
+        for s in strs:
+            data = []
+            for g in s.__shapeData__:
+                x = SourceGlyph(*g)
+                x.src = "" if g.cluster in seen else text[g.cluster:end[g.cluster]]    # first glyph has it all
+                seen.add(g.cluster)
+                data.append(x)
+            s.__shapeData__ = data
+        return new
+
+    def format_text(self, text):
+        if not isinstance(text, ttfonts.ShapedStr):
+            return self._plain_format(text)
+        out, data, raw = [], text.__shapeData__, str(text)
+        real = [ch if getattr(g, "src", None) is None else g.src for ch, g in zip(raw, data)]
+        changed = [r != ch for r, ch in zip(real, raw)]
+        i = 0
+        while i < len(raw):
+            j = i + 1
+            if changed[i]:                        # one letter with all its signs: கொ is drawn as three glyphs
+                while j < len(raw) and changed[j] and (real[j] == "" or unicodedata.category(real[j][0])[0] == "M"):
+                    j += 1
+            else:
+                while j < len(raw) and not changed[j]:
+                    j += 1
+            code = self._plain_format(text[i:j])
+            if changed[i]:
+                real_ = "".join(real[i:j])
+                code = f"/Span <</ActualText <FEFF{real_.encode('utf-16-be').hex().upper()}>>> BDC {code} EMC"
+            out.append(code)
+            i = j
+        return " ".join(out)
+
+    add_private = ttfonts.TTFont._TTFont__addPrivate
+
+    def add_private_scaled(self, name, gid, width):
+        """ReportLab stores a ligature's width in font units (2048 per em); PDF wants 1000 per em. The wrong
+        width is corrected by a backwards move, which readers take for a space inside the word."""
+        return add_private(self, name, gid, self.pdfScale(width))
+
+    ttfonts.TTFont._TTFont__addPrivate = add_private_scaled
+    textobject.PDFTextObject._plain_format = textobject.PDFTextObject._formatText
+    textobject.PDFTextObject._formatText = format_text
+    paragraph.shapeFragWord = shape_with_source
 
 
 def styles():
@@ -1183,6 +1257,17 @@ def count_toc_links(doc, body_page):
                if l.get("kind") in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED))
 
 
+def check_tamil(md_text, pdf_text):
+    """every Tamil word of the Markdown must be found in the text of the PDF (search + copy work)."""
+    words = sorted({w for w in re.findall(r"[\u0B80-\u0BFF]+", md_text) if unicodedata.category(w[0])[0] == "L"})
+    flat = re.sub(r"\s+", "", pdf_text)
+    lost = [w for w in words if w not in flat]
+    print(f"Tamil search check: {len(words) - len(lost)} of {len(words)} Tamil words found in the PDF text"
+          + (f"; NOT found: {', '.join(lost[:20])}" if lost else ""))
+    if len(lost) > 0.02 * len(words):
+        sys.exit("build stopped: Tamil text in the PDF is not searchable")
+
+
 def check_pdf(md_text, body_page):
     """Open the built PDF: page count, no placeholder text, TOC entries are links, wrapped code report.
     body_page = page of the first body heading, recorded while building."""
@@ -1200,6 +1285,7 @@ def check_pdf(md_text, body_page):
             sys.exit(f"build stopped: placeholder text in the PDF: {sorted(set(bad))}")
         if toc_links < n_head:
             sys.exit(f"build stopped: only {toc_links} TOC links for {n_head} headings")
+    check_tamil(md_text, text)
     print("PDF check: OK (no placeholders; every TOC entry is a link)")
     print_breaks()
 
