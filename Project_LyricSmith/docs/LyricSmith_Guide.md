@@ -297,7 +297,7 @@ Measured A/B (PROJECT_SCAN section 10, out\ab_expr, tamil_listen5, PallaviNeural
 
 **Seed and cache.** `seed_all(seed + chunk start sample)` before every chunk: the same input gives the same take whatever the grouping. The cache key (version 3) is in section 2.13. Cached takes live in `out\cache\svc\<2>\<key>.wav`.
 
-**Clarity check + retry** (worker, whisper-small on CPU). Per lyric line: English WER > 0.25 -> retry; Tamil (no `--svc-asr-max`): the dry WORLD line is transcribed too, `loss = min(err, 1) - base`, retry when loss > 0.20; skipped when the WORLD line itself has CER > 0.85 (garbage baseline). The retry converts that line alone with the next preset's steps (25 -> 30; at 30: same steps, seed + 7919), spliced in with an equal-power crossfade, **kept only if its error drops**. Total retry time is capped by `--svc-retry-budget-s` (180 s). Example of why: run `tamilC` spent {{run.tamilC.retry_s}} s on {{run.tamilC.retries}} retries before the budget existed.
+**Clarity check + retry** (worker, whisper-small on CPU). Per lyric line: English WER > 0.25 -> retry; Tamil (no `--svc-asr-max`): the dry WORLD line is transcribed too, `loss = min(err, 1) - min(base, 1)`, retry when loss > 0.20; skipped when the WORLD line itself has CER > 0.85 (garbage baseline). The retry converts that line alone with the next preset's steps (25 -> 30; at 30: same steps, seed + 7919), spliced in with an equal-power crossfade, **kept only if its error drops**. Total retry time is capped by `--svc-retry-budget-s` (180 s). Example of why: run `tamilC` spent {{run.tamilC.retry_s}} s on {{run.tamilC.retries}} retries before the budget existed.
 
 **Pitch match** (`pitch_gap.plan_match`, default on). Song centre = median MIDI of the score after `--octave`; reference centre from `NAME_info.json` (or autocorrelation of the wav).
 
@@ -580,7 +580,7 @@ What it says: the plain TTS speech is the clearest ({{ratings.abl_ta.A_tts.clear
 
 How to read it: the default (`s25_c0.9_k2`, rank {{en.s25_c0.9_k2.rank}}) is as clear as the voice before conversion and much closer to the singer, at about half the time of rank 1. A difference of one word (0.043) is not proof: the same setting can differ by a few words between runs.
 
-**Tamil settings test.** The best English settings, tried on a 4-line Tamil song (14.6 s). Here CER is untrusted in absolute terms (chapter 11). One row (`s30_c0.7_k1`, CER above 1) is a checker failure: whisper repeated itself on one line.
+**Tamil settings test.** The best English settings, tried on a 4-line Tamil song (14.6 s). Here CER is untrusted in absolute terms (chapter 11). In one row (`s30_c0.7_k1`) whisper repeated itself on one line. Each line counts at most 1.0 (= all wrong), so the row now shows {{ta.s30_c0.7_k1.err}}; without this cap it would be {{ta.s30_c0.7_k1.err_raw}}.
 
 {{table:sweep_ta_svc}}
 
@@ -597,7 +597,7 @@ What it says:
 
 - Even the clear WORLD song scores about 0.5-0.6. A good Tamil singing score with this checker would be close to the WORLD score, not close to 0.
 - With whisper-medium, SVC made the `tamilC` lines worse (+{{cmp.tamilC_medium.loss}}). This matches what the ear hears.
-- The whisper-small `tamilC` row is unusable: its "before" error is above 1 because the checker looped on some lines. That file was made before errors were capped at 1.0 per line.
+- The whisper-small `tamilC` row is weak evidence: the checker looped on a "before" line. With the cap of 1.0 per line the loss is {{cmp.tamilC_small.loss}}; without it the table would say {{cmp.tamilC_small.loss_raw}}, a false "SVC is much clearer".
 - The later run `tamilD` (pitch match one octave down, 15 steps) has a mean per-line loss of {{run.tamilD.asr_mean_loss}} in the worker's own check (whisper-small). By ear the words were still unclear. **Tamil SVC clarity is not solved.**
 
 **Speed test** (English test song, 19.11 s of audio, setting cfg 0.9 with 2 lines per piece; graphics card GTX 1650). RTF = convert seconds divided by song seconds; lower = faster.
@@ -1457,7 +1457,7 @@ One `[mm:ss.xx]` line per sung line, at its first syllable. Markup removed (`exp
 | Metric | How | Caveat |
 |---|---|---|
 | `spk_sim` | CAMPPlus embedding cosine, reference vs file (loud frames only) | Seed-VC steers with the same encoder: biased in SVC's favour. Ceiling = another piece of the same singer ({{en.ceiling.spk}}) |
-| WER (en) / CER (ta) | whisper transcript per lyric line (chunks from `job.json`) vs the score text with markup stripped; own Levenshtein; Tamil NFC, no spaces | per-line error **capped at 1.0** in means and loss (one whisper loop scored CER 7.3) |
+| WER (en) / CER (ta) | whisper transcript per lyric line (chunks from `job.json`) vs the score text with markup stripped; own Levenshtein; Tamil NFC, no spaces | per-line error **capped at 1.0** (`ERR_CAP`) in means, ranks and loss, everywhere (one whisper loop scored CER 7.3). `err_raw` / `*_raw` = without the cap. Sweep = lines weighted by length; compare and worker = plain mean of the lines. Old files: `eval_svc.py --recompute` (no models) |
 | pitch | RMVPE f0 of SVC vs WORLD on frames voiced in both: median difference (st) and % within 0.5 st | WORLD row = base |
 
 **`--compare A B --score S`**: A and B are wavs cut by the score's line times, or folders of `01.wav 02.wav ...`. Prints both error rates and `clarity_loss = B - A` per line and the mean -> `out\eval\compare_<tag>.json`. `tools/tts_lines.py` makes raw TTS lines (the ASR ceiling).
@@ -1468,7 +1468,7 @@ One `[mm:ss.xx]` line per sung line, at its first syllable. Markup removed (`exp
 |---|---|---|
 | raw TTS speech | {{cmp.tts_vs_worldB_small.err_a}} | {{cmp.tts_vs_worldB_medium.err_a}} |
 | WORLD song `tamilB` (clear by ear) | {{cmp.tts_vs_worldB_small.err_b}} | {{cmp.tts_vs_worldB_medium.err_b}} |
-| WORLD `tamilC` -> SVC `tamilC` | {{cmp.tamilC_small.err_a}} -> {{cmp.tamilC_small.err_b}} (uncapped file, invalid) | {{cmp.tamilC_medium.err_a}} -> {{cmp.tamilC_medium.err_b}} (loss {{cmp.tamilC_medium.loss}}) |
+| WORLD `tamilC` -> SVC `tamilC` | {{cmp.tamilC_small.err_a}} -> {{cmp.tamilC_small.err_b}} (loss {{cmp.tamilC_small.loss}}; uncapped {{cmp.tamilC_small.err_a_raw}} -> {{cmp.tamilC_small.err_b_raw}}) | {{cmp.tamilC_medium.err_a}} -> {{cmp.tamilC_medium.err_b}} (loss {{cmp.tamilC_medium.loss}}) |
 
 **Why absolute Tamil scores are untrusted:** a Tamil song that native ears find clear scores CER 0.5-0.6, while plain speech scores 0.1-0.2. Whisper fails on Tamil singing in general, not only on our voice. So for Tamil the worker and the guide use the **difference** to the WORLD line on the same lines with the same model, and the final judge is a native listener.
 

@@ -316,7 +316,7 @@ Source: `guide_numbers.json` `diag.final_ta.*` (from `out\diag\final_ta\stage_me
 
 - **SVC** (singing voice conversion) keeps WHAT is sung (words, notes) and changes WHO sings it. **Seed-VC** is the open model we use, given a 10-30 s sample of the target voice (`voices\NAME_ref.wav`).
 - Why more natural: it rebuilds the voice colour like a real singer's (English voice match 0.402 -> 0.736; the real singer against themself scores 0.939).
-- Why less clear for Tamil: it first turns the audio into "content" with a speech encoder that learned mostly other languages. Tamil sounds come back blurred (whisper-medium letter error 0.511 before, 0.667 after Seed-VC, same 8 lines).
+- Why less clear for Tamil: it first turns the audio into "content" with a speech encoder that learned mostly other languages. Tamil sounds come back blurred (whisper-medium letter error {{cmp.tamilC_medium.err_a}} before, {{cmp.tamilC_medium.err_b}} after Seed-VC, same 8 lines).
 - How it runs: torch lives only in `.venv_svs`. The main program writes `out\svc_work\<tag>\job.json` + `dry_world.wav`; `workers\svc_worker.py` converts and writes `result.json`. A server can keep the models loaded (`--svc-server start`).
 - Precision: **fp32** is the default for fast / balanced (8 Tamil lines: fp32 115.5 s vs fp16 379.4 s, same quality). Peak **VRAM** 2251 MB of the GTX 1650's 4096 MB.
 
@@ -354,9 +354,9 @@ Source: `guide_numbers.json` `en.*`, `cmp.tamilC_medium.*`, `run.fp16_off.*`, `r
 | Speaker similarity | voice fingerprint (CAMPPlus) vs the singer's sample, 1.0 = same voice | higher | `tools\diag_voice.py --spk`, `tools\eval_svc.py` |
 | f0 error | how far the sung pitch is from the planned note, in semitones | lower | `tools\diag_voice.py` |
 | Level jump | loudness step at a chunk join, in dB | lower | `tools\diag_voice.py` |
-| WER / CER | word / letter error of a speech recogniser (whisper) | lower | `tools\eval_svc.py` |
+| WER / CER | word / letter error of a speech recogniser (whisper); one line counts at most 1.0 | lower | `tools\eval_svc.py` |
 
-Why the ear is the final judge: whisper reads plain Tamil speech with letter error 0.121 but the clear WORLD Tamil song with 0.537 (whisper-medium). It cannot judge Tamil singing. Word DTW measures "close to speech", which is not the same as "good singing". Source: `guide_numbers.json` `cmp.tts_vs_worldB_medium.*`.
+Why the ear is the final judge: whisper reads plain Tamil speech with letter error {{cmp.tts_vs_worldB_medium.err_a}} but the clear WORLD Tamil song with {{cmp.tts_vs_worldB_medium.err_b}} (whisper-medium). It cannot judge Tamil singing. Word DTW measures "close to speech", which is not the same as "good singing". Source: `guide_numbers.json` `cmp.tts_vs_worldB_medium.*`.
 
 ### 5.2 A/B packs: how to use them
 
@@ -453,7 +453,7 @@ Owner's ear: no improvement (Tamil A/B/C). Blind ratings: **ratings pending**. D
 |---|---|---|---|---|
 | 1 | Tamil flat timing | 79.1 % of Tamil syllables at 0.5 beat; small / normal ratio 1.0 (3.6) | high (measured) | real human timing: a pattern from a real song section |
 | 2 | WORLD loses word shape | word DTW 0 -> 4.18 over the WORLD steps; bursts kept 20 % at S1 (4.2) | high (measured) | less stretch, a real singing base, or a singing model |
-| 3 | Seed-VC weak on Tamil | letter error 0.511 -> 0.667 after Seed-VC; every final-pack column below 2.3 / 5 | medium (whisper is weak on Tamil) | fine-tune on a Tamil voice; a model trained with Tamil |
+| 3 | Seed-VC weak on Tamil | letter error {{cmp.tamilC_medium.err_a}} -> {{cmp.tamilC_medium.err_b}} after Seed-VC; every final-pack column below 2.3 / 5 | medium (whisper is weak on Tamil) | fine-tune on a Tamil voice; a model trained with Tamil |
 | 4 | Speaking TTS voice as the base | every chain starts from speech, stretched 2-3x; TTS rated least natural (1.29) | medium | a sung base: own recording, or a singing synthesis model |
 | 5 | Rule melody | notes come from a simple arch rule + random wiggle (`build_score`) | low (not measured) | melody from a template or pattern, then judged by ear |
 | 6 | Noisy test reference voice `test2` | `check_recording.py`: FAIL, SNR 19.5 dB (needs 25), 24.4 s, source 1.79 % clipped | medium | own clean recording that passes the check |

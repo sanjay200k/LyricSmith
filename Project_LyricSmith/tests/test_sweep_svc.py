@@ -56,7 +56,7 @@ def test_collect_rank_rule():
     assert ceil == 0.94 and world["err"] == 0.13
     r = sv.rank(list(by.values()))
     assert [e["name"] for e in r] == ["s30_c0.5_k1", "s25_c0.5_k1", "s15_c0.7_k1"]   # tie on err -> speaker
-    assert r[0]["passes"] and not r[2]["passes"] and r[2]["err_raw"] == 0.30
+    assert r[0]["passes"] and not r[2]["passes"] and r[2]["err_ungated"] == 0.30
     t = sv.table(r, world, ceil)
     assert "PASS" in t[2] and "ceiling" in t[-1]
     shutil.rmtree(d)
@@ -108,6 +108,16 @@ def test_test_set_word_counts():
         with open(os.path.join(data, name), encoding="utf-8") as f:
             words = [w for ln in f for w in ev.strip_markup(ln).split()]
         assert len(words) == want, (name, len(words))
+
+
+def test_report_shows_uncapped_error_and_marks_old_rows():
+    st = lambda n: {"name": n, "steps": 15, "cfg_rate": 0.7, "chunk_lines": 1}
+    rows = [{"kind": "svc", "err": 0.8, "err_raw": 2.3, "error_cap": 1.0, "spk_sim": 0.6, "err_name": "CER", "setting": st("a")},
+            {"kind": "svc", "err": 0.9, "error_cap": "not recomputed", "spk_sim": 0.6, "err_name": "CER", "setting": st("b")}]
+    by, world, ceil = sv.collect({"rows": rows}, tempfile.gettempdir())
+    t = sv.table(sv.rank(list(by.values())), world, ceil)
+    assert "CER uncapped" in t[0] and "| 0.800 |" in t[2] and "| 2.300 |" in t[2]
+    assert "not recomputed" in t[3]
 
 
 if __name__ == "__main__":

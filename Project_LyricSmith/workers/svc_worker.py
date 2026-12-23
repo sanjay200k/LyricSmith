@@ -574,11 +574,11 @@ def asr_retry(job, eng, y, sr, out, steps0, seed, warns, tmp, asr=None, cache=No
         warns.append(f"ASR check stopped: {type(e).__name__}: {e}")
         state["stopped"] = f"{type(e).__name__}: {e}"
     rows = state["rows"]
-    losses = [r["loss"] for r in rows if r.get("loss") is not None]
+    m = ev.asr_means(rows) or {}                          # capped at 1.0 per line, *_raw = without the cap
     rep = {"enabled": True, "engine": "whisper-" + job.get("asr_model", "small"), "device": job.get("asr_device", "cpu"),
            "retry_steps": rq["steps"], "lines": rows, "retries": state["retries"], "kept": state["kept"],
-           "mean_err": round(float(np.mean([r["err"] for r in rows])), 3) if rows else None,
-           "mean_loss": round(float(np.mean(losses)), 3) if losses else None,
+           "mean_err": m.get("mean_err"), "mean_loss": m.get("mean_loss"),
+           "mean_err_raw": m.get("mean_err_raw"), "mean_loss_raw": m.get("mean_loss_raw"),
            "budget_s": job.get("retry_budget_s"), "budget_hit": bool(state.get("budget_hit")),
            "seconds": round(time.time() - t0, 1)}
     if state.get("stopped"):
@@ -610,7 +610,7 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
         if lang in LOSS_MAX and job.get("asr_max") is None:   # relative mode: judge vs the WORLD input
             base = metric(ref, transcribe(to16(y[i:j], sr), lang))
             lim = float(job.get("asr_loss_max", LOSS_MAX[lang]))
-            loss = min(err, 1.0) - base                 # cap: a hallucination loop can score CER 7+
+            loss = min(err, ev.ERR_CAP) - min(base, ev.ERR_CAP)   # a whisper loop can score CER 7+, on both sides
             row.update(base_err=round(base, 3), loss=round(loss, 3), limit=lim, mode="loss")
             if base > BASE_BAD:
                 row["skip_reason"] = "baseline_bad"
@@ -636,7 +636,7 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
             err2 = metric(ref, hyp2)
             row.update(retried=True, retry_steps=rq["steps"], hyp_retry=hyp2, err_retry=round(err2, 3))
             if base is not None:
-                row["loss_retry"] = round(min(err2, 1.0) - base, 3)
+                row["loss_retry"] = round(min(err2, ev.ERR_CAP) - min(base, ev.ERR_CAP), 3)
             if err2 < err and st.get("gate") is not None and not st["gate"](take, i, j):
                 row["gate_rejected"] = True              # clearer but a different voice: first take stays
             elif err2 < err:
@@ -644,7 +644,7 @@ def _asr_lines(job, eng, y, sr, lines, sc, transcribe, rq, seed, warns, tmp, ev,
                              else splice(out, i, j, take, sr))
                 row["kept"] = True
                 st["kept"] += 1
-            what = f"loss {min(err, 1.0) - base:+.2f}" if base is not None else f"err {err:.2f}"
+            what = f"loss {row['loss']:+.2f}" if base is not None else f"err {err:.2f}"
             spent += clock() - t_r
             print(f"ASR line {k + 1}: {what} > {lim:.2f} -> retry {rq['steps']} steps: err {err2:.2f} "
                   f"({'kept' if row['kept'] else 'dropped, first take stays'})", flush=True)

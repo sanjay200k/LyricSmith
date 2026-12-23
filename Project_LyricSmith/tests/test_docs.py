@@ -336,6 +336,18 @@ def test_tamil_text_layer():
     assert hits and hits[0].width > 5
 
 
+# ---------- 12: worker numbers of old renders are capped too ----------
+def test_run_numbers_use_the_error_cap():
+    with fake_root() as (d, _):
+        def res(tag, asr):
+            write(os.path.join(d, "out", "svc_work", tag, "result.json"), json.dumps({"seconds": 1.0, "asr": asr}))
+        res("t1", {"mean_err": 0.5, "mean_loss": -4.1, "kept": 0, "lines": [{"err": 0.4, "base_err": 4.5}]})
+        res("t2", {"mean_err": 0.5, "mean_loss": -4.1, "kept": 0})
+        (n, _), _ = quiet(bg.collect_numbers)
+    assert n["run.t1.asr_mean_loss"] == "-0.600" and n["run.t1.asr_mean_loss_raw"] == "-4.100"
+    assert n["run.t2.asr_mean_loss"] == "not recomputed"
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

@@ -21,6 +21,8 @@ Steps: 1) draw 7 flowcharts with matplotlib -> docs/img/*.png
 import datetime, glob, json, os, re, shutil, subprocess, sys, unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+from eval_svc import asr_means   # the one error cap (ERR_CAP); numpy only
 import guide_gen as gg   # generated tables: flags, tools, tests, files, ratings, results (docs/guide_gen.py)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -88,7 +90,7 @@ def collect_numbers():
             key = ("world" if name.startswith("dry WORLD") else "ceiling" if name.startswith("ceiling")
                    else name)
             err_col = "WER gated" if "WER gated" in r else "CER gated"
-            for col, short in ((err_col, "err"), ("speaker gated", "spk"), ("% of ceiling", "pct"),
+            for col, short in ((err_col, "err"), (err_col.replace("gated", "uncapped"), "err_raw"), ("speaker gated", "spk"), ("% of ceiling", "pct"),
                                ("pitch in 0.5 st", "pitch"), ("convert s", "convert_s"), ("#", "rank")):
                 v = r.get(col, "-")
                 if v not in ("-", ""):
@@ -128,9 +130,14 @@ def collect_numbers():
             if d.get(k) is not None:
                 n[f"run.{tag}.{k}"] = _f(d[k], 1) if isinstance(d[k], float) else str(d[k])
         a = d.get("asr") or {}
-        for k in ("mean_err", "mean_loss", "kept"):
-            if a.get(k) is not None:
-                n[f"run.{tag}.asr_{k}"] = _f(a[k])
+        if a.get("kept") is not None:
+            n[f"run.{tag}.asr_kept"] = _f(a["kept"])
+        means = asr_means(a.get("lines"))              # from the lines: old renders stored uncapped means
+        for k in ("mean_err", "mean_loss"):
+            if means and means[k] is not None:
+                n[f"run.{tag}.asr_{k}"], n[f"run.{tag}.asr_{k}_raw"] = _f(means[k]), _f(means[k + "_raw"])
+            elif not means and a.get(k) is not None:
+                n[f"run.{tag}.asr_{k}"] = "not recomputed"
     for p in sorted(glob.glob(os.path.join(ROOT, "out", "diag", "*", "stage_means.json"))):
         with open(p, encoding="utf-8") as f:        # tools/diag_stages.py (stage diagnosis, 2026-12-10)
             d = json.load(f)
@@ -213,10 +220,10 @@ def make_tables(tables):
         if rows:
             err = "WER gated" if "WER gated" in rows[0] else "CER gated"
             label = err.split()[0]
-            body = [[r["#"], f"`{r['setting']}`", r[err], r["speaker gated"], r["% of ceiling"],
+            body = [[r["#"], f"`{r['setting']}`", r[err], r.get(label + " uncapped", "-"), r["speaker gated"], r["% of ceiling"],
                      r["pitch in 0.5 st"], r["convert s"]] + ([r["close match"]] if song == "en_svc" else [])
                     for r in rows]
-            out[f"sweep_{song}"] = md_table(["#", "setting", f"{label} (lower = clearer)", "voice match",
+            out[f"sweep_{song}"] = md_table(["#", "setting", f"{label} (lower = clearer)", f"{label} uncapped", "voice match",
                                              "% of real singer", "melody kept %", "convert s"]
                                             + (["close match"] if song == "en_svc" else []), body)
     for tag in ("final_ta", "final_en"):

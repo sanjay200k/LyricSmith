@@ -239,14 +239,16 @@ def collect(ev, song_root):
         e = by.setdefault(st.get("run", st["name"]), dict(st))
         e["err_name"] = r["err_name"]
         if r["kind"] == "svc":
-            e["err_raw"], e["spk_raw"] = r["err"], r["spk_sim"]
+            e["err_ungated"], e["spk_ungated"], e["_un"] = r["err"], r["spk_sim"], r
         else:
-            e["err"], e["spk"] = r["err"], r["spk_sim"]
+            e["err"], e["spk"], e["err_raw"], e["cap"] = r["err"], r["spk_sim"], r.get("err_raw"), r.get("error_cap")
             p = r.get("pitch")
             e["pitch_in"] = p.get("within_pct") if isinstance(p, dict) else None
             e["err_lines"] = r.get("err_per_line")
     for name, e in by.items():
-        e.setdefault("err", e.get("err_raw")); e.setdefault("spk", e.get("spk_raw"))
+        un = e.pop("_un", {})                        # no gated row: use the one before the pause gate
+        e.setdefault("err", e.get("err_ungated")); e.setdefault("spk", e.get("spk_ungated"))
+        e.setdefault("err_raw", un.get("err_raw")); e.setdefault("cap", un.get("error_cap"))
         rp = os.path.join(song_root, name, "result.json")
         e["convert_s"] = load_json(rp).get("convert_s") if os.path.isfile(rp) else None
         jp = os.path.join(song_root, name, "job.json")
@@ -311,21 +313,23 @@ def rank(rows):
 def table(ranked, world, ceiling):
     en = ranked and ranked[0].get("err_name") == "WER"
     name = ranked[0]["err_name"] if ranked else "WER"
-    out = [f"| # | setting | steps | cfg | lines/chunk | {name} gated | {name} raw | speaker gated | % of ceiling "
+    out = [f"| # | setting | steps | cfg | lines/chunk | {name} gated | {name} before gate | {name} uncapped | speaker gated | % of ceiling "
            f"| pitch in 0.5 st | convert s | close match |",
-           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for i, e in enumerate(ranked, 1):
+        raw = "not recomputed" if e.get("err_raw") is None else f"{e['err_raw']:.3f}"
         pc = f"{100 * e['spk'] / ceiling:.0f}%" if ceiling else "-"
         ok = ("PASS" if e["passes"] else "no") if en else "n/a (CER)"
         out.append(f"| {i} | {e['name']} | {e['steps']} | {e['cfg_rate']} | {e['chunk_lines']} | {e['err']:.3f} | "
-                   f"{e.get('err_raw', float('nan')):.3f} | {e['spk']:.3f} | {pc} | {e.get('pitch_in') or '-'} | "
+                   f"{e.get('err_ungated', float('nan')):.3f} | {raw} | {e['spk']:.3f} | {pc} | {e.get('pitch_in') or '-'} | "
                    f"{e['convert_s']} | {ok} |")
     if world:
         pc = f"{100 * world['spk_sim'] / ceiling:.0f}%" if ceiling else "-"
-        out.append(f"| - | dry WORLD (base) | - | - | - | {world['err']:.3f} | - | {world['spk_sim']:.3f} | "
+        out.append(f"| - | dry WORLD (base) | - | - | - | {world['err']:.3f} | - | "
+                   + ("-" if world.get("err_raw") is None else f"{world['err_raw']:.3f}") + f" | {world['spk_sim']:.3f} | "
                    f"{pc} | base | - | - |")
     if ceiling:
-        out.append(f"| - | ceiling: candidate 2 | - | - | - | - | - | {ceiling:.3f} | 100% | - | - | - |")
+        out.append(f"| - | ceiling: candidate 2 | - | - | - | - | - | - | {ceiling:.3f} | 100% | - | - | - |")
     return out
 
 
@@ -355,7 +359,8 @@ def cmd_report(a):
     lines = [f"# Seed-VC sweep: {a.song} ({ev.get('date')})", "",
              f"Rank: clarity (gated {ranked[0]['err_name'] if ranked else 'WER'}) -> speaker -> time. "
              f"Close match: WER <= {MAX_ERR} and speaker >= {MIN_SPK}. length-adjust fixed 1.0. "
-             "Gated = after the renderer's pause gate. Speaker = CAMPPlus cosine (biased toward SVC).", ""]
+             "Gated = after the renderer's pause gate. Each line's error is capped at 1.0 (ERR_CAP); "
+             "uncapped = without the cap. Speaker = CAMPPlus cosine (biased toward SVC).", ""]
     lines += table(ranked, world, ceiling)
     lines += ["", "## Best 3"]
     for i, e in enumerate(ranked[:3], 1):

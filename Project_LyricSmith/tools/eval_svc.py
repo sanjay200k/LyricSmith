@@ -6,7 +6,10 @@
         [--extra voices\\test2_candidates\\2.wav] [--ref PATH] [--lang auto|en|ta] [--device auto|cuda|cpu]
         [--asr-model small|medium]
    .venv_svs\\Scripts\\python.exe tools\\eval_svc.py --compare WORLD.wav SVC.wav --score score.json --tag T
-        (A, B = wav files cut by the score's line times, or folders of 01.wav 02.wav .. one per line;
+   python tools\\eval_svc.py --recompute [--score score.json]
+        (no models, any venv: old eval_*.json / compare_*.json in --out-dir get the 1.0 error cap from the
+         transcripts stored in them; files without transcripts are marked "not recomputed")
+        (--compare: A, B = wav files cut by the score's line times, or folders of 01.wav 02.wav .. one per line;
          prints CER/WER of both and clarity_loss = B - A per line + mean -> out/eval/compare_T.json)
 
 Per --job (job.json written by renderers/svc.py) two rows are scored:
@@ -20,6 +23,8 @@ Metrics
            number is biased in SVC's favour. Use it to compare, not as "what ears hear".
   WER/CER  whisper-small transcript per lyric line (chunks from job.json) vs the score text
            (markup removed). English -> WER (words), Tamil -> CER (letters, no spaces).
+           err = edits per line, each line capped at 1.0 (ERR_CAP), / all words or letters;
+           err_raw = the same without the cap.
   pitch    RMVPE f0 of svc vs world, frames voiced in both: median difference (st) and
            % of frames within 0.5 st. The world row is the base.
 Writes out/eval/eval_<tag>.json.
@@ -127,6 +132,29 @@ def mean(xs):
 ERR_CAP = 1.0     # one whisper hallucination loop can score CER 7+: cap a line at 1.0 (= all wrong)
 
 
+def capped_error(refs, hyps, norm, cap=ERR_CAP):
+    """whole-song error from per-line transcripts -> (err, err_raw). Each line's error is capped at `cap`,
+    then lines are averaged by their length (words or letters). Without a line above the cap both are
+    edits / length of the whole text. norm = norm_words (WER) or norm_chars (CER)."""
+    n_all = capped = raw = 0
+    for r, h in zip(refs, list(hyps) + [""] * (len(refs) - len(hyps))):
+        a = norm(r)
+        d = edit_distance(a, norm(h))
+        n_all += len(a); raw += d; capped += min(d, cap * len(a))
+    return (round(capped / n_all, 3), round(raw / n_all, 3)) if n_all else (None, None)
+
+
+def asr_means(rows, cap=ERR_CAP):
+    """means of the worker's per-line check (rows with err and, for Tamil, base_err): both sides capped,
+    because whisper can loop on the WORLD line as well. *_raw = without the cap. None without rows."""
+    if not rows:
+        return None
+    pairs = [(r["err"], r["base_err"]) for r in rows if r.get("base_err") is not None]
+    return {"mean_err": mean(min(r["err"], cap) for r in rows), "mean_err_raw": mean(r["err"] for r in rows),
+            "mean_loss": mean(min(e, cap) - min(b, cap) for e, b in pairs),
+            "mean_loss_raw": mean(e - b for e, b in pairs)}
+
+
 def compare_rows(texts, hyps_a, hyps_b, metric, cap=ERR_CAP):
     """per-line error of A (baseline) and B (capped at `cap`) + clarity_loss; -> (rows, summary).
     raw_a / raw_b keep the uncapped values."""
@@ -138,7 +166,49 @@ def compare_rows(texts, hyps_a, hyps_b, metric, cap=ERR_CAP):
                      "raw_a": ra, "raw_b": rb, "loss": clarity_loss(eb, ea)})
     summ = {"err_a": mean(r["err_a"] for r in rows), "err_b": mean(r["err_b"] for r in rows)}
     summ["loss"] = clarity_loss(summ["err_b"], summ["err_a"])
+    summ["err_a_raw"], summ["err_b_raw"] = mean(r["raw_a"] for r in rows), mean(r["raw_b"] for r in rows)
+    summ["loss_raw"] = clarity_loss(summ["err_b_raw"], summ["err_a_raw"])
     return rows, summ
+
+
+NOT_RECOMPUTED = "not recomputed"
+
+
+def recompute(folder, score_paths):
+    """apply ERR_CAP to old eval_*.json / compare_*.json from the transcripts stored in them (no audio, no
+    models). The line texts of an eval row come from the score file whose text is exactly the row's
+    ref_text. Without transcripts or score the numbers stay and error_cap = "not recomputed"."""
+    texts = {}
+    for p in score_paths:
+        try:
+            lines = score_lines(p)
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+        texts.setdefault(" ".join(lines), lines)
+    for p in sorted(glob.glob(os.path.join(folder, "eval_*.json")) + glob.glob(os.path.join(folder, "compare_*.json"))):
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        done = left = 0
+        if "summary" in d:
+            L = d["lines"]
+            if L and all("hyp_a" in r and "hyp_b" in r for r in L):
+                d["lines"], d["summary"] = compare_rows([r["text"] for r in L], [r["hyp_a"] for r in L],
+                                                        [r["hyp_b"] for r in L], cer if d["lang"] == "ta" else wer)
+                d["error_cap"] = ERR_CAP; done = len(L)
+            else:
+                d["error_cap"] = NOT_RECOMPUTED; left = len(L)
+        for r in d.get("rows", []):
+            if r.get("err") is None:
+                continue
+            refs = texts.get(r.get("ref_text"))
+            if refs is None or len(r.get("hyp_lines") or []) != len(refs):
+                r["error_cap"] = NOT_RECOMPUTED; left += 1
+                continue
+            r["err"], r["err_raw"] = capped_error(refs, r["hyp_lines"], norm_chars if r["lang"] == "ta" else norm_words)
+            r["error_cap"] = ERR_CAP; done += 1
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        print(f"{os.path.basename(p)}: {done} row(s) recomputed" + (f", {left} {NOT_RECOMPUTED}" if left else ""))
 
 
 def cosine(a, b):
@@ -304,6 +374,7 @@ def eval_job(M, job_path, score_path, ref_emb, lang_opt):
     lang = lang_guess(ref_text) if lang_opt == "auto" else lang_opt
     metric = cer if lang == "ta" else wer
     name = os.path.basename(os.path.dirname(os.path.abspath(job_path)))
+    norm = norm_chars if lang == "ta" else norm_words
     rows, f0_world = [], None
     memo = getattr(M, "memo", None)
     if memo is None:
@@ -321,10 +392,11 @@ def eval_job(M, job_path, score_path, ref_emb, lang_opt):
                               for c in chunk_audio(y, tchunks)], M.pitch(y), M.embed(y))
         dur, hyps, f0, emb = memo[mk]
         hyp = " ".join(h for h in hyps if h)
+        err, err_raw = capped_error(lines, hyps, norm)
         row = {"file": f"{name}/{os.path.basename(path)}", "path": path, "kind": kind, "lang": lang,
                "setting": job.get("setting"),
                "spk_sim": round(cosine(ref_emb, emb), 4),
-               "err_name": "CER" if lang == "ta" else "WER", "err": round(metric(ref_text, hyp), 3),
+               "err_name": "CER" if lang == "ta" else "WER", "err": err, "err_raw": err_raw, "error_cap": ERR_CAP,
                "err_per_line": [round(metric(r, h), 3) for r, h in zip(lines, hyps)],
                "ref_text": ref_text, "hyp_text": hyp, "hyp_lines": hyps, "dur_s": round(dur, 2)}
         if kind == "world":
@@ -416,7 +488,12 @@ def main(argv=None):
                          "of both + clarity_loss = B - A (A = baseline, e.g. the WORLD render)")
     ap.add_argument("--sweep", help="folder of sweep settings (tools/sweep_svc.py): adds every */job.json "
                                     "with the single --score given")
+    ap.add_argument("--recompute", action="store_true",
+                    help="no models: apply the 1.0 error cap to the old eval_*.json / compare_*.json in --out-dir")
     a = ap.parse_args(argv)
+    if a.recompute:
+        recompute(a.out_dir, a.score or sorted(glob.glob(os.path.join(ROOT, "out", "**", "score_*.json"), recursive=True)))
+        return 0
     if a.compare:
         if len(a.score) != 1:
             ap.error("--compare needs exactly one --score (line times + text)")

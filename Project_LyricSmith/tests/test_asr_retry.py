@@ -229,6 +229,15 @@ def test_renderer_job_has_seed_and_asr_keys():
     assert (j["seed"], j["asr_retry"], j["asr_max"]) == (5, False, 0.4) and j["retry_budget_s"] == 180.0
 
 
+def test_looping_baseline_does_not_swamp_the_mean():
+    """v3.10: whisper loops on the WORLD line (CER > 1): the loss is capped on both sides, no retry as before."""
+    asr = scripted_asr(["அம்மா வர", "அம்மா வா" * 6, "பாடு", "பாடு", "நிலா", "நிலா"])
+    res = sw.run_seedvc_lib(job(lines=TA), TMP, engine=FakeSeedVC(), asr=asr)
+    a = res["asr"]
+    assert a["lines"][0]["base_err"] > 4 and -1.0 <= a["lines"][0]["loss"] < 0 and res["retries"] == 0
+    assert a["mean_loss"] >= -0.34 and a["mean_loss_raw"] < -1 and a["mean_err_raw"] == a["mean_err"]
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

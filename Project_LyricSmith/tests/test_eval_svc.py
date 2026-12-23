@@ -103,6 +103,56 @@ def test_whisper_model_names():
     assert ev.WHISPER_MODELS["small"] == ev.WHISPER and ev.WHISPER_MODELS["medium"].endswith("whisper-medium")
 
 
+# ---------- v3.10: one error cap everywhere ----------
+def test_capped_error_weights_lines_by_length():
+    err, raw = ev.capped_error(["a b c d", "e f"], ["a b c x", "e f"], ev.norm_words)
+    assert err == raw == round(1 / 6, 3)                       # no line above 1: same as edits / all words
+    err, raw = ev.capped_error(["வா", "நிலா"], ["வா" * 8, "நிலா"], ev.norm_chars)
+    n1, n2 = len(ev.norm_chars("வா")), len(ev.norm_chars("நிலா"))
+    assert err == round(n1 / (n1 + n2), 3) and raw == round(7 * n1 / (n1 + n2), 3)
+    assert ev.capped_error([], [], ev.norm_words) == (None, None)
+
+
+def test_compare_summary_keeps_raw_values():
+    _, s = ev.compare_rows(["வா", "நீ"], ["வா" * 8, "நீ"], ["வா", "நீ"], ev.cer)
+    assert s["err_a"] == 0.5 and s["loss"] == -0.5 and s["err_a_raw"] == 3.5 and s["loss_raw"] == -3.5
+
+
+def test_asr_means_caps_both_sides():
+    m = ev.asr_means([{"err": 0.4, "base_err": 4.5}, {"err": 7.0, "base_err": 0.5}, {"err": 0.2, "base_err": 0.2}])
+    assert m["mean_err"] == 0.533 and m["mean_err_raw"] == 2.533
+    assert m["mean_loss"] == round((-0.6 + 0.5 + 0.0) / 3, 3) and m["mean_loss_raw"] == 0.8
+    assert ev.asr_means([{"err": 0.1}])["mean_loss"] is None and ev.asr_means([]) is None
+
+
+def test_recompute_old_reports_from_disk():
+    import json, shutil, tempfile
+    d = tempfile.mkdtemp()
+    try:
+        sc = os.path.join(d, "score_x.json")
+        lines = ["வா", "நிலா"]
+        json.dump([{"text": t, "syllables": [{"start_s": 0, "dur_s": 1}]} for t in lines], open(sc, "w", encoding="utf-8"))
+        row = {"kind": "svc", "lang": "ta", "err": 9.9, "ref_text": " ".join(lines), "hyp_lines": ["வா" * 8, "நிலா"]}
+        no_ref = dict(row, ref_text="வேறு", err=2.0)
+        json.dump({"rows": [row, no_ref, {"kind": "extra", "err": None}]}, open(os.path.join(d, "eval_t.json"), "w"))
+        json.dump({"lang": "ta", "summary": {"err_a": 3.5}, "lines": [
+            {"text": "வா", "hyp_a": "வா" * 8, "hyp_b": "வா"}, {"text": "நீ", "hyp_a": "நீ", "hyp_b": "நீ"}]},
+            open(os.path.join(d, "compare_c.json"), "w"))
+        json.dump({"lang": "ta", "summary": {"err_a": 3.5}, "lines": [{"text": "வா"}]},
+                  open(os.path.join(d, "compare_old.json"), "w"))
+        for _ in range(2):                                     # a second run changes nothing
+            ev.recompute(d, [sc])
+            r = json.load(open(os.path.join(d, "eval_t.json"), encoding="utf-8"))["rows"]
+            assert r[0]["err"] < 1 and r[0]["err_raw"] > 1 and r[0]["error_cap"] == 1.0
+            assert r[1]["err"] == 2.0 and r[1]["error_cap"] == "not recomputed" and "error_cap" not in r[2]
+            c = json.load(open(os.path.join(d, "compare_c.json"), encoding="utf-8"))
+            assert c["summary"]["err_a"] == 0.5 and c["summary"]["err_a_raw"] == 3.5 and c["error_cap"] == 1.0
+            o = json.load(open(os.path.join(d, "compare_old.json"), encoding="utf-8"))
+            assert o["summary"] == {"err_a": 3.5} and o["error_cap"] == "not recomputed"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
