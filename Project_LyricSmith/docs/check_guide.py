@@ -68,9 +68,22 @@ def expanded_guide():
     return bg.expand_numbers(md, nums, tables)
 
 
+FLAG_TITLE = "Every flag of sing_world.py"
+
+
+def section(md, title):
+    """text of the ### section with this title, whatever its number is; None if there is none."""
+    m = re.search(r"^###[ \t]+(?:[\w.]+[ \t]+)?" + re.escape(title) + r"[ \t]*$(.*?)(?=^#{1,3} |\Z)",
+                  md.replace("`sing_world.py`", "sing_world.py"), re.M | re.S)
+    return m.group(1) if m else None
+
+
 def check_flags(md):
     want = gg.help_flags()
-    table = md.split("### 15.1 ", 1)[1].split("\n### ", 1)[0]
+    table = section(md, FLAG_TITLE)
+    if table is None:
+        fail("flags", f"no heading '### N.M {FLAG_TITLE}' in the guide, so the flag table cannot be checked")
+        return
     got = {f for ln in table.splitlines() if ln.startswith("| `--") for f in re.findall(r"`(--[a-z0-9-]+)`", ln.split(" | ")[0])}
     if want != got:
         fail("flags", f"table vs --help differ: only in help {sorted(want - got)}, only in table {sorted(got - want)}")
