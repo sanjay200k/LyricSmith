@@ -1154,6 +1154,22 @@ def headings(md_text):
     return out
 
 
+def cover_parts(md_text):
+    """one cover line per "# Part N - ..." heading: its chapter range and chapter titles ("## N. ...")."""
+    parts = []
+    for level, title in headings(md_text):
+        if level == 1 and re.match(r"part \d", title, re.I):
+            parts.append((title, []))
+        elif level == 2 and parts:
+            parts[-1][1].append(title)
+    out = []
+    for title, chapters in parts:
+        num = [m.groups() for m in (re.match(r"(\d+)\.\s+(.*)", c) for c in chapters) if m]
+        rng = "" if not num else (f" (chapter {num[0][0]})" if len(num) == 1 else f" (chapters {num[0][0]}-{num[-1][0]})")
+        out.append(f"<b>{esc(title)}</b>{rng}: " + esc(", ".join(t for _, t in num)) + ".")
+    return out
+
+
 def count_headings(md_text):
     """headings that get a TOC entry (levels 1-3, minus the document title on the cover)."""
     return sum(1 for level, _ in headings(md_text) if level <= 3) - 1
@@ -1268,11 +1284,7 @@ def build():
              Paragraph(f"Date: {today}", S["coversub"]),
              Paragraph(f"Code: git <font face='Mono'>{h}</font> (branch {branch})", S["coversub"]),
              Spacer(1, 14),
-             Paragraph("<b>Part 1 - For everyone</b> (chapters 1-10, plain English): summary, how it works, "
-                       "what changed, what was upgraded, why Tamil is hard, results, how to run, recording, "
-                       "judging by ear, problems and fixes.", S["body"]),
-             Paragraph("<b>Part 2 - Reference</b> (chapters 11-15): status and limits, roadmap, safety, glossary, "
-                       "and the appendix (every flag, tool, test and code file, generated from the code).", S["body"]),
+             *[Paragraph(t, S["body"]) for t in cover_parts(md_text)],
              Spacer(1, 8),
              Paragraph("Commands: a long command is broken at a space and the line ends with a backtick "
                        "(<font face='Mono'>`</font>); PowerShell reads it as one command, so you can copy it "
