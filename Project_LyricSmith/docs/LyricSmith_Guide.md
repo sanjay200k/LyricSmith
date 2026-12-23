@@ -824,7 +824,7 @@ If the browser named it `ab (1).csv`, use that name in the quotes: `Copy-Item "$
 
 ```
 .venv311\Scripts\python.exe tools\diag_stages.py --lang ta --base final_ta_B --extra D=final_ta_D
-.venv311\Scripts\python.exe tools\diag_voice.py --packs final_ta --spk
+.venv311\Scripts\python.exe tools\diag_voice.py --packs focus_ta focus_en focus_ta2 final_ta pattern_xfer --spk
 .venv311\Scripts\python.exe tools\voice_check.py --pack final_ta --spk
 .venv311\Scripts\python.exe tools\debug_onsets.py --words சிரிப்பு
 ```
@@ -1778,7 +1778,7 @@ Rating:
 **Status 2026-12-11 (v3.9).**
 - The pattern changed the timing: Tamil syllable length spread {{xfer.A.syl_dur_std_ms}} ms (A) -> {{xfer.B.syl_dur_std_ms}} ms (B).
 - The English demo pattern made small words shorter: {{xfer.D.small_under_180_pct}} % (D) -> {{xfer.E.small_under_180_pct}} % (E) under 180 ms.
-- English columns D-F: pitch error {{p0.pattern_xfer.D.f0err}} / {{p0.pattern_xfer.E.f0err}} / {{p0.pattern_xfer.F.f0err}} st against the score (rendered with `--octave -1`). Cause **not checked**; it may be the diagnosis, not the song.
+- English columns D-F: pitch error {{p0.pattern_xfer.D.f0err}} / {{p0.pattern_xfer.E.f0err}} / {{p0.pattern_xfer.F.f0err}} st against their own score. The songs were right: guide v3.9 showed about 12-14 st here because `diag_voice.py` compared every column with column B, which is the Tamil song in this pack. Since v3.10 each column is compared with its own score, moved by its own `--octave` and pitch match.
 - The demo pattern is synthetic, so this does not show that pattern transfer is useless. Next: a hand pattern (source C) of 4 lines from a real song section you own, in a new blind pack.
 
 **Copyright rule.**

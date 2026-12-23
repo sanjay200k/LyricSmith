@@ -271,7 +271,7 @@ What the pack measured (hidden metrics, `out\ab\pattern_xfer\key.json` + `out\di
 
 - The pattern did change the timing: Tamil spread 146 -> 221 ms. The columns differ as audio (`pack_columns.csv`).
 - The English demo pattern made small words SHORTER (77.8 % -> 100 % under 180 ms). So the demo pattern is not a good English example.
-- English columns D-F show about 12 semitones of pitch error against the score in the diagnosis (rendered with octave -1). **Cause not checked**; it may be the diagnosis, not the song.
+- English columns D-F sing the right notes: pitch error {{p0.pattern_xfer.D.f0err}} / {{p0.pattern_xfer.E.f0err}} / {{p0.pattern_xfer.F.f0err}} semitones. An earlier version of this page said about 12. That was a bug in the diagnosis tool: it compared the English columns with the notes of the Tamil song.
 
 This does **not** prove pattern transfer is useless. The demo pattern is synthetic (hand-made, not from a real song). Possible reasons, each **not proven**:
 

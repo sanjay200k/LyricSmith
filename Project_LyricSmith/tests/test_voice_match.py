@@ -3,7 +3,7 @@ Synthetic tones only, no model (the CAMPPlus pick is replaced by a fake). Runs i
 
    .venv311\\Scripts\\python.exe tests\\test_voice_match.py
 """
-import json, os, sys, tempfile, traceback
+import json, os, shutil, sys, tempfile, traceback
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -121,6 +121,40 @@ def test_main_has_auto_pitch_flag():
     assert 'add_argument("--auto-pitch"' in src and "pg.gap_report(" in src
     src = open(os.path.join(ROOT, "tools", "prepare_voice.py"), encoding="utf-8").read()
     assert 'add_argument("--no-spk-pick"' in src
+
+
+def test_diag_pitch_error_uses_the_columns_own_plan():
+    """v3.10: a column of another song / octave must not be judged by column B (pattern_xfer D-F: 12 st off)."""
+    import diag_voice as dv
+    line = lambda *n: {"syllables": [{"note": x, "dur_s": d, "gate": g} for x, d, g in n]}
+    ln = line((62, 1.0, 1.0), (64, 0.2, 0.5), (57, 0.4, 1.0))
+    assert abs(dv.line_plan_hz(ln, 0, 0.0) - 293.66) < 0.1                       # D4 = longest sung note
+    assert abs(dv.line_plan_hz(ln, -1, 0.0) - 146.83) < 0.1 and abs(dv.line_plan_hz(ln, 0, -12.0) - 146.83) < 0.1
+    assert dv.line_plan_hz(ln, None, 0.0) is None and dv.f0_error(146.0, None) is None
+    tmp = tempfile.mkdtemp()
+    try:
+        for tag, note, octave in (("p_B", 74, 0), ("p_D", 62, -1), ("p_E", 62, None)):
+            os.makedirs(os.path.join(tmp, "out", "svc_work", tag)); os.makedirs(os.path.join(tmp, "out", tag))
+            for rel, obj in ((f"out/svc_work/{tag}/render.json", {"octave": octave, "semitone": 0.0}),
+                             (f"out/svc_work/{tag}/result.json", {"chunks": []}),
+                             (f"out/{tag}/score_{tag}.json", [line((note, 1.0, 1.0))])):
+                with open(os.path.join(tmp, rel), "w") as f:
+                    json.dump(obj, f)
+        old = (dv.ROOT, dv.WORK, dv.vc.check_render, dv.jb.read_wav_mono, dv.median_f0)
+        sung = {"p_B": 587.3, "p_D": 146.8, "p_E": 146.8}
+        dv.ROOT, dv.WORK = tmp, os.path.join(tmp, "out", "svc_work")
+        dv.vc.check_render = lambda tag, spk, col: ([{"column": col, "f0": sung[tag], "_a": 0, "_b": 1}], 0, None)
+        dv.jb.read_wav_mono = lambda p: ([0.0] * 100, 100)
+        dv.median_f0 = lambda y, sr: 587.3                # what the WORLD vocal of column B measures
+        try:
+            rep = []
+            rows, _ = dv.consistency("p", [("B", "p_B"), ("D", "p_D"), ("E", "p_E")], False, rep)
+        finally:
+            dv.ROOT, dv.WORK, dv.vc.check_render, dv.jb.read_wav_mono, dv.median_f0 = old
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    err = {r["column"]: r["f0_err_st"] for r in rows}
+    assert abs(err["B"]) < 0.1 and abs(err["D"]) < 0.1 and err["E"] is None and "octave not stored" in rep[0]
 
 
 if __name__ == "__main__":

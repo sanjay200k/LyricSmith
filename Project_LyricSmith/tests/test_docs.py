@@ -361,7 +361,13 @@ def test_decision_table_is_one_table_sorted_by_date():
 
 # ---------- 15: commands of HOW_IT_WORKS are checked too ----------
 def test_how_it_works_commands_have_no_placeholder():
-    md = cg.expanded(cg.HOW)
+    d = tempfile.mkdtemp()
+    try:                                                  # never write the real snapshot from a test
+        snap = shutil.copy(bg.NUMBERS, d)
+        with patched((bg, "NUMBERS", snap)):
+            md, _ = quiet(cg.expanded, cg.HOW)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     assert "{{" not in md and "check_recording.py" in md
     with patched((cg, "FAIL", []), (cg, "help_of", lambda t: ({"--x"}, "", 0))):
         quiet(cg.check_commands, md, False, "HOW_IT_WORKS.md")

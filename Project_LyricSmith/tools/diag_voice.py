@@ -57,10 +57,30 @@ def median_f0(y, sr):
 
 
 # ---------- a) per line + per chunk ----------
+def line_plan_hz(line, octave, semitone):
+    """planned pitch of one score line (Hz): median note, weighted by the sung time, moved by the render's
+    --octave and SVC semitones. None if the render did not store its octave (then nothing is guessed)."""
+    syl = [(s["note"], s["dur_s"] * s.get("gate", 1.0)) for s in line.get("syllables", []) if s.get("note") is not None]
+    if octave is None or not syl:
+        return None
+    syl.sort()
+    half, t = sum(d for _, d in syl) / 2, 0.0
+    for note, d in syl:
+        t += d
+        if t >= half:
+            break
+    return 440.0 * 2 ** ((note - 69 + 12 * octave + semitone) / 12)
+
+
+def f0_error(f0, plan_hz):
+    """semitones between the sung median pitch and the plan; None if one is unknown."""
+    return round(12 * math.log2(f0 / plan_hz), 2) if f0 and plan_hz else None
+
+
 def consistency(pack, cols, spk, rep):
+    """v3.10: every column is compared with ITS OWN score. Before, all columns were compared with the WORLD
+    vocal of column B, which is another song for the English half (D-F) of a pattern_xfer pack."""
     rows, chunk_rows = [], []
-    base = next((t for c, t in cols if c == "B"), None)
-    dry_b = jb.read_wav_mono(os.path.join(WORK, base, "dry_world.wav")) if base else None
     for col, tag in cols:
         wd = os.path.join(WORK, tag)
         if not os.path.isfile(os.path.join(wd, "render.json")):
@@ -70,11 +90,13 @@ def consistency(pack, cols, spk, rep):
         rj, res = load_json(os.path.join(wd, "render.json")), load_json(os.path.join(wd, "result.json"))
         semi = float(rj.get("semitone") or 0)
         y, sr = jb.read_wav_mono(os.path.join(wd, "svc_final.wav"))
-        for r in lr:                                    # expected pitch = WORLD melody (column B) + pitch match
-            if dry_b is not None:
-                e = median_f0(dry_b[0][int(r["_a"] * dry_b[1]):int(r["_b"] * dry_b[1])], dry_b[1])
-                r["f0_exp"] = round(e * 2 ** (semi / 12), 1) if e else None
-                r["f0_err_st"] = round(12 * math.log2(r["f0"] / r["f0_exp"]), 2) if r["f0"] and r["f0_exp"] else None
+        score = [ln for ln in load_json(os.path.join(ROOT, "out", tag, f"score_{tag}.json")) or [] if ln.get("syllables")]
+        if rj.get("octave") is None:
+            rep.append(f"  {pack} {col}: octave not stored in render.json -> pitch error not measured")
+        for r, ln in zip(lr, score):                    # same lines, same order (voice_check.check_render)
+            e = line_plan_hz(ln, rj.get("octave"), semi)
+            r["f0_exp"] = round(e, 1) if e else None
+            r["f0_err_st"] = f0_error(r["f0"], e)
             r.update(pack=pack, level="line", tag=tag)
         rows += lr
         first = [c for c in res.get("chunks", []) if not c.get("retry_line") and not c.get("gate_retry")]
@@ -327,7 +349,7 @@ def main(argv=None):
             C = [r for r in cr if r["column"] == col]
             errs = [abs(r["f0_err_st"]) for r in L if r.get("f0_err_st") is not None]
             sims = [r["spk"] for r in L if r["spk"] is not None]
-            R.append(f"  {pack} {col}: f0 median {np.median([r['f0'] for r in L]):.0f} Hz, |f0 err vs melody| "
+            R.append(f"  {pack} {col}: f0 median {np.median([r['f0'] for r in L]):.0f} Hz, |f0 err vs own score| "
                      f"median {np.median(errs) if errs else float('nan'):.1f} st max {max(errs) if errs else float('nan'):.1f} st, "
                      f"octave-off frames max {max(r['oct_pct'] for r in L):.1f} %, "
                      + (f"spk median {np.median(sims):.2f} min {min(sims):.2f}, " if sims else "")
