@@ -1130,23 +1130,43 @@ def print_breaks():
         print(f"   {what[kind]}: {line[:110]}")
 
 
-def check_pdf(md_text):
-    """Open the built PDF: page count, no placeholder text, TOC entries are links, wrapped code report."""
+def headings(md_text):
+    """[(level 1-4, title)] of the Markdown headings, without # lines inside code blocks."""
+    out, fence = [], False
+    for ln in md_text.splitlines():
+        if ln.strip().startswith("```"):
+            fence = not fence
+        m = None if fence else re.match(r"(#{1,4}) (.*)", ln)
+        if m:
+            out.append((len(m.group(1)), m.group(2).strip()))
+    return out
+
+
+def count_headings(md_text):
+    """headings that get a TOC entry (levels 1-3, minus the document title on the cover)."""
+    return sum(1 for level, _ in headings(md_text) if level <= 3) - 1
+
+
+def count_toc_links(doc, body_page):
+    """internal links on the TOC pages only: page 2 up to the page before `body_page` (1-based page of
+    the first body heading). Body text has cross-links of its own, those must not count."""
+    import pymupdf
+    return sum(1 for p in range(1, body_page - 1) for l in doc[p].get_links()
+               if l.get("kind") in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED))
+
+
+def check_pdf(md_text, body_page):
+    """Open the built PDF: page count, no placeholder text, TOC entries are links, wrapped code report.
+    body_page = page of the first body heading, recorded while building."""
     try:
         import pymupdf
     except ImportError:
         print("WARN: pymupdf missing -> PDF self-check skipped"); return
-    n_head = sum(1 for ln in md_text.splitlines() if re.match(r"#{1,3} ", ln)) - 1   # minus cover title
+    n_head = count_headings(md_text)
     with pymupdf.open(PDF) as d:
         text = "".join(p.get_text() for p in d)
-        toc_links, p = 0, 1                       # page 1 = cover; TOC from page 2 until a page without links
-        while p < len(d):
-            k = sum(1 for l in d[p].get_links() if l.get("kind") == pymupdf.LINK_GOTO
-                    or l.get("kind") == pymupdf.LINK_NAMED)
-            if not k:
-                break
-            toc_links += k; p += 1
-        print(f"pages: {len(d)}; TOC pages: {p - 1}; TOC links: {toc_links} (headings: {n_head})")
+        toc_links = count_toc_links(d, body_page)
+        print(f"pages: {len(d)}; TOC pages: 2-{body_page - 1}; TOC links: {toc_links} (headings: {n_head})")
         bad = [m.group(0) for m in re.finditer(r"\[\[[^\]]*\]\]|\{\{|\bTODO\b|\bTBD\b|\bFIXME\b", text)]
         if bad:
             sys.exit(f"build stopped: placeholder text in the PDF: {sorted(set(bad))}")
@@ -1193,9 +1213,13 @@ def build():
     today = datetime.date.today().isoformat()
 
     class Doc(BaseDocTemplate):
+        def beforeDocument(self):         # once per multiBuild pass
+            self.body_page = None
+
         def afterFlowable(self, f):
             toc = getattr(f, "_toc", None)
             if toc:
+                self.body_page = self.body_page or self.page
                 level, text = toc
                 key = getattr(f, "_anchor", None) or f"h{id(f)}"
                 self.canv.bookmarkPage(key)
@@ -1258,7 +1282,7 @@ def build():
         print("kept the previous PDF as", PREV_PDF)
     doc.multiBuild(story)
     print("wrote", PDF)
-    check_pdf(md_text)
+    check_pdf(md_text, doc.body_page)
 
 
 if __name__ == "__main__":

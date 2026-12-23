@@ -65,9 +65,13 @@ def build():
     today = datetime.date.today().isoformat()
 
     class Doc(BaseDocTemplate):
+        def beforeDocument(self):         # once per multiBuild pass
+            self.body_page = None
+
         def afterFlowable(self, fl):
             toc = getattr(fl, "_toc", None)
             if toc:
+                self.body_page = self.body_page or self.page
                 level, text = toc
                 level -= 1            # no "# PART" pages here: chapters are the top outline level
                 key = getattr(fl, "_anchor", None) or f"h{id(fl)}"
@@ -112,7 +116,7 @@ def build():
     story += bg.md_to_flowables(md_text, S, avail)
     doc.multiBuild(story)
     print("wrote", bg.PDF)
-    bg.check_pdf(md_text)
+    bg.check_pdf(md_text, doc.body_page)
 
 
 if __name__ == "__main__":

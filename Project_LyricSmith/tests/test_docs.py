@@ -249,6 +249,64 @@ def test_code_block_fits_the_page():
         shutil.rmtree(d, ignore_errors=True)
 
 
+# ---------- 5: TOC links ----------
+def test_toc_links_stop_before_the_body():
+    try:
+        import pymupdf
+    except ImportError:
+        print("  SKIP (no pymupdf)"); return
+    d = pymupdf.open()
+    for _ in range(5):                                        # cover, 2 TOC pages, 2 body pages
+        d.new_page()
+    def link(p, k):
+        for i in range(k):
+            d[p].insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(10, 10 + 12 * i, 90, 20 + 12 * i),
+                              "page": 0, "to": pymupdf.Point(0, 0)})
+    link(1, 3); link(2, 2); link(3, 6); link(4, 6)
+    d = pymupdf.open("pdf", d.tobytes())
+    assert bg.count_toc_links(d, 4) == 5                      # body starts on page 4: its 12 links do not count
+
+
+def test_heading_count_ignores_code():
+    md = "# Title\n\n## 1. A\n\n```\n# a comment\n## b\n```\n\n### 1.1 B\n#### small\n"
+    assert bg.count_headings(md) == 2
+
+
+# ---------- 6: _prev.pdf ----------
+def test_prev_pdf_only_replaced_when_version_is_known():
+    d = tempfile.mkdtemp()
+    try:
+        a, b = os.path.join(d, "g.pdf"), os.path.join(d, "g_prev.pdf")
+        for old, want in ((None, "older"), (bg.GUIDE_VERSION, "older"), ("1.0", "current")):
+            write(a, "current"); write(b, "older")
+            with patched((bg, "pdf_version", lambda p: old)):
+                quiet(bg.keep_previous, a, b)
+            assert open(b).read() == want, (old, open(b).read())
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+# ---------- 10: numbers with a unit are not links ----------
+def test_linkify_skips_units():
+    with patched((bg, "ANCHORS", {"3.5", "2.10", "4.2", "11", "11.9"})):
+        for s in ("(3.5 s)", "(2.10 dB)", "(3.5 ms)", "(2.10 dBTP)", "(3.5 LUFS)", "(3.5 %)", "(3.5 st)",
+                  "(3.5 Hz)", "(4.2 kHz)", "(3.5 MB)", "(4.2 GB)", "(3.5 x)", "(3.5 beat)", "(3.5 beats)",
+                  "(3.5s)", "(4.2x)", "chapter 11 %"):
+            assert bg.linkify(s) == s, bg.linkify(s)
+        for s in ("(3.5)", "see 4.2 for more", "(11.9, 2.10)", "chapter 11", "see 3.5 so", "(4.2 stage)"):
+            assert "<a href" in bg.linkify(s), s
+
+
+# ---------- 11: cover text ----------
+def test_cover_parts_from_headings():
+    md = ("# Doc\n\n# Part 1 - For all\n\n## 1. Summary\n\n### 1.1 X\n\n```\n## 9. not a heading\n```\n\n## 2. Results\n\n"
+          "# Part 2 - Reference & more\n\n## 3. Appendix\n")
+    assert bg.cover_parts(md) == ["<b>Part 1 - For all</b> (chapters 1-2): Summary, Results.",
+                                  "<b>Part 2 - Reference &amp; more</b> (chapter 3): Appendix."]
+    src = open(os.path.join(ROOT, "docs", "build_guide.py"), encoding="utf-8").read()
+    assert "chapters 1-10" not in src and "chapters 11-15" not in src
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
