@@ -408,6 +408,34 @@ def decisions_table():
 RATE_COLS = ("natural", "clear", "clear_important", "clear_all", "rhythm_ok", "robotic", "voice_ok")
 
 
+NO_RATING = ("", "-", "n/a", "na", "none", "skip", "skipped")      # typed on purpose: no rating, no warning
+
+
+def parse_rating(cell_text):
+    """one 1-5 cell typed by hand -> (value or None, readable?). "4", "3.5/5" -> 3.5, "3-4" -> 3.5 (mean);
+    n/a, skip or empty -> (None, True); anything else or outside 1-5 -> (None, False)."""
+    x = str(cell_text or "").strip().lower()
+    if x in NO_RATING:
+        return None, True
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?(?:\s*/\s*5)?", x)
+    if not m:
+        return None, False
+    vals = [float(v) for v in m.groups() if v is not None]
+    if not all(1 <= v <= 5 for v in vals):
+        return None, False
+    return sum(vals) / len(vals), True
+
+
+def parse_yes_no(cell_text):
+    """voice_ok cell -> (100.0 yes / 0.0 no / None, readable?)."""
+    x = str(cell_text or "").strip().lower()
+    if x in NO_RATING:
+        return None, True
+    if x in ("yes", "y", "1", "true"):
+        return 100.0, True
+    return (0.0, True) if x in ("no", "n", "0", "false") else (None, False)
+
+
 def test_counts(n):
     """tests.total / tests.files now; tests.v1 = test functions at git tag v1-working (before the refactor)."""
     tf = test_files()
@@ -442,20 +470,28 @@ def ratings(n, tables):
         kp = os.path.join(d, "key.json")
         if os.path.isfile(kp):
             key = json.load(open(kp, encoding="utf-8")).get("key", {})
-        rows = list(csv.DictReader(open(p, encoding="utf-8-sig")))
+        with open(p, encoding="utf-8-sig", newline="") as f:
+            rd = csv.DictReader(f)
+            rows, at = [], []                         # at = line number of each row in the file
+            for r in rd:
+                rows.append(r); at.append(rd.line_num)
         cols = [c for c in RATE_COLS if rows and c in rows[0]]
-        agg, rated = {}, 0
-        for r in rows:
+        agg, rated, bad = {}, 0, []
+        for r, ln in zip(rows, at):
             v = key.get(f"{r['line']}|{r['stage']}", r["stage"])
             any_ = False
             for c in cols:
-                x = (r.get(c) or "").strip().lower()
-                if not x:
+                val, ok = (parse_yes_no if c == "voice_ok" else parse_rating)(r.get(c))
+                if not ok:
+                    bad.append(f"line {ln} {c} {(r.get(c) or '').strip()!r}")
+                if val is None:
                     continue
                 any_ = True
-                val = (100.0 if x in ("yes", "y", "1", "true") else 0.0) if c == "voice_ok" else float(x)
                 agg.setdefault(v, {}).setdefault(c, []).append(val)
             rated += any_
+        if bad:
+            print(f"WARN: ratings {tag}: {len(bad)} cell(s) not readable as 1-5 (or yes / no), skipped: "
+                  + "; ".join(bad))
         n[f"ratings.{tag}.rows"] = str(len(rows))
         n[f"ratings.{tag}.rated"] = str(rated)
         n[f"ratings.{tag}.status"] = (f"{rated} of {len(rows)} rows rated" if rated else PENDING)

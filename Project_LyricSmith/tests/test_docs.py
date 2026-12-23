@@ -82,6 +82,56 @@ def test_numbers_written_when_a_result_exists():
     assert "result file" in out
 
 
+# ---------- 2 + 3: rating files typed by hand ----------
+def pack_csv(d, tag, head, rows):
+    write(os.path.join(d, "out", "ab", tag, "ab.csv"), "\n".join([head] + rows) + "\n")
+
+
+def test_ratings_accept_messy_cells():
+    with fake_root() as (d, _):
+        pack_csv(d, "abl_ta", "line,text,stage,natural,clear,notes",
+                 ["1,x,A,3-4,3.5/5,", "1,x,B,n/a,skip,", "2,x,A,2,,", "2,x,B,9,great,", "3,x,A,nan, 4 ,"])
+        n, t = {}, {}
+        _, out = quiet(gg.ratings, n, t)
+    assert n["ratings.abl_ta.A.natural"] == "2.75" and n["ratings.abl_ta.A.natural_n"] == "2"     # 3.5 and 2
+    assert n["ratings.abl_ta.A.clear"] == "3.75"                                                  # 3.5 and 4
+    assert "ratings.abl_ta.B.natural" not in n
+    assert n["ratings.abl_ta.status"] == "3 of 5 rows rated"
+    warns = [x for x in out.splitlines() if "WARN" in x]
+    assert len(warns) == 1 and "abl_ta" in warns[0]                     # one warning per pack
+    for bad in ("line 5 natural '9'", "line 5 clear 'great'", "line 6 natural 'nan'"):
+        assert bad in warns[0], (bad, warns[0])
+    assert "n/a" not in warns[0] and "skip" not in warns[0]
+
+
+def test_parse_rating():
+    for s, v in (("4", 4.0), ("3.5/5", 3.5), ("3-4", 3.5), ("4 / 5", 4.0), ("2.5 - 3", 2.75)):
+        assert gg.parse_rating(s) == (v, True), s
+    for s in ("", "n/a", "NA", "skip", "-"):
+        assert gg.parse_rating(s) == (None, True), s
+    for s in ("0", "6", "3-9", "7/10", "good", "inf", "3-", "/5"):
+        assert gg.parse_rating(s) == (None, False), s
+
+
+def test_voice_ok_yes_no():
+    with fake_root() as (d, _):
+        pack_csv(d, "abl_ta", "line,stage,voice_ok", ["1,A,yes", "2,A,no", "3,A,n/a", "4,A,maybe"])
+        n = {}
+        _, out = quiet(gg.ratings, n, {})
+    assert n["ratings.abl_ta.A.voice_ok"] == "50" and "line 5 voice_ok 'maybe'" in out
+
+
+def test_ratings_old_pack_format():
+    with fake_root() as (d, _):
+        pack_csv(d, "abl_ta", "clip,natural", ["a.wav,3"])
+        pack_csv(d, "final_ta", "line,stage,natural", ["1,v1,3"])
+        n, t = {}, {}
+        _, out = quiet(gg.ratings, n, t)
+    assert n["ratings.abl_ta.status"] == "not measured (old format)" and "ratings_abl_ta" not in t
+    assert "WARN" in out and "abl_ta" in out and "old pack format, skipped" in out
+    assert n["ratings.final_ta.v1.natural"] == "3.00"                   # the next pack is still read
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
