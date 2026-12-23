@@ -261,8 +261,8 @@ def test_toc_links_stop_before_the_body():
     def link(p, k):
         for i in range(k):
             d[p].insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(10, 10 + 12 * i, 90, 20 + 12 * i),
-                              "page": 0, "to": pymupdf.Point(0, 0)})
-    link(1, 3); link(2, 2); link(3, 6); link(4, 6)
+                              "page": 0, "to": pymupdf.Point(0, 20 * i + 100 * p)})
+    link(1, 3); link(1, 3); link(2, 2); link(3, 6); link(4, 6)             # page 2: every entry linked twice
     d = pymupdf.open("pdf", d.tobytes())
     assert bg.count_toc_links(d, 4) == 5                      # body starts on page 4: its 12 links do not count
 

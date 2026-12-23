@@ -1251,10 +1251,14 @@ def count_headings(md_text):
 
 def count_toc_links(doc, body_page):
     """internal links on the TOC pages only: page 2 up to the page before `body_page` (1-based page of
-    the first body heading). Body text has cross-links of its own, those must not count."""
+    the first body heading). Body text has cross-links of its own, those must not count. ReportLab draws
+    three links per entry (title, dots, page number), so different TARGETS are counted."""
     import pymupdf
-    return sum(1 for p in range(1, body_page - 1) for l in doc[p].get_links()
-               if l.get("kind") in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED))
+    def target(l):                        # the name in the PDF object; pymupdf itself only tells the page
+        kind, dest = doc.xref_get_key(l["xref"], "Dest")
+        return dest if kind != "null" else doc.xref_get_key(l["xref"], "A")[1]
+    return len({target(l) for p in range(1, body_page - 1) for l in doc[p].get_links()
+                if l.get("kind") in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED)}) if body_page else 0
 
 
 def check_tamil(md_text, pdf_text):
