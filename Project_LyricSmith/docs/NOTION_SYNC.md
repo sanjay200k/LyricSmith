@@ -1,4 +1,4 @@
-# LyricSmith - Project State (2026-12-11, guide v3.9)
+# LyricSmith - Project State (2026-12-23, guide v3.10)
 
 Paste-ready for the Notion page "LyricSmith - Project State" (same sections). Numbers: `docs/guide_numbers.json`,
 `out\diag\pattern_*.json`, `out\ab\<pack>\ab.csv`. Plain-English explainer: `docs\HOW_IT_WORKS.pdf`.
@@ -12,6 +12,16 @@ Paste-ready for the Notion page "LyricSmith - Project State" (same sections). Nu
 - One voice per song: checked (0 suspect rows in 72, final Tamil pack).
 - Final English flow pack: **not measured** (stopped twice when the PC ran low on memory).
 
+## What changed on 2026-12-23 (v3.10: docs and data fixes, no change to any song)
+- 17 fixes in the docs builder, the checks and two wrong measurements. Golden test: SAME.
+- Item 12, whisper errors: one line now counts at most 1.0 in every average, rank and loss. Tamil sweep
+  `s30_c0.7_k1` 2.157 -> 0.784; `tamilC` whisper-small loss -0.859 -> -0.063. The big "SVC is clearer" number was
+  false. No rank changed, `balanced` stays the default. Tamil after SVC is still unclear (whisper-medium loss +0.156).
+- Item 16, pitch: the "12 st pitch error" of the English columns was a bug in the diagnosis, not in the songs. It
+  compared English with the Tamil song. New values for D / E / F: 0.4 / 0.6 / 0.4 st.
+- Both PDFs: Tamil text can now be searched and copied. Status of every listening pack comes from the rating files.
+- Ratings: no new ones. Nothing here says the songs sound better.
+
 ## What changed on 2026-12-11
 - v3.8 pattern transfer: `--pattern patterns\X.json` takes per-syllable timing from a pattern (hand / UltraStar /
   KAR / audio + lyrics). Pack `out\ab\pattern_xfer` built (Tamil A/B/C, English D/E/F).
@@ -23,7 +33,7 @@ Paste-ready for the Notion page "LyricSmith - Project State" (same sections). Nu
 ## Results (honest)
 - Pattern transfer, owner's ear: Tamil A/B/C "still same, no improvement". Measured: the pattern did change the
   timing (Tamil syllable length spread 146 -> 221 ms). The English demo pattern made small words shorter
-  (77.8 % -> 100 % under 180 ms). English columns show about 12 st pitch error in the diagnosis: cause not checked.
+  (77.8 % -> 100 % under 180 ms). English columns: pitch is right (see 2026-12-23).
 - Final Tamil pack (partial, 32 of 56 rows): natural 1.0-1.67, clear_all 1.33-2.20, voice_ok yes 0-40 % per column.
   No column is clearly better. Line 8 note: "completely bad, can't understand".
 - Tamil flat grid (rules, `ta_40`, bpm 80): 72 of 91 syllables (79.1 %) are exactly 0.5 beat; small / normal ratio 1.0.

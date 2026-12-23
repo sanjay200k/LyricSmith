@@ -1,6 +1,6 @@
 # How LyricSmith works
 
-Written 2026-12-11 for the owner. Read time: about 25 minutes. Every number has a small **Source** note: a file on this PC, `docs\guide_numbers.json`, or a command run on 2026-12-11. A listening test nobody has rated says **ratings pending**. Something never measured says **not measured**. Nothing is guessed. The full reference is the guide (`docs\LyricSmith_Guide.pdf`, v3.9).
+Written 2026-12-11 for the owner, numbers corrected 2026-12-23. Read time: about 25 minutes. Every number has a small **Source** note: a file on this PC, `docs\guide_numbers.json`, or a command run on 2026-12-11. A listening test nobody has rated says **ratings pending**. Something never measured says **not measured**. Nothing is guessed. The full reference is the guide (`docs\LyricSmith_Guide.pdf`, v3.10).
 
 ## 1. One-page summary
 

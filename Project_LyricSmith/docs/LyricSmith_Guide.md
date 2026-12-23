@@ -4,7 +4,7 @@
 
 This part is for the owner, friends and partners. Chapters 1-10 use plain English; a computer word is explained the first time it appears, and chapter 14 (Glossary) has them all. Each chapter starts with a blue "In short" box. Lines marked **For developers** give the exact flag, default, file and function.
 
-Guide version 3.9, 2026-12-11. New owner-facing explainer: `docs\HOW_IT_WORKS.md` / `docs\HOW_IT_WORKS.pdf` (how every step works, the timing rules with a worked example, honest results). Every number comes from a result file on this PC (`docs\guide_numbers.json` lists them). A number that was never measured says "not measured". A listening test that nobody has rated yet says "ratings pending". Nothing is guessed. Things that are not finished are marked **experimental** or **in progress**, never "done".
+Guide version 3.10, 2026-12-23. This version fixes the docs builder and some wrong numbers (chapter 3, last row); no song sounds different. Owner-facing explainer: `docs\HOW_IT_WORKS.md` / `docs\HOW_IT_WORKS.pdf` (how every step works, the timing rules with a worked example, honest results). Every number comes from a result file on this PC (`docs\guide_numbers.json` lists them). A number that was never measured says "not measured". A listening test that nobody has rated yet says "ratings pending". Nothing is guessed. Things that are not finished are marked **experimental** or **in progress**, never "done".
 
 ## 1. One-page summary
 
@@ -477,6 +477,7 @@ A real singer does not sing every word equally clearly either: small words can b
 | v3.8 (`f75afff`) | small words rushed (English) or a flat grid (Tamil) | rules give English small words level 1 (0.25 beat) with gate 0.75; a Tamil kuril gets at most 0.5 beat | delivery pattern pass: small-word floor, minimum word ms, small word + next word as one unit | `--small-word-floor`, `--min-word-ms`, `--group-small`, `ab_pack.py --pattern-set` | off / 0 / off | pack not built | experimental |
 | v3.9 (docs, 2026-12-11) | the whole system was not explained in one place; the final Tamil ratings were still in Downloads | - | `docs\HOW_IT_WORKS.md` + `.pdf` (owner explainer); the owner's partial final Tamil ratings copied into the pack; owner-ear notes file; diag numbers restored | - | - | final Tamil {{ratings.final_ta.status}}, mostly 1 out of 5; pattern transfer: no gain by ear | done |
 | v3.8 (pattern transfer, section 15.12) | timing comes from guess rules, not real singing | no source of human timing per syllable | pattern transfer: a hand pattern, UltraStar or KAR file, or audio + known lyrics -> pattern json; fit new lyrics onto its slots; lyric shape helper | `--pattern`, `--pattern-pitch`, `--pattern-loose`, `tools\extract_pattern.py`, `tools\show_pattern.py`, `tools\lyric_shape.py`, `ab_pack.py --transfer-set` | none (off) / off / off | demo fit score {{px.px1.mean_score}} / 100 on 8 Tamil lines, line time within {{px.px1.max_time_err_pct}} % of the pattern; listening {{ratings.pattern_xfer.status}} | experimental |
+| v3.10 (docs + data, 2026-12-23) | some reported numbers were wrong; the docs build could stop, hang or lose saved numbers; Tamil in the PDFs could not be searched | WER / CER cap not used everywhere; diagnosis used the wrong song as the plan; builder bugs | one error cap for all means, ranks and losses (raw values kept); pitch error against each column's own score; safe code wrapping, ratings reader and snapshot; searchable Tamil | `eval_svc.py --recompute` | - | tamilC loss {{cmp.tamilC_small.loss_raw}} -> {{cmp.tamilC_small.loss}}; pattern_xfer D pitch error about 12 -> {{p0.pattern_xfer.D.f0err}} st | done, tested |
 
 **What the v3.6 diagnosis found** (`tools\diag_voice.py`; before = pack `focus_ta`, after the one-voice fix = `focus_ta2`):
 
@@ -1775,7 +1776,7 @@ Rating:
 - Ratings: {{ratings.pattern_xfer.status}}. Owner's ear ({{ear.pattern_xfer.date}}): {{ear.pattern_xfer.text}}.
 - `diag_voice.py` rewrites `out\diag\phase0_numbers.json`, `voice_consistency.csv` and `pack_columns.csv` with ONLY the packs you name. Always name every pack (as above). On 2026-12-11 a run with only `pattern_xfer` emptied the numbers of the other packs until it was re-run.
 
-**Status 2026-12-11 (v3.9).**
+**Status 2026-12-23 (v3.10; ratings unchanged since 2026-12-11).**
 - The pattern changed the timing: Tamil syllable length spread {{xfer.A.syl_dur_std_ms}} ms (A) -> {{xfer.B.syl_dur_std_ms}} ms (B).
 - The English demo pattern made small words shorter: {{xfer.D.small_under_180_pct}} % (D) -> {{xfer.E.small_under_180_pct}} % (E) under 180 ms.
 - English columns D-F: pitch error {{p0.pattern_xfer.D.f0err}} / {{p0.pattern_xfer.E.f0err}} / {{p0.pattern_xfer.F.f0err}} st against their own score. The songs were right: guide v3.9 showed about 12-14 st here because `diag_voice.py` compared every column with column B, which is the Tamil song in this pack. Since v3.10 each column is compared with its own score, moved by its own `--octave` and pitch match.

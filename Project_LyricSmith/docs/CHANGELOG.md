@@ -3,6 +3,25 @@
 Short version of guide chapter 3 (`docs\LyricSmith_Guide.pdf`). Why each choice was made: `docs/DECISIONS.md`.
 Numbers come from `docs/guide_numbers.json`. Status words: done, tested, experimental, in progress.
 
+## v3.10 - 2026-12-23: docs builder and data fixes (no change to any song; golden SAME)
+
+Undo of any item: `git revert` its commit ("Docs N: ..."); the reasons are in `docs/DECISIONS.md` (v3.10-1 to -17).
+
+- Numbers that were wrong:
+  - 12: one whisper loop could spoil a whole average. Every line now counts at most 1.0 in all WER / CER means, ranks
+    and losses; raw values are kept. Tamil sweep `s30_c0.7_k1` 2.157 -> 0.784; `tamilC` small loss -0.859 -> -0.063.
+    No rank changed. Errors are now counted line by line, so other Tamil sweep rows moved by up to +0.04.
+  - 16: English columns D-F of `pattern_xfer` never sang 12 semitones wrong. The diagnosis compared them with the
+    Tamil song. Now each column is compared with its own score.
+- Docs build is safer:
+  - 1 saved numbers survive on a PC without results; 2 + 3 odd or old rating files give a warning, not a crash.
+  - 6 the previous PDF is never lost; 7 + 8 long code lines (English and Tamil) never stop or hang the build.
+- PDFs: 5 real TOC check; 9 Tamil can be searched and copied; 10 no false links on values like "3.5 s"; 11 cover text
+  from the headings.
+- Checks and texts: 4 flag table found by title; 13 decision log is one sorted table; 14 pack status generated;
+  15 commands of `HOW_IT_WORKS.md` checked; 17 missing packages in the optional `.venv` are skipped, not failed.
+- New: `tests\test_docs.py`, `tools\eval_svc.py --recompute` (applies the cap to old result files, no models).
+
 ## v3.9 - 2026-12-11: owner explainer + honest results (docs only)
 
 - New `docs\HOW_IT_WORKS.md` + `docs\HOW_IT_WORKS.pdf` (21 pages, built by `docs\build_how_it_works.py`, which
