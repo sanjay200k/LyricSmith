@@ -381,16 +381,16 @@ How results are read: `docs\build_guide.py` uses `out\ab\<pack>\key.json` to map
 
 | Pack | What it compared | Status | Main result |
 |---|---|---|---|
-| `ab_ta`, `ab_en` | first listening packs: TTS / WORLD / SVC raw / SVC final | ratings pending (0 rows in file) | - |
-| `abl_ta` | Tamil ablation: 7 named stages A-G | **rated** (53 of 56 rows) | SVC most natural, TTS clearest (6.1) |
-| `abl_en` | English ablation | ratings pending | - |
-| `focus_ta`, `focus_en` | focus clarity variants (before the one-voice fix) | ratings pending | found the "girl voice" bug |
-| `focus_ta2`, `focus_en2` | the same after the one-voice fix | ratings pending | columns nearly the same audio |
-| `final_ta` | final flows A-G, Tamil | **partial** (32 of 56 rows) | every column below 2.3 / 5 (6.2) |
-| `final_en` | final flows, English | **not measured** (build stopped, low memory) | - |
-| `pattern_xfer` | rules vs demo pattern (ta A-C, en D-F) | owner's ear: no improvement; blind ratings pending | no audible gain (3.9) |
+| `ab_ta`, `ab_en` | first listening packs: TTS / WORLD / SVC raw / SVC final | ab_ta: {{ratings.ab_ta.status}}; ab_en: {{ratings.ab_en.status}} | - |
+| `abl_ta` | Tamil ablation: 7 named stages A-G | {{ratings.abl_ta.status}} | SVC most natural, TTS clearest (6.1) |
+| `abl_en` | English ablation | {{ratings.abl_en.status}} | - |
+| `focus_ta`, `focus_en` | focus clarity variants (before the one-voice fix) | focus_ta: {{ratings.focus_ta.status}}; focus_en: {{ratings.focus_en.status}} | found the "girl voice" bug |
+| `focus_ta2`, `focus_en2` | the same after the one-voice fix | focus_ta2: {{ratings.focus_ta2.status}}; focus_en2: {{ratings.focus_en2.status}} | columns nearly the same audio |
+| `final_ta` | final flows A-G, Tamil | {{ratings.final_ta.status}} | every column below 2.3 / 5 (6.2) |
+| `final_en` | final flows, English | {{ratings.final_en.status}} | the build stopped: low memory |
+| `pattern_xfer` | rules vs demo pattern (ta A-C, en D-F) | {{ratings.pattern_xfer.status}} | owner's ear: no audible gain (3.9) |
 
-Source: rated rows counted in each `out\ab\<pack>\ab.csv` on 2026-12-11.
+Source: the status column is counted from each `out\ab\<pack>\ab.csv` when the PDF is built (`docs/guide_gen.py`, `ratings`).
 
 ## 6. All results so far (honest)
 

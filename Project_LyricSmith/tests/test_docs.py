@@ -132,6 +132,47 @@ def test_ratings_old_pack_format():
     assert n["ratings.final_ta.v1.natural"] == "3.00"                   # the next pack is still read
 
 
+# ---------- 14: pack status comes from files ----------
+def test_every_pack_in_the_table_has_a_generated_status():
+    md = open(os.path.join(ROOT, "docs", "HOW_IT_WORKS.md"), encoding="utf-8").read()
+    sec = md.split("Every pack built so far", 1)[1].split("\n## ", 1)[0]
+    rows = [ln for ln in sec.splitlines() if ln.startswith("| `")]
+    assert len(rows) >= 9
+    with fake_root():
+        n = {}
+        quiet(gg.ratings, n, {})
+    for ln in rows:
+        name, _, status = [c.strip() for c in ln.strip("|").split("|")][:3]
+        tags = [t.strip(" `") for t in name.split(",")]
+        for t in tags:
+            assert f"{{{{ratings.{t}.status}}}}" in status, f"{t}: hand-typed status {status!r}"
+            assert f"ratings.{t}.status" in n, f"{t} is not in guide_gen.ratings()"
+
+
+def test_first_packs_voice_column_counts():
+    with fake_root() as (d, _):
+        pack_csv(d, "ab_ta", "line,text,stage,clear,voice,notes", ["1,x,1_tts,,4,", "1,x,2_world,,,"])
+        pack_csv(d, "abl_en", "line,text,stage,natural,clear,notes", ["1,x,A_tts,,,"])
+        n = {}
+        quiet(gg.ratings, n, {})
+    assert n["ratings.ab_ta.status"] == "1 of 2 rows rated" and n["ratings.ab_ta.1_tts.voice"] == "4.00"
+    assert n["ratings.abl_en.status"] == gg.PENDING
+    assert n["ratings.ab_en.status"].startswith(gg.NOT_MEASURED)
+
+
+# ---------- 4: the flag table is found by its heading ----------
+def test_flag_table_found_by_title():
+    table = "| Flag | x |\n|---|---|\n| `--aa` | 1 |\n| `--bb` / `--no-bb` | 2 |\n"
+    want = {"--aa", "--bb", "--no-bb"}
+    for head in ("### 15.1 Every flag of sing_world.py", "### 17.4 Every flag of `sing_world.py`"):
+        with patched((gg, "help_flags", lambda *a: want), (cg, "FAIL", [])):
+            quiet(cg.check_flags, f"# x\n\n{head}\n\n{table}\n### 15.2 Every tool\n\n| `--zz` | 3 |\n")
+            assert cg.FAIL == [], cg.FAIL
+    with patched((gg, "help_flags", lambda *a: want), (cg, "FAIL", [])):
+        quiet(cg.check_flags, "# x\n\n### 15.1 Something else\n")
+        assert len(cg.FAIL) == 1 and "Every flag of sing_world.py" in cg.FAIL[0]
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

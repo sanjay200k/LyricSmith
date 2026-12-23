@@ -405,7 +405,7 @@ def decisions_table():
 
 
 # ---------------------------------------------------------------- ratings
-RATE_COLS = ("natural", "clear", "clear_important", "clear_all", "rhythm_ok", "robotic", "voice_ok")
+RATE_COLS = ("natural", "clear", "voice", "clear_important", "clear_all", "rhythm_ok", "robotic", "voice_ok")
 
 
 NO_RATING = ("", "-", "n/a", "na", "none", "skip", "skipped")      # typed on purpose: no rating, no warning
@@ -455,11 +455,16 @@ def test_counts(n):
         pass
 
 
+# every listening pack named in the docs; a new pack goes here, then {{ratings.<pack>.status}} works
+PACKS = ("ab_ta", "ab_en", "abl_ta", "abl_en", "focus_ta", "focus_en", "focus_ta2", "focus_en2",
+         "final_ta", "final_en", "pattern_xfer")
+
+
 def ratings(n, tables):
     """per pack and variant: mean of every rating column (voice_ok = % yes) -> n['ratings.<pack>.<V>.<col>'].
     Returns the list of rating files read."""
     src = []
-    for tag in ("abl_ta", "final_ta", "final_en", "focus_ta2", "focus_en2", "pattern_xfer"):
+    for tag in PACKS:
         d = os.path.join(ROOT, "out", "ab", tag)
         p = os.path.join(d, "ab.csv")
         if not os.path.isfile(p):
